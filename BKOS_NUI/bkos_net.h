@@ -45,6 +45,7 @@
 #define NET_MSG_DEEL_NR     0x64  // master → slave: jouw computernummer (data[0])
 #define NET_MSG_DEEL_PANEEL 0x65  // master → slaves: vaar-/huispaneel [soort, offset, chunk, totaal, namen]
 #define NET_MSG_DEEL_MELD   0x67  // computer → master → rest: naam/rol + waarschuwing + post (statusbalk)
+#define NET_MSG_DEEL_UPDATE 0x68  // alle computers updaten: [0 afzender, 1 kanaal (0 stabiel/1 beta), 2 req, 3..4 opdracht-id]
 #define NET_MSG_DEEL_WENS   0x66  // slave → master: knop op paneel aan/uit [soort, aan, req, naam]
 
 // Speciale staat-waarde voor toggle (gebruik samen met NET_MSG_IO_TOGGLE / NET_MSG_IO_NAAM)

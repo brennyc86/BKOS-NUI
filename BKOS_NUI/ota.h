@@ -2,7 +2,7 @@
 #include "platform.h"
 #include "wifi.h"
 
-#define BKOS_NUI_VERSIE     "0.2.261129.14"
+#define BKOS_NUI_VERSIE     "0.2.261129.15"
 
 // ─── Beta kanaal (tussenversies) ──────────────────────────────────────────────
 #if PLATFORM_PICO
@@ -92,6 +92,8 @@ extern volatile bool ota_check_aangevraagd;   // Core 1 vraagt check aan; Core 0
 extern volatile bool ota_nieuwer_beschikbaar; // Core 0 meldt: nieuwe versie gevonden
 extern volatile int  ota_web_pct;             // downloadvoortgang voor de webapp (-1 = geen download)
 void ota_web_start();                          // webapp: update starten (vanuit de WebSocket-taak; uitvoering in de GUI-taak)
+void ota_web_start_kanaal(int kanaal, uint32_t na_ms);   // idem, met kanaal (-1 = eigen, 0 stabiel, 1 beta) en uitstel
+extern volatile uint8_t ota_wacht_modus;       // wachten op een update: 0 uit, 1 deze computer, 2 alle computers
 void ota_web_tick();                           // vanuit de GUI-taak
 
 void ota_setup();

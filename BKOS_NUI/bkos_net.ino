@@ -885,13 +885,14 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
     case NET_MSG_DEEL_NR:
     case NET_MSG_DEEL_PANEEL:
     case NET_MSG_DEEL_MELD:
+    case NET_MSG_DEEL_UPDATE:
     case NET_MSG_DEEL_WENS: {
         int dlen = _rx_len_huidig - (int)(sizeof(NetPaket) - sizeof(pkt.data));
         if (dlen < 0) dlen = 0;
         if (dlen > (int)sizeof(pkt.data)) dlen = sizeof(pkt.data);
         // Betrouwbare berichten van een slave (data[2] = req_id) bevestigen
         if (net_modus == NET_MASTER && idx >= 0 && net_peers[idx].bevestigd &&
-            (pkt.type == NET_MSG_DEEL_LAMP || pkt.type == NET_MSG_DEEL_WENS) && dlen >= 3)
+            (pkt.type == NET_MSG_DEEL_LAMP || pkt.type == NET_MSG_DEEL_WENS || pkt.type == NET_MSG_DEEL_UPDATE) && dlen >= 3)
             _stuur_cmd_ack(mac, pkt.data[2]);
         io_deel_ontvang(mac, idx, pkt.type, pkt.data, dlen);
         break;

@@ -9,6 +9,7 @@
 #include "post.h"      // post_ongelezen_aantal() — gedeelde meldingen
 #include "logboek.h"
 #include "fout_log.h"   // netwerkdiagnose versturen (0.2.261129.9)
+#include "ota.h"        // alle computers updaten
 #include "wifi.h"
 
 volatile int  io_ext_cnt      = 0;
@@ -661,6 +662,32 @@ uint32_t io_deel_status_som() {
 }
 
 // ─── Ontvangen ────────────────────────────────────────────────────────────────
+// ─── Alle computers updaten ───────────────────────────────────────────────────
+static uint16_t      _upd_laatste_id = 0;
+static uint8_t       _upd_buf[5];
+static uint8_t       _upd_herhaal = 0;      // master: nog zo vaak naar alle slaves herhalen
+static unsigned long _upd_volgende = 0;
+
+bool io_deel_netwerk_met_anderen() {
+    if (net_modus == NET_MASTER) { for (int i = 0; i < net_peers_cnt; i++) if (net_peers[i].bevestigd) return true; return false; }
+    return net_gepaard && net_master_bekend();
+}
+
+void io_deel_update_alle(bool beta) {
+    uint16_t id = (uint16_t)(esp_random() | 1);
+    _upd_laatste_id = id;
+    _upd_buf[0] = io_eigen_comp; _upd_buf[1] = beta ? 1 : 0; _upd_buf[2] = 0;
+    _upd_buf[3] = (uint8_t)(id & 0xFF); _upd_buf[4] = (uint8_t)(id >> 8);
+    logboek_log("update-opdracht naar alle computers (%s)", beta ? "beta" : "stabiel");
+    if (net_modus == NET_MASTER) {
+        net_deel_naar_alle(NET_MSG_DEEL_UPDATE, _upd_buf, 5, -1);
+        _upd_herhaal = 3; _upd_volgende = millis() + 400;
+    } else {
+        net_deel_naar_master(NET_MSG_DEEL_UPDATE, _upd_buf, 5, true);   // master geeft door
+    }
+    ota_web_start_kanaal(beta ? 1 : 0, 4000);   // zelf als laatste: de opdracht moet eerst de deur uit
+}
+
 void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8_t* data, int len) {
     // Afzendercontrole: master accepteert alleen bevestigde slaves, slave alleen de eigen master
     bool van_master = net_master_bekend() && memcmp(mac, net_master_mac, 6) == 0;
@@ -769,6 +796,23 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
         _meld_ontvang(data, len);
         if (net_modus == NET_MASTER) net_deel_naar_alle(NET_MSG_DEEL_MELD, data, len, peer_idx);
         break;
+
+    case NET_MSG_DEEL_UPDATE: {
+        if (len < 5) break;
+        uint16_t id = (uint16_t)(data[3] | (data[4] << 8));
+        if (id == _upd_laatste_id) break;   // herhaling van dezelfde opdracht
+        _upd_laatste_id = id;
+        logboek_log("update-opdracht van computer %u (%s)", (unsigned)data[0], data[1] ? "beta" : "stabiel");
+        if (net_modus == NET_MASTER) {   // doorgeven aan de rest, zelf als laatste
+            memcpy(_upd_buf, data, 5);
+            net_deel_naar_alle(NET_MSG_DEEL_UPDATE, _upd_buf, 5, peer_idx);
+            _upd_herhaal = 3; _upd_volgende = millis() + 400;
+            ota_web_start_kanaal(data[1] ? 1 : 0, 4000);
+        } else {
+            ota_web_start_kanaal(data[1] ? 1 : 0, 0);
+        }
+        break;
+    }
 
     case NET_MSG_DEEL_LAMP: {
         if (len < DEEL_LAMP_LEN) break;
@@ -906,6 +950,10 @@ void io_deel_loop() {
     if (_herbouw_nodig) _herbouw();
     if (master) _pn_loop_master(nu);
     _meld_loop(nu, master);
+    if (master && _upd_herhaal && (int32_t)(nu - _upd_volgende) >= 0) {
+        _upd_herhaal--; _upd_volgende = nu + 500;
+        net_deel_naar_alle(NET_MSG_DEEL_UPDATE, _upd_buf, 5, -1);
+    }
 
     // Eigen toestand: bij wijziging (max 4x/s) of elke 5 s
     static uint8_t _snap_out[MAX_IO_KANALEN], _snap_in[MAX_IO_KANALEN];
@@ -993,5 +1041,7 @@ bool io_deel_ergens_alert() { return false; }
 bool io_deel_ergens_post() { return false; }
 int  net_gezondheid(char* tekst, size_t n) { if (tekst && n) tekst[0] = 0; return 0; }
 uint32_t io_deel_status_som() { return 0; }
+void io_deel_update_alle(bool beta) { ota_web_start_kanaal(beta ? 1 : 0, 0); }
+bool io_deel_netwerk_met_anderen() { return false; }
 
 #endif

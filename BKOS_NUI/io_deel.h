@@ -55,3 +55,8 @@ int      io_deel_meld_post(int comp, char* titel, size_t n);   // aantal ongelez
 bool     io_deel_ergens_alert();
 bool     io_deel_ergens_post();
 uint32_t io_deel_status_som();                     // verandert als de statusbalk iets anders moet tonen
+
+// Alle computers in het netwerk updaten (0.2.261129.15): stuurt de opdracht (met kanaal) naar alle andere
+// computers en start daarna de eigen update. Elke computer neemt het kanaal (beta/stabiel) van de afzender over.
+void io_deel_update_alle(bool beta);
+bool io_deel_netwerk_met_anderen();               // er is minstens één andere computer gekoppeld

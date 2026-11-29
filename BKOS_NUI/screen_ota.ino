@@ -1,6 +1,7 @@
 #include "slaap.h"   // bkos_gui_lang_bezig
 #include "screen_ota.h"
 #include "nav_bar.h"
+#include "io_deel.h"   // ALLE COMPUTERS / wacht op update
 
 // ─────────────────────── PICO UI ────────────────────────────────────────────
 #if SCREEN_SMALL
@@ -88,13 +89,17 @@ static void pico_screen_ota_teken_impl() {
 // OTA linker paneel (actioknoppen)
 #define OTA_LX       20
 #define OTA_LW       (OTA_RX - OTA_LX - 10)  // past automatisch bij OTA_RX aan
-#define OTA_BTN_H    UI_SCY(50)
+#define OTA_BTN_H    ((UI_SCY(50) < (CONTENT_H - 44) / 6) ? UI_SCY(50) : (CONTENT_H - 44) / 6)   // 6 rijen moeten passen
 #define OTA_BTN_GAP  6
 #define OTA_BTN_Y1   (CONTENT_Y + 10)
 #define OTA_BTN_Y2   (OTA_BTN_Y1 + OTA_BTN_H + OTA_BTN_GAP)
 #define OTA_BTN_Y3   (OTA_BTN_Y2 + OTA_BTN_H + OTA_BTN_GAP)
 #define OTA_BTN_Y4   (OTA_BTN_Y3 + OTA_BTN_H + OTA_BTN_GAP)
 #define OTA_BTN_Y5   (OTA_BTN_Y4 + OTA_BTN_H + OTA_BTN_GAP)
+#define OTA_BTN_Y6   (OTA_BTN_Y5 + OTA_BTN_H + OTA_BTN_GAP)
+// Rij 2 gesplitst: UPDATE STARTEN (deze computer) | ALLE COMPUTERS (0.2.261129.15)
+#define OTA_UPD_W    ((OTA_LW - OTA_BTN_GAP) / 2)
+#define OTA_ALLE_X   (OTA_LX + OTA_UPD_W + OTA_BTN_GAP)
 
 // OTA rechter paneel (geschaald vanuit S3 800×480 referentie)
 #define OTA_RX       UI_SCX(476)
@@ -397,26 +402,44 @@ void screen_ota_teken() {
                   "CONTROLEREN", "Versie ophalen van GitHub",
                   C_SURFACE, C_CYAN, C_CYAN, false);
 
-    ui_knop_groot(OTA_LX, OTA_BTN_Y2, OTA_LW, OTA_BTN_H,
+    bool anderen = io_deel_netwerk_met_anderen();
+    ui_knop_groot(OTA_LX, OTA_BTN_Y2, OTA_UPD_W, OTA_BTN_H,
                   "UPDATE STARTEN",
                   update_beschikbaar ? "Update beschikbaar!" : "Geen update beschikbaar",
                   update_beschikbaar ? C_SURFACE2 : C_SURFACE,
                   update_beschikbaar ? C_GREEN    : C_GRAY,
                   C_GREEN, update_beschikbaar);
+    ui_knop_groot(OTA_ALLE_X, OTA_BTN_Y2, OTA_UPD_W, OTA_BTN_H,
+                  "ALLE COMPUTERS",
+                  anderen ? (ota_beta_kanal ? "Hele netwerk naar beta" : "Hele netwerk naar stabiel") : "Geen andere computers",
+                  anderen ? C_SURFACE2 : C_SURFACE,
+                  anderen ? C_GREEN    : C_GRAY,
+                  C_GREEN, anderen);
 
-    ui_knop_groot(OTA_LX, OTA_BTN_Y3, OTA_LW, OTA_BTN_H,
+    {   // WACHT OP UPDATE: uit / deze computer / alle computers
+        const char* t = ota_wacht_modus == 2 ? "WACHT OP UPDATE: ALLE" : ota_wacht_modus == 1 ? "WACHT OP UPDATE: DEZE" : "WACHT OP UPDATE: UIT";
+        char sub[64];
+        if (ota_wacht_modus) snprintf(sub, sizeof(sub), "Elke minuut %s controleren, dan meteen updaten", ota_beta_kanal ? "beta" : "stabiel");
+        else snprintf(sub, sizeof(sub), "Tik: deze computer%s", anderen ? " / alle computers" : "");
+        ui_knop_groot(OTA_LX, OTA_BTN_Y3, OTA_LW, OTA_BTN_H, t, sub,
+                      ota_wacht_modus ? C_SURFACE2 : C_SURFACE,
+                      ota_wacht_modus ? C_AMBER    : C_TEXT_DIM,
+                      C_AMBER, ota_wacht_modus != 0);
+    }
+
+    ui_knop_groot(OTA_LX, OTA_BTN_Y4, OTA_LW, OTA_BTN_H,
                   ota_push_actief ? "PUSH OTA: AAN" : "PUSH OTA: UIT",
                   ota_push_actief ? "Tik om uit te schakelen" : "Standaard UIT — tik om te activeren",
                   ota_push_actief ? C_SURFACE2 : C_SURFACE,
                   ota_push_actief ? C_ORANGE   : C_TEXT_DIM,
                   C_ORANGE, ota_push_actief);
 
-    ui_knop_groot(OTA_LX, OTA_BTN_Y4, OTA_LW, OTA_BTN_H,
+    ui_knop_groot(OTA_LX, OTA_BTN_Y5, OTA_LW, OTA_BTN_H,
                   "WIFI NETWERKEN",
                   wifi_verbonden ? ("Verbonden: " + WiFi.SSID()).c_str() : "Niet verbonden — tik om netwerk te kiezen",
                   C_SURFACE, C_CYAN, C_CYAN, false);
 
-    ui_knop_groot(OTA_LX, OTA_BTN_Y5, OTA_LW, OTA_BTN_H,
+    ui_knop_groot(OTA_LX, OTA_BTN_Y6, OTA_LW, OTA_BTN_H,
                   "BKOS-NUI VERWIJDEREN",
                   "Overschrijf met blanco firmware — apparaat herstart",
                   C_SURFACE, C_RED_BRIGHT, C_RED_BRIGHT, false);
@@ -654,17 +677,29 @@ void screen_ota_run(int x, int y, bool aanraking) {
             return;
         }
         if (y >= OTA_BTN_Y2 && y < OTA_BTN_Y2 + OTA_BTN_H) {
+            if (x >= OTA_ALLE_X) {   // ALLE COMPUTERS: ook als deze zelf al bij is (een ander kan achterlopen)
+                if (io_deel_netwerk_met_anderen()) { io_deel_update_alle(ota_beta_kanal); screen_ota_teken(); }
+                return;
+            }
             bool upd = (ota_versie_github.length() > 0 && ota_versie_github != BKOS_NUI_VERSIE);
             if (upd) ota_git_update();
             return;
         }
         if (y >= OTA_BTN_Y3 && y < OTA_BTN_Y3 + OTA_BTN_H) {
-            ota_push_inschakelen(!ota_push_actief); screen_ota_teken(); return;
+            uint8_t m = ota_wacht_modus + 1;
+            if (m == 2 && !io_deel_netwerk_met_anderen()) m = 0;
+            if (m > 2) m = 0;
+            ota_wacht_modus = m;
+            if (m) ota_status_tekst = "Wacht op een nieuwe versie...";
+            screen_ota_teken(); return;
         }
         if (y >= OTA_BTN_Y4 && y < OTA_BTN_Y4 + OTA_BTN_H) {
-            actief_scherm = SCREEN_WIFI; scherm_bouwen = true; return;
+            ota_push_inschakelen(!ota_push_actief); screen_ota_teken(); return;
         }
         if (y >= OTA_BTN_Y5 && y < OTA_BTN_Y5 + OTA_BTN_H) {
+            actief_scherm = SCREEN_WIFI; scherm_bouwen = true; return;
+        }
+        if (y >= OTA_BTN_Y6 && y < OTA_BTN_Y6 + OTA_BTN_H) {
             ota_verwijder_bevestig = true; screen_ota_teken(); return;
         }
     }
@@ -679,7 +714,7 @@ void screen_ota_run(int x, int y, bool aanraking) {
             state_save();
             _ota_beta_toggle_teken();
             _ota_info_rechts_teken();
-            ui_knop_groot(OTA_LX, OTA_BTN_Y2, OTA_LW, OTA_BTN_H,
+            ui_knop_groot(OTA_LX, OTA_BTN_Y2, OTA_UPD_W, OTA_BTN_H,
                           "UPDATE STARTEN", "Controleer eerst de versie",
                           C_SURFACE, C_GRAY, C_GREEN, false);
             return;
@@ -747,11 +782,34 @@ void screen_ota_run(int x, int y, bool aanraking) {
 // ─── Update starten vanuit de webapp (synchroon) ─────────────────────────────
 // De WebSocket draait in een andere taak; downloaden + flashen moet in de GUI-taak gebeuren (tekent de
 // voortgang en herstart daarna). bkos_client zet alleen een vlag; ota_web_tick() (hardware.ino) voert uit.
-static volatile bool _ota_web_vraag = false;
-void ota_web_start() { _ota_web_vraag = true; }
+static volatile bool     _ota_web_vraag  = false;
+static volatile int8_t   _ota_web_kanaal = -1;   // -1 = eigen kanaal, 0 = stabiel, 1 = beta
+static volatile uint32_t _ota_web_na     = 0;    // pas starten vanaf dit millis()-moment
+void ota_web_start() { ota_web_start_kanaal(-1, 0); }
+void ota_web_start_kanaal(int kanaal, uint32_t na_ms) {
+    _ota_web_kanaal = (int8_t)kanaal;
+    _ota_web_na     = millis() + na_ms;
+    _ota_web_vraag  = true;   // kan uit de netwerktaak komen: hier geen String (ota_status_tekst) aanraken
+}
 void ota_web_tick() {
     if (!_ota_web_vraag) return;
+    if ((int32_t)(millis() - _ota_web_na) < 0) {   // uitgesteld: de andere computers krijgen de opdracht eerst
+        static uint32_t gemeld = 0;
+        if (gemeld != _ota_web_na) {
+            gemeld = _ota_web_na;
+            ota_status_tekst = "Update start zo (andere computers eerst)";
+            actief_scherm = SCREEN_OTA; scherm_bouwen = true;
+        }
+        return;
+    }
     _ota_web_vraag = false;
+    // Opdracht van een andere computer (of ALLE COMPUTERS): dat kanaal overnemen, zodat alle computers
+    // daarna dezelfde versielijn volgen (anders zet een volgende automatische check hem terug).
+    if (_ota_web_kanaal >= 0 && (_ota_web_kanaal == 1) != ota_beta_kanal) {
+        ota_beta_kanal = (_ota_web_kanaal == 1);
+        ota_versie_github = "";
+        state_save();
+    }
     bkos_gui_lang_bezig = true;   // check (TLS, evt. jsdelivr-terugval) + download duren > 30 s: GUI-waakhond pauzeren
     actief_scherm = SCREEN_OTA;
     screen_ota_teken();

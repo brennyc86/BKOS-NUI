@@ -1,5 +1,6 @@
 #include "slaap.h"   // bkos_gui_lang_bezig
 #include "ota.h"
+#include "io_deel.h" // ALLE COMPUTERS / wacht op update
 #include "hw_scherm.h"
 #include "ui_colors.h"
 #include <WiFiClientSecure.h>
@@ -17,6 +18,7 @@ String ota_status_tekst  = "Niet gecontroleerd";
 // Signaalvlaggen voor inter-core communicatie (Core 0 = netwerk, Core 1 = UI)
 volatile bool ota_check_aangevraagd   = false;
 volatile bool ota_nieuwer_beschikbaar = false;
+volatile uint8_t ota_wacht_modus = 0;   // 0 uit, 1 deze computer, 2 alle computers (niet bewaard)
 volatile int  ota_web_pct = -1;   // voortgang van een lopende download (0-100) voor de webapp; -1 = geen
 
 OtaReleaseItem ota_releases[OTA_RELEASES_MAX];
@@ -138,6 +140,27 @@ void ota_loop() {
             // Signaleer netwerk-taak (Core 0) — nooit HTTP aanroepen vanuit UI-lus (Core 1)
             ota_check_aangevraagd = true;
             wifi_verbind_aanvragen();
+        }
+    }
+
+    // WACHT OP UPDATE (0.2.261129.15): elke minuut het gekozen kanaal (beta/stabiel) controleren via de
+    // netwerktaak; zodra er een andere versie staat, meteen installeren (bij "alle computers" eerst de
+    // opdracht naar de rest). Los van ota_auto_update en het ingestelde interval.
+    if (ota_wacht_modus) {
+        static unsigned long _wacht_ms = 0;
+        if (!_wacht_ms || nu - _wacht_ms >= 60000UL) {
+            _wacht_ms = nu;
+            if (strlen(OTA_GITHUB_VERSIE_URL) > 5) { ota_check_aangevraagd = true; wifi_verbind_aanvragen(); }
+        }
+        if (ota_nieuwer_beschikbaar && ota_versie_github.length() > 0 && ota_versie_github != BKOS_NUI_VERSIE) {
+            ota_nieuwer_beschikbaar = false;
+            uint8_t m = ota_wacht_modus; ota_wacht_modus = 0; _wacht_ms = 0;
+            tft_actief = true; tft_bijna_uit = false;
+            tft_helderheid_zet(tft_helderheid);
+            actief_scherm = SCREEN_OTA; scherm_bouwen = true;
+            if (m == 2 && io_deel_netwerk_met_anderen()) io_deel_update_alle(ota_beta_kanal);
+            else ota_web_start_kanaal(-1, 0);
+            return;
         }
     }
 

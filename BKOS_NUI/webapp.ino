@@ -349,6 +349,7 @@ void webapp_setup() {
         else if (eigen_bid[0] && host == String(eigen_bid) + ".local") via = "boot";
         String s = "{\"eigen\":\""; s += _wa_json_escape(eigen);
         s += "\",\"comp\":\""; s += _wa_json_escape(String(net_eigen_naam));
+        s += "\",\"bid\":\""; s += _wa_json_escape(String(eigen_bid));
         s += "\",\"master\":"; s += (net_modus == NET_MASTER || net_modus == NET_STANDALONE) ? "true" : "false";
         s += ",\"via\":\""; s += via; s += "\",\"boten\":[";
         int n = bkos_boten_aantal(), k = 0;
@@ -359,6 +360,7 @@ void webapp_setup() {
             if (k++) s += ',';
             s += "{\"naam\":\""; s += _wa_json_escape(String(boot));
             s += "\",\"comp\":\""; s += _wa_json_escape(String(comp));
+            s += "\",\"bid\":\""; s += _wa_json_escape(String(bid));
             s += "\",\"master\":"; s += master ? "true" : "false";
             s += ",\"ip\":\""; s += ip; s += "\"}";
         }

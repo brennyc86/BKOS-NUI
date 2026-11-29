@@ -2257,7 +2257,22 @@ function botenRender(autoOpen){
   btn.innerHTML = (botenData.via === 'boot' ? 'ANDERE COMPUTER' : 'ANDERE BOOT') + ' &#9662;';
   var gekozen = false; try{ gekozen = !!sessionStorage.getItem('bkos_gekozen'); }catch(e){}
   // Automatisch kiezen alleen via bkos.local of <scheepsnaam>.local; wie het IP-adres intypt wil al hierheen.
-  if (autoOpen && meer && !gekozen && botenData.via !== 'ip') botenKies(true);
+  if (!(autoOpen && meer && !gekozen && botenData.via !== 'ip')) return;
+  // Eén boot met precies één master: geen keuze nodig, meteen naar die master. Het keuzescherm
+  // alleen bij meerdere boten in het netwerk (bkos.local) of meerdere masters op één boot.
+  var d = botenData, eigenBid = d.bid || '', alle = [{bid: eigenBid, master: d.master, ip: ''}];
+  (d.boten || []).forEach(function(b){ alle.push({bid: b.bid || '', master: b.master, ip: b.ip}); });
+  var boten = {}; alle.forEach(function(c){ boten[c.bid] = 1; });
+  if (Object.keys(boten).length === 1) {
+    var masters = alle.filter(function(c){ return c.master; });
+    if (masters.length === 1) {
+      try{ sessionStorage.setItem('bkos_gekozen','1'); }catch(e){}
+      if (masters[0].ip) botenGa(masters[0].ip);   // anders zijn we al op de master
+      return;
+    }
+    if (masters.length === 0) return;   // alleen slaves: blijf hier
+  }
+  botenKies(true);
 }
 function botenLaad(eerste){
   fetch('/boten').then(function(r){ return r.json(); }).then(function(d){ botenData = d; botenRender(eerste); }).catch(function(){});

@@ -8,6 +8,7 @@
 #include "meteo.h"
 #include "getijdata.h"
 #include "bkos_net.h"
+#include "screen_info.h"   // info_boot_naam() — hotspotnaam = scheepsnaam
 #include "melding.h"
 #include "bkos_client.h"    // bkos_client_setup/stop() — alleen actief tijdens de tijdelijke hotspot
 #include "webapp.h"         // webapp_setup/stop()
@@ -351,8 +352,11 @@ static DNSServer _hs_dns;
 // teruggedraaid; het bestaande localStorage-mechanisme (webapp_html.h) is nu
 // weer de primaire weg voor "ingelogd blijven".
 static void _hs_creds_genereren() {
-    if (strlen(net_eigen_naam) > 0) snprintf(_hs_ssid, sizeof(_hs_ssid), "BKOS-%s", net_eigen_naam);
-    else                            snprintf(_hs_ssid, sizeof(_hs_ssid), "BKOS-NUI");
+    // 0.2.261129.5: het netwerk heet naar de boot (bv. "GLORY"), op elke computer aan boord gelijk.
+    // De computernaam (net_eigen_naam) is de plek aan boord (salon, vooronder) en hoort hier niet.
+    const char* bn = info_boot_naam();
+    if (bn && bn[0]) snprintf(_hs_ssid, sizeof(_hs_ssid), "%s", bn);
+    else             snprintf(_hs_ssid, sizeof(_hs_ssid), "BKOS");
     _hs_wachtwoord[0] = '\0';
 }
 

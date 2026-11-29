@@ -117,6 +117,7 @@ void        net_setup();
 void        net_loop();
 void        net_laden();
 void        net_opslaan();
+void        net_rol_wijzigen(uint8_t modus);   // bewuste rolwissel master/slave (schrijft ook NVS)
 void        net_pair_sturen();
 void        net_pair_bevestigen(int peer_idx);
 void        net_pair_weigeren(int peer_idx);

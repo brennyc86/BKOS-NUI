@@ -2,6 +2,8 @@
 #include "screen_netwerk.h"
 #include "nav_bar.h"
 #include "platform.h"
+#include "screen_config.h"   // pincode (config_ontgrendeld, pin_vereist_tonen) + computernaam bewerken
+#include "screen_info.h"     // info_boot_naam()
 
 // ─── Layout constanten ────────────────────────────────────────────────────────
 #define SNW_TAB_Y   CONTENT_Y
@@ -22,7 +24,9 @@
 
 // ─── Statische staat ──────────────────────────────────────────────────────────
 static byte    snw_tab              = 0;
-static uint8_t snw_opgeslagen_modus = 0xFF;
+static uint8_t snw_opgeslagen_modus = 0xFF;   // (niet meer gebruikt sinds 0.2.261129.5)
+static uint8_t snw_keuze_modus      = 0xFF;   // aangetikte rol; pas na TOEPASSEN + pincode echt gewijzigd
+#define SNW_MODI_N 2                           // MASTER, SLAVE (STANDALONE = master zonder slaves)
 
 // PIN-invoer (voor koppelen — pas actief na KOPPELEN knop)
 static char    snw_pin_buf[5]    = {0};
@@ -81,14 +85,14 @@ static void _snw_tabs_teken() {
 struct _ModiItem { uint8_t m; const char* naam; const char* beschr; uint16_t kleur; };
 
 static void _snw_modus_tab_teken() {
-    const _ModiItem _modi[3] = {
-        { NET_STANDALONE, "STANDALONE", "Geen netwerk, lokale bediening",        C_TEXT  },
-        { NET_MASTER,     "MASTER",     "Hoofd module — beheert netwerk en IO",  C_CYAN  },
-        { NET_SLAVE,      "SLAVE",      "Extra module met scherm en IO modules", C_GREEN },
+    const _ModiItem _modi[SNW_MODI_N] = {
+        { NET_MASTER, "MASTER", "Hoofdcomputer — leidend voor panelen; werkt ook alleen",            C_CYAN  },
+        { NET_SLAVE,  "SLAVE",  "Extra computer met eigen scherm en IO; werkt los zolang niet gekoppeld", C_GREEN },
     };
+    if (snw_keuze_modus == 0xFF) snw_keuze_modus = net_modus;
     int fy = SNW_VELD_Y;
-    for (int i = 0; i < 3; i++) {
-        bool sel = (net_modus == _modi[i].m);
+    for (int i = 0; i < SNW_MODI_N; i++) {
+        bool sel = (snw_keuze_modus == _modi[i].m);
         tft.fillRect(4, fy, TFT_W-8, SNW_MODUS_H-2,
                      sel ? C_SURFACE2 : (i%2==0 ? C_SURFACE : C_BG));
 #if SCREEN_SMALL
@@ -107,6 +111,23 @@ static void _snw_modus_tab_teken() {
         tft.setCursor(56, fy + 30); tft.print(_modi[i].beschr);
 #endif
         fy += SNW_MODUS_H;
+    }
+
+    // Computernaam (plek aan boord) — tik = bewerken in CONFIG
+    {
+        fy += 4;
+        bool heeft = net_eigen_naam[0] != 0;
+        tft.fillRoundRect(4, fy, TFT_W-8, 30, 5, C_SURFACE2);
+        tft.drawRoundRect(4, fy, TFT_W-8, 30, 5, C_SURFACE3);
+        tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+        tft.setCursor(16, fy + 11);
+        const char* bn = info_boot_naam();
+        char t[80];
+        snprintf(t, sizeof(t), "COMPUTER: %s  (boot %s)  - tik om te wijzigen",
+                 heeft ? net_eigen_naam : "(geen naam, bv. salon)", (bn && bn[0]) ? bn : "?");
+        tft.setTextColor(heeft ? C_TEXT : C_AMBER);
+        tft.print(t);
+        fy += 30;
     }
 
     // Auto-verbinden toggle
@@ -164,18 +185,19 @@ static void _snw_modus_tab_teken() {
         fy += 34;
     }
 
-    // Herstart-banner of OPSLAAN
-    if (snw_opgeslagen_modus != 0xFF) {
+    // Rolwissel: alleen na een bewuste bevestiging (+ pincode) en een herstart.
+    // Voorheen veranderde één tik op een rij de rol meteen, en werd hij bij de volgende
+    // net_opslaan() stilletjes bewaard — een losse (spook)tik kon zo master en slave omwisselen.
+    if (snw_keuze_modus != net_modus) {
         tft.fillRect(4, fy+4, TFT_W-8, 36, C_AMBER);
         tft.setTextSize(1); tft.setTextColor(C_BG);
-        tft.setCursor(12, fy+14); tft.print("Herstart vereist om modus toe te passen.");
+        tft.setCursor(12, fy+14);
+        tft.print(snw_keuze_modus == NET_MASTER ? "Wordt MASTER na herstart" : "Wordt SLAVE na herstart");
 #if SCREEN_SMALL
-        ui_knop(TFT_W-90, fy+4, 86, 36, "HERSTART", C_RED_BRIGHT, C_TEXT);
+        ui_knop(TFT_W-90, fy+4, 86, 36, "TOEPASSEN", C_RED_BRIGHT, C_TEXT);
 #else
-        ui_knop(TFT_W-180, fy+4, 160, 36, "HERSTART NU", C_RED_BRIGHT, C_TEXT);
+        ui_knop(TFT_W-180, fy+4, 160, 36, "TOEPASSEN", C_RED_BRIGHT, C_TEXT);
 #endif
-    } else {
-        ui_knop(TFT_W/2-80, fy+4, 160, 36, "OPSLAAN", C_CYAN, C_BG);
     }
 }
 
@@ -629,7 +651,7 @@ static void _snw_status_tab_teken() {
 
     uint8_t own_mac[6]; net_get_eigen_mac(own_mac);
     _rij("Eigen MAC",  net_mac_str(own_mac).c_str(), C_TEXT);
-    _rij("Eigen naam", net_eigen_naam,                C_TEXT);
+    _rij("Computer",   net_eigen_naam[0] ? net_eigen_naam : "(geen naam)", C_TEXT);
     _rij("Modus",      net_modus_naam(net_modus),     C_CYAN);
 
     if (net_modus != NET_MASTER) {
@@ -671,11 +693,16 @@ void screen_netwerk_teken() {
 
 void screen_netwerk_run(int x, int y, bool aanraking) {
     if (!aanraking) return;
+    if (pin_overlay_actief) {   // pincode voor een rolwissel
+        if (pin_overlay_run(x, y)) scherm_bouwen = true;
+        return;
+    }
 
     int nav = nav_bar_klik(x, y);
     if (nav >= 0 && nav != actief_scherm) {
-        snw_opgeslagen_modus = 0xFF;
+        snw_keuze_modus = 0xFF;
         snw_beheer_peer = -1;
+        config_ontgrendeld = false;   // pincode van een rolwissel geldt alleen op dit scherm
         actief_scherm = nav; scherm_bouwen = true; return;
     }
 
@@ -698,13 +725,17 @@ void screen_netwerk_run(int x, int y, bool aanraking) {
     if (snw_tab == 0) {
         int fy  = SNW_VELD_Y;
         int rij = (y - fy) / SNW_MODUS_H;
-        if (rij >= 0 && rij < 3) {
-            const uint8_t modi_waarden[3] = { NET_STANDALONE, NET_MASTER, NET_SLAVE };
-            net_modus = modi_waarden[rij];
-            snw_opgeslagen_modus = 0xFF;
+        if (rij >= 0 && rij < SNW_MODI_N) {
+            const uint8_t modi_waarden[SNW_MODI_N] = { NET_MASTER, NET_SLAVE };
+            snw_keuze_modus = modi_waarden[rij];   // alleen kiezen; TOEPASSEN wijzigt echt
             scherm_bouwen = true; return;
         }
-        int toggle_y = SNW_VELD_Y + 3 * SNW_MODUS_H + 4;
+        int naam_y = SNW_VELD_Y + SNW_MODI_N * SNW_MODUS_H + 4;
+        if (y >= naam_y && y < naam_y + 30) {
+            screen_config_computernaam_bewerken();
+            return;
+        }
+        int toggle_y = naam_y + 30 + 4;
         if (y >= toggle_y && y < toggle_y + 30) {
             net_auto_verbinden = !net_auto_verbinden;
             net_opslaan();
@@ -723,19 +754,16 @@ void screen_netwerk_run(int x, int y, bool aanraking) {
             scherm_bouwen = true; return;
         }
         int knop_y = isync_y + 34;
-        if (y >= knop_y && y < knop_y + 36) {
-            if (snw_opgeslagen_modus != 0xFF) {
+        if (y >= knop_y && y < knop_y + 40 && snw_keuze_modus != 0xFF && snw_keuze_modus != net_modus) {
 #if SCREEN_SMALL
-                if (x >= TFT_W-90) { net_opslaan(); PLATFORM_REBOOT(); }
+            bool op_knop = (x >= TFT_W-90);
 #else
-                if (x >= TFT_W-180) { net_opslaan(); PLATFORM_REBOOT(); }
+            bool op_knop = (x >= TFT_W-180);
 #endif
-            } else {
-                if (x >= TFT_W/2-80 && x < TFT_W/2+80) {
-                    snw_opgeslagen_modus = net_modus;
-                    net_opslaan();
-                    scherm_bouwen = true;
-                }
+            if (op_knop) {
+                if (!config_ontgrendeld) { pin_vereist_tonen(); return; }
+                net_rol_wijzigen(snw_keuze_modus);
+                PLATFORM_REBOOT();
             }
         }
         return;

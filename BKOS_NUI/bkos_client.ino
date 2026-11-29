@@ -1210,7 +1210,8 @@ static volatile bool _boten_bezig = false;
 static unsigned long _boten_ms = 0;
 static int _mdns_modus = -1;
 static uint32_t _mdns_ip = 0;   // STA-IP waarmee mDNS is gestart
-static char _mdns_host[24] = "";
+static char _mdns_host[48] = "";
+static char _mdns_comp[NET_NAAM_LEN] = "";   // computernaam waarmee mDNS is gestart
 static char _mdns_bid[32] = "";    // scheepsnaam (genormaliseerd) waarmee mDNS is gestart
 static char _eigen_id[13] = "";
 static char _claim_bid[32] = "";    // scheepsnaam waarvoor nu <bid>.local gepubliceerd is ("" = geen)
@@ -1263,9 +1264,13 @@ static void _mdns_start() {
     _claim_bkos = false; _claim_bid[0] = 0; _beste_bkos_vorig = _beste_boot_vorig = false; _scans_sinds_start = 0;
     _boten_ms = 0;   // meteen na het (her)starten een scan, zodat de namen snel beschikbaar zijn
     _eigen_id_maken();
-    snprintf(_mdns_host, sizeof(_mdns_host), "bkos-%s", _eigen_id + 8);
-    if (!MDNS.begin(_mdns_host)) return;
+    // Eigen naam: <boot>-<plek> (glory-salon.local) zodra beide bekend zijn, anders bkos-<MAC>
     char bid[32]; _bkos_norm(info_boot_naam(), bid, sizeof(bid));
+    char plek[NET_NAAM_LEN + 1]; _bkos_norm(net_eigen_naam, plek, sizeof(plek));
+    if (bid[0] && plek[0]) snprintf(_mdns_host, sizeof(_mdns_host), "%s-%s", bid, plek);
+    else                   snprintf(_mdns_host, sizeof(_mdns_host), "bkos-%s", _eigen_id + 8);
+    strncpy(_mdns_comp, net_eigen_naam, sizeof(_mdns_comp) - 1); _mdns_comp[sizeof(_mdns_comp) - 1] = 0;
+    if (!MDNS.begin(_mdns_host)) return;
     strncpy(_mdns_bid, bid, sizeof(_mdns_bid) - 1); _mdns_bid[sizeof(_mdns_bid) - 1] = 0;
     MDNS.addService("bkos", "tcp", BKOS_WS_POORT);
     MDNS.addServiceTxt("bkos", "tcp", "comp", String(net_eigen_naam).c_str());
@@ -1522,6 +1527,7 @@ void bkos_client_loop() {
         static unsigned long mdns_poging_ms = 0;
         char bid_nu[32]; _bkos_norm(info_boot_naam(), bid_nu, sizeof(bid_nu));   // scheepsnaam gewijzigd -> TXT + <naam>.local opnieuw
         bool mdns_nodig = !_mdns_gestart || _mdns_modus != net_modus || strcmp(bid_nu, _mdns_bid) != 0 ||
+                          strcmp(net_eigen_naam, _mdns_comp) != 0 ||
                           (WiFi.status() == WL_CONNECTED && _mdns_ip != (uint32_t)WiFi.localIP());
         if (mdns_nodig && !_boten_bezig && millis() - mdns_poging_ms > 3000UL) {
             mdns_poging_ms = millis();

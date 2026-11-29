@@ -6,6 +6,7 @@
 #include "io_deel.h"      // gedeelde IO tussen master en slaves
 #if PLATFORM_ESP32
 #include "esp_heap_caps.h"   // ontvangstwachtrij in PSRAM
+#include <Preferences.h>     // rol (master/slave) ook in NVS
 #endif
 #include "lamp.h"         // lamp_aan[] — virtuele "**IL_<N>"-lampgroepen (zie io_il_lamp_nr)
 #include "app_manager.h"  // apps[], apps_cnt, app_master_lijst_verwerken
@@ -29,7 +30,7 @@ uint8_t   lua_net_q_cnt = 0;
 uint8_t  net_modus        = NET_SLAVE;
 NetPeer  net_peers[NET_MAX_PEERS];
 int      net_peers_cnt    = 0;
-char     net_eigen_naam[NET_NAAM_LEN] = "BKOS-NUI";
+char     net_eigen_naam[NET_NAAM_LEN] = "";   // plek aan boord (salon, vooronder, ...); "" = nog niet ingesteld
 uint8_t  net_master_mac[6] = {0};
 bool     net_gepaard      = false;
 bool     net_pair_wacht   = false;
@@ -167,25 +168,67 @@ static void _mac_van_str(const char* str, uint8_t* mac) {
 }
 
 // ─── SPIFFS opslaan / laden ───────────────────────────────────────────────────
+// 0.2.261129.5: de rol (master/slave) staat ook in NVS. Een ontbrekend of half geschreven
+// netwerkbestand (herstart tijdens schrijven, volle opslag, herinstallatie van de opslag) zette een
+// master vroeger stilletjes terug naar slave. STANDALONE bestaat niet meer: dat is gewoon master.
+static uint8_t _modus_nvs_lezen() {
+#if PLATFORM_ESP32
+    Preferences p; p.begin("bkos_net", true);
+    uint8_t m = p.getUChar("modus", 0xFF);
+    p.end();
+    return m;
+#else
+    return 0xFF;
+#endif
+}
+static void _modus_nvs_schrijven(uint8_t m) {
+#if PLATFORM_ESP32
+    if (_modus_nvs_lezen() == m) return;   // flash sparen
+    Preferences p; p.begin("bkos_net", false);
+    p.putUChar("modus", m);
+    p.end();
+#endif
+}
+
+// Bewuste rolwissel (NETWERK-scherm, na pincode): de enige plek die de opgeslagen rol verandert.
+void net_rol_wijzigen(uint8_t m) {
+    m = _modus_geldig(m);
+    if (m == 0xFF) return;
+    net_modus = m;
+    _modus_nvs_schrijven(m);
+    net_opslaan();
+}
+static uint8_t _modus_geldig(uint8_t m) {
+    if (m == NET_STANDALONE) return NET_MASTER;
+    return (m == NET_MASTER || m == NET_SLAVE) ? m : 0xFF;
+}
+
+// Oude standaardnamen ("BKOS-NUI" of de scheepsnaam zelf) zijn geen plek aan boord
+static void _naam_opschonen() {
+    const char* bn = info_boot_naam();
+    if (!strcmp(net_eigen_naam, "BKOS-NUI") || (bn && bn[0] && !strcasecmp(net_eigen_naam, bn))) net_eigen_naam[0] = 0;
+}
+
 void net_laden() {
-    net_modus = NET_SLAVE;   // standaard voor nieuwe unit
+    uint8_t nvs = _modus_geldig(_modus_nvs_lezen());
+    net_modus = (nvs != 0xFF) ? nvs : NET_SLAVE;   // nieuwe unit: slave
     net_auto_verbinden = true;
     net_scherm_sync    = true;
-    snprintf(net_eigen_naam, NET_NAAM_LEN, "BKOS-NUI");
+    net_eigen_naam[0] = 0;
     memset(net_master_mac, 0, 6);
     net_peers_cnt = 0;
 
-    if (!SPIFFS.exists(NET_BESTAND)) {
-        // Gebruik bootnaam als standaard apparaatnaam
-        const char* bn = info_boot_naam();
-        if (bn && strlen(bn) > 0) strncpy(net_eigen_naam, bn, NET_NAAM_LEN - 1);
-        return;
-    }
+    if (!SPIFFS.exists(NET_BESTAND)) return;
     File f = SPIFFS.open(NET_BESTAND, "r");
     if (!f) return;
+    bool modus_in_bestand = false;
     while (f.available()) {
         String lijn = f.readStringUntil('\n'); lijn.trim();
-        if (lijn.startsWith("modus:"))         net_modus = (uint8_t)lijn.substring(6).toInt();
+        if (lijn.startsWith("modus:")) {
+            uint8_t m = _modus_geldig((uint8_t)lijn.substring(6).toInt());
+            // NVS is leidend als die er is (wordt alleen bij een bewuste rolwissel geschreven)
+            if (m != 0xFF && nvs == 0xFF) { net_modus = m; modus_in_bestand = true; }
+        }
         if (lijn.startsWith("naam:"))          strncpy(net_eigen_naam, lijn.substring(5).c_str(), NET_NAAM_LEN - 1);
         if (lijn.startsWith("master:"))        _mac_van_str(lijn.substring(7).c_str(), net_master_mac);
         if (lijn.startsWith("auto_verbinden:")) net_auto_verbinden = (lijn.substring(15).toInt() != 0);
@@ -193,6 +236,8 @@ void net_laden() {
         if (lijn.startsWith("inst_sync:"))     net_inst_sync      = (lijn.substring(10).toInt() != 0);
     }
     f.close();
+    if (modus_in_bestand) _modus_nvs_schrijven(net_modus);   // eenmalige overname naar NVS
+    _naam_opschonen();
 
     if (!SPIFFS.exists(NET_PEERS_BESTAND)) return;
     File fp = SPIFFS.open(NET_PEERS_BESTAND, "r");
@@ -222,7 +267,9 @@ void net_laden() {
 
 void net_opslaan() {
     SPIFFS_BEGIN();
-    File f = SPIFFS.open(NET_BESTAND, "w");
+    // Eerst naar een tijdelijk bestand, dan pas het echte vervangen: een herstart tijdens het
+    // schrijven laat zo nooit een leeg/half netwerkbestand achter.
+    File f = SPIFFS.open(NET_BESTAND ".tmp", "w");
     if (!f) return;
     f.printf("modus:%d\n",          net_modus);
     f.printf("naam:%s\n",           net_eigen_naam);
@@ -230,10 +277,15 @@ void net_opslaan() {
     f.printf("scherm_sync:%d\n",    (int)net_scherm_sync);
     f.printf("inst_sync:%d\n",      (int)net_inst_sync);
     if (net_master_bekend()) f.printf("master:%s\n", net_mac_str(net_master_mac).c_str());
+    size_t grootte = f.size();
     f.close();
+    if (grootte > 0) {
+        SPIFFS.remove(NET_BESTAND);
+        SPIFFS.rename(NET_BESTAND ".tmp", NET_BESTAND);
+    }
 
     if (net_modus == NET_MASTER && net_peers_cnt > 0) {
-        File fp = SPIFFS.open(NET_PEERS_BESTAND, "w");
+        File fp = SPIFFS.open(NET_PEERS_BESTAND ".tmp", "w");
         if (!fp) return;
         for (int i = 0; i < net_peers_cnt; i++) {
             if (!net_peers[i].bevestigd) continue;
@@ -244,7 +296,9 @@ void net_opslaan() {
                 net_peers[i].pin,
                 (unsigned)net_peers[i].comp_nr);
         }
+        size_t pg = fp.size();
         fp.close();
+        if (pg > 0) { SPIFFS.remove(NET_PEERS_BESTAND); SPIFFS.rename(NET_PEERS_BESTAND ".tmp", NET_PEERS_BESTAND); }
     }
 }
 

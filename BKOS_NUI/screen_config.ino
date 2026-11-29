@@ -1477,6 +1477,29 @@ static void cfg_hoofd_teken() {
 #define CFG_BOOT_INHOUD_H   (44 * 4 + 50 + 44 + 44 + 44 + 44)
 #define CFG_BOOT_MAX_SCROLL max(0, CFG_SUB_Y0 + CFG_BOOT_INHOUD_H - (int)NAV_Y)
 
+// Toetsenbord voor de computernaam (plek aan boord: salon, vooronder, kuip). Ook vanaf NETWERK.
+static void _cfg_computernaam_kb_openen() {
+    cfg_bewerk_apparaatnaam = true;
+    strncpy(cfg_invoer, net_eigen_naam, CFG_INVOER_LEN - 1);
+    if (strcmp(cfg_invoer, "BKOS-NUI") == 0) cfg_invoer[0] = '\0';
+    cfg_invoer[CFG_INVOER_LEN - 1] = '\0';
+    strncpy(cfg_kb_label, "Computer:", 24);
+    cfg_kb_numeriek = false; cfg_geselecteerd = -1;
+    cfg_kb_info_mode = false;  // zelfde als de oorspronkelijke tik op het veld (opslaan via cfg_bewerk_apparaatnaam)
+    cfg_kb_opgeslagen = false; kb_sym = false;
+    cfg_toetsenbord_actief = true;
+    screen_config_toetsenbord_teken();
+}
+static bool _cfg_naam_na_teken = false;
+
+void screen_config_computernaam_bewerken() {
+    actief_scherm = SCREEN_CONFIG;
+    cfg_deelscherm = 1;
+    cfg_boot_scroll_y = 0;
+    _cfg_naam_na_teken = true;   // na het tekenen van CONFIG → BOOT meteen toetsenbord (of pincode)
+    scherm_bouwen = true;
+}
+
 static void cfg_boot_teken() {
     tft.fillRect(0, CFG_CONT_Y, TFT_W, NAV_Y - CFG_CONT_Y, C_BG);
     cfg_sub_header("BOOT");
@@ -1543,7 +1566,7 @@ static void cfg_boot_teken() {
     // Naam module
     tft.fillRoundRect(8, y, TFT_W - 16, 40, 6, C_SURFACE);
     tft.setTextSize(1); tft.setTextColor(ontg ? C_TEXT_DIM : C_DARK_GRAY);
-    tft.setCursor(18, y + (40 - 8) / 2); TFT_BASIS(tft.print("NAAM MODULE"));
+    tft.setCursor(18, y + (40 - 8) / 2); TFT_BASIS(tft.print("COMPUTER (PLEK)"));
     tft.fillRoundRect(130, y + 4, 300, 32, 5, ontg ? C_SURFACE2 : C_SURFACE);
     tft.drawRoundRect(130, y + 4, 300, 32, 5, C_SURFACE3);
     tft.setTextSize(2);
@@ -1551,7 +1574,7 @@ static void cfg_boot_teken() {
         bool heeft_naam = (strlen(net_eigen_naam) > 0 && strcmp(net_eigen_naam, "BKOS-NUI") != 0);
         tft.setTextColor(ontg ? (heeft_naam ? C_TEXT : C_TEXT_DIM) : C_DARK_GRAY);
         tft.setCursor(138, y + 4 + (32 - 16) / 2);
-        tft.print(ontg ? (heeft_naam ? net_eigen_naam : "(tik om naam in te stellen)") : "***");
+        tft.print(ontg ? (heeft_naam ? net_eigen_naam : "(bv. salon, vooronder)") : "***");
     }
     y += 44;
 
@@ -2161,15 +2184,7 @@ static void cfg_boot_run(int x, int y) {
 
     if (y >= nm_y && y < nm_y + 44 && x >= 130 && x < 430) {
         if (!ontg) { pin_vereist_tonen(); return; }
-        cfg_bewerk_apparaatnaam = true;
-        strncpy(cfg_invoer, net_eigen_naam, CFG_INVOER_LEN - 1);
-        if (strcmp(cfg_invoer, "BKOS-NUI") == 0) cfg_invoer[0] = '\0';
-        cfg_invoer[CFG_INVOER_LEN - 1] = '\0';
-        strncpy(cfg_kb_label, "Module naam:", 24);
-        cfg_kb_numeriek = false; cfg_geselecteerd = -1;
-        cfg_kb_info_mode = false; cfg_kb_opgeslagen = false; kb_sym = false;
-        cfg_toetsenbord_actief = true;
-        screen_config_toetsenbord_teken();
+        _cfg_computernaam_kb_openen();
         return;
     }
 
@@ -3207,6 +3222,11 @@ void screen_config_teken() {
 #endif
 #endif
     nav_bar_teken();
+    if (_cfg_naam_na_teken) {
+        _cfg_naam_na_teken = false;
+        if (config_ontgrendeld) _cfg_computernaam_kb_openen();
+        else                    pin_vereist_tonen();
+    }
 }
 
 void screen_config_run(int x, int y, bool aanraking) {

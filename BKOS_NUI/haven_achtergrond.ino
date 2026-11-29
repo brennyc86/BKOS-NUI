@@ -90,15 +90,45 @@ static void _hav_user_naam(int slot, char* buf, size_t buflen) {
 // map ook voor andere doeleinden dan het HAVEN-dashboard gebruikt wordt).
 // mkdir is op SPIFFS een no-op/virtueel, verder identiek aan de app-migratie
 // in app_manager.cpp.
+// 0.2.261129.1: één mapoverzicht per map i.p.v. tot ~120 losse exists()-aanroepen. Op SPIFFS
+// doorzoekt elke exists() van een NIET-bestaand bestand de hele partitie; op de 9,5 MB-partitie
+// (volledige herinstallatie) hield dat kern 1 via ipc1 (flash-cache uit) tientallen seconden bezet.
+// Werkt zowel op SPIFFS (platte namen, "map" = voorvoegsel) als op FATFS (echte mappen).
+static int _hav_slot_uit_naam(const char* pad, const char* voorvoegsel) {
+    const char* p = strstr(pad, voorvoegsel);
+    if (!p) return -1;
+    p += strlen(voorvoegsel);
+    if (*p < '0' || *p > '9') return -1;
+    int n = atoi(p);
+    return (n >= 0 && n < HAVEN_USER_FOTO_MAX) ? n : -1;
+}
+
+// Vult aanwezig[slot] voor alle bestanden in map `map` waarvan de naam `voorvoegsel`<N>.jpg bevat.
+static void _hav_map_lezen(const char* map, const char* voorvoegsel, bool* aanwezig) {
+    File dir = SPIFFS.open(map);
+    if (!dir) return;
+    if (!dir.isDirectory()) { dir.close(); return; }
+    for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+        int slot = _hav_slot_uit_naam(f.path(), voorvoegsel);
+        f.close();
+        if (slot >= 0) aanwezig[slot] = true;
+    }
+    dir.close();
+}
+
 static void _hav_map_migreren() {
     if (!SPIFFS.exists("/fotos")) SPIFFS.mkdir("/fotos");
+    bool nieuw_ok[HAVEN_USER_FOTO_MAX] = {false}, oud1_ok[HAVEN_USER_FOTO_MAX] = {false}, oud2_ok[HAVEN_USER_FOTO_MAX] = {false};
+    _hav_map_lezen("/fotos", "foto_", nieuw_ok);
+    _hav_map_lezen("/haven", "foto_", oud1_ok);
+    _hav_map_lezen("/", "/haven_u", oud2_ok);
     for (int slot = 0; slot < HAVEN_USER_FOTO_MAX; slot++) {
+        if (nieuw_ok[slot] || (!oud1_ok[slot] && !oud2_ok[slot])) continue;
         char nieuw[24]; _hav_user_naam(slot, nieuw, sizeof(nieuw));
-        if (SPIFFS.exists(nieuw)) continue;
-        char oud1[24]; snprintf(oud1, sizeof(oud1), "/haven/foto_%d.jpg", slot);
-        char oud2[24]; snprintf(oud2, sizeof(oud2), "/haven_u%d.jpg", slot);
-        if (SPIFFS.exists(oud1))      SPIFFS.rename(oud1, nieuw);
-        else if (SPIFFS.exists(oud2)) SPIFFS.rename(oud2, nieuw);
+        char oud[24];
+        if (oud1_ok[slot]) snprintf(oud, sizeof(oud), "/haven/foto_%d.jpg", slot);
+        else               snprintf(oud, sizeof(oud), "/haven_u%d.jpg", slot);
+        SPIFFS.rename(oud, nieuw);
     }
 }
 
@@ -109,12 +139,11 @@ bool haven_gebruikersfoto_scan_klaar() { return _hav_scan_klaar; }
 
 static void _hav_scan_uitvoeren() {
     _hav_map_migreren();
+    bool aanwezig[HAVEN_USER_FOTO_MAX] = {false};
+    _hav_map_lezen("/fotos", "foto_", aanwezig);
     hav_user_cnt = 0;
-    char naam[24];
-    for (int slot = 0; slot < HAVEN_USER_FOTO_MAX; slot++) {
-        _hav_user_naam(slot, naam, sizeof(naam));
-        if (SPIFFS.exists(naam)) hav_user_slot[hav_user_cnt++] = slot;
-    }
+    for (int slot = 0; slot < HAVEN_USER_FOTO_MAX; slot++)
+        if (aanwezig[slot]) hav_user_slot[hav_user_cnt++] = slot;
 }
 
 static void _hav_scan_taak(void*) {

@@ -320,7 +320,7 @@ void bkos_lus_tik() {
 #if PLATFORM_ESP32
 extern "C" { extern void* volatile pxCurrentTCB[]; }
 #define TK_N   16
-#define TK_TAB 20
+#define TK_TAB 24
 #define TK_MAGIC 0x71C4A55EUL
 static RTC_NOINIT_ATTR uint32_t _tk_cur[2][TK_N];
 static RTC_NOINIT_ATTR uint32_t _tk_pos[2];
@@ -419,7 +419,8 @@ static void IRAM_ATTR _tk_hook1() {
 static void _tk_tabel_vullen() {
     static const char* namen[] = { "loopTask", "gui_taak", "logboek", "bewaker", "ipc0", "ipc1", "wifi", "tiT",
                                    "esp_timer", "sys_evt", "io_taak", "arduino_events", "btController",
-                                   "nimble_host", "vic_ble", "app_router", "ble_app", "brug_ble" };
+                                   "nimble_host", "vic_ble", "app_router", "ble_app", "brug_ble",
+                                   "haven_scan", "boten", "auto_stuur" };
     int n = 0;
     for (int c = 0; c < 2 && n < TK_TAB; c++) {
         _tk_tab_h[n] = (uint32_t)xTaskGetIdleTaskHandleForCPU(c);

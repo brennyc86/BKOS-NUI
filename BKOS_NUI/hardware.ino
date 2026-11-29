@@ -17,6 +17,7 @@
 #include "screen_meteo.h"
 #include "screen_config.h"
 #include "screen_kleur.h"
+#include "screen_huisnaam.h"
 #include "screen_haven.h"
 #include "haven_achtergrond.h"
 #include "screen_bestanden.h"
@@ -190,6 +191,7 @@ static void _gui_taak(void*) {
                     case SCREEN_HUISPANEEL: screen_huispaneel_teken();  break;
                     case SCREEN_LAMPEN:     screen_lampen_teken();      break;
                     case SCREEN_KLEUR:      screen_kleur_teken();       break;
+                    case SCREEN_HUISNAAM:   screen_huisnaam_teken();    break;
                     case SCREEN_HAVEN:      screen_haven_teken();       break;
                     case SCREEN_BESTANDEN:  screen_bestanden_teken();   break;
                     case SCREEN_GAST:       screen_gast_teken();        break;
@@ -349,6 +351,7 @@ static void _gui_taak(void*) {
                             case SCREEN_HUISPANEEL: screen_huispaneel_run(ts_x, ts_y, true); break;
                             case SCREEN_LAMPEN:     screen_lampen_run(ts_x, ts_y, true);    break;
                             case SCREEN_KLEUR:      screen_kleur_run(ts_x, ts_y, true);     break;
+                            case SCREEN_HUISNAAM:   screen_huisnaam_run(ts_x, ts_y, true);  break;
                             case SCREEN_HAVEN:      screen_haven_run(ts_x, ts_y, true);     break;
                             case SCREEN_BESTANDEN:  screen_bestanden_run(ts_x, ts_y, true); break;
                             case SCREEN_GAST:       screen_gast_run(ts_x, ts_y, true);      break;
@@ -895,6 +898,7 @@ void hw_loop() {
                 case SCREEN_HUISPANEEL: screen_huispaneel_teken();  break;
                 case SCREEN_LAMPEN:     screen_lampen_teken();      break;
                 case SCREEN_KLEUR:      screen_kleur_teken();       break;
+                    case SCREEN_HUISNAAM:   screen_huisnaam_teken();    break;
                 case SCREEN_HAVEN:      screen_haven_teken();       break;
                 case SCREEN_BESTANDEN:  screen_bestanden_teken();   break;
                 case SCREEN_GAST:       screen_gast_teken();        break;
@@ -1036,6 +1040,7 @@ void hw_loop() {
                         case SCREEN_HUISPANEEL: screen_huispaneel_run(ts_x, ts_y, true); break;
                         case SCREEN_LAMPEN:     screen_lampen_run(ts_x, ts_y, true);    break;
                         case SCREEN_KLEUR:      screen_kleur_run(ts_x, ts_y, true);     break;
+                            case SCREEN_HUISNAAM:   screen_huisnaam_run(ts_x, ts_y, true);  break;
                         case SCREEN_HAVEN:      screen_haven_run(ts_x, ts_y, true);     break;
                         case SCREEN_BESTANDEN:  screen_bestanden_run(ts_x, ts_y, true); break;
                         case SCREEN_GAST:       screen_gast_run(ts_x, ts_y, true);      break;

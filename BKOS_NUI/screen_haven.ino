@@ -8,6 +8,7 @@
 #include "huispaneel.h"
 #include "bkos_net.h"      // net_io_apparaat_toggle/net_app_staat_sturen
 #include "nav_bar.h"        // sb_scherm_teken, SB_KLOK_X
+#include "screen_huisnaam.h" // scheepsnaam midden in de statusbalk
 #include "haven_achtergrond.h"
 
 extern int hw_touch_drag_dy;  // y-delta van swipe, ingesteld door hardware.ino vóór screen_X_run
@@ -725,6 +726,7 @@ void screen_haven_teken() {
     haven_achtergrond_teken();   // achtergrondfoto (incl. letterbox-fill) — tegels komen er overheen
 
     sb_scherm_teken("HAVEN", C_CYAN);
+    huisnaam_teken(0);
     ui_knop(HV_BACK_X, HV_BACK_Y, HV_BACK_W, HV_BACK_H, HV_BACK_LBL, C_SURFACE2, C_TEXT_DIM);
     // "Scan nog bezig"-melding zit nu in het lichtere hoekje rechtsonder van
     // de achtergrondfoto zelf (haven_achtergrond.ino: _hab_hoek_teken()) —

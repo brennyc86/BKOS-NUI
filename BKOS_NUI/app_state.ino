@@ -1,4 +1,5 @@
 #include "lettertype.h"   // lettertype_keuze (fnt=)
+#include "screen_huisnaam.h"   // hn_*=
 #include "app_state.h"
 #include "hw_io.h"
 #include "io.h"
@@ -80,6 +81,11 @@ void state_save() {
     f.printf("bootlt=%d\n",  (int)boot_licht_instelling);
     f.printf("bootam=%d\n",  (int)boot_vaarmodus_auto);
     f.printf("boothvd=%d\n", (int)boot_haven_naar_dashboard);
+    f.printf("hn_aan=%d\n", (int)huisnaam_aan);
+    f.printf("hn_kl=%u\n",  (unsigned)huisnaam_kleur);
+    f.printf("hn_ba=%d\n",  (int)huisnaam_achter_aan);
+    f.printf("hn_bg=%u\n",  (unsigned)huisnaam_achter);
+    f.printf("hn_fnt=%d\n", (int)huisnaam_fnt);
     f.printf("bootapp=%s\n", boot_app_id);
     f.printf("ota_auto=%d\n", (int)ota_auto_update);
     f.printf("updpin=%d\n",   (int)update_zonder_pin);
@@ -192,6 +198,11 @@ void state_load() {
         if (key == "bootlt")    boot_licht_instelling = (byte)constrain(val.toInt(), 0, 2);
         if (key == "bootam")    boot_vaarmodus_auto   = (val.toInt() != 0);
         if (key == "boothvd")   boot_haven_naar_dashboard = (val.toInt() != 0);
+        if (key == "hn_aan")    huisnaam_aan        = (val.toInt() != 0);
+        if (key == "hn_kl")     huisnaam_kleur      = (uint16_t)val.toInt();
+        if (key == "hn_ba")     huisnaam_achter_aan = (val.toInt() != 0);
+        if (key == "hn_bg")     huisnaam_achter     = (uint16_t)val.toInt();
+        if (key == "hn_fnt")    huisnaam_fnt        = (int8_t)constrain(val.toInt(), -1, 60);
         if (key == "bootapp")   { strncpy(boot_app_id, val.c_str(), sizeof(boot_app_id) - 1); boot_app_id[sizeof(boot_app_id) - 1] = '\0'; }
         if (key == "ota_auto")  ota_auto_update        = (val.toInt() != 0);
         if (key == "updpin")    update_zonder_pin      = (val.toInt() != 0);

@@ -7,5 +7,6 @@
 // het bestaande config-toetsenbord). Bereikbaar via CONFIG → WEERGAVE &
 // ENERGIE → EIGEN KLEURPATROON BEWERKEN.
 
+bool kleur_tekst_lezen(const char* in, uint16_t* out);   // "#RRGGBB" of "R,G,B" → RGB565
 void screen_kleur_teken();
 void screen_kleur_run(int x, int y, bool aanraking);

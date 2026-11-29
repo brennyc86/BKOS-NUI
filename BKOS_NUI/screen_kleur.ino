@@ -129,7 +129,7 @@ static void _kl_open_kb() {
     screen_config_toetsenbord_teken();
 }
 
-static bool _kl_parse_kleur(const char* in, uint16_t* out) {
+bool kleur_tekst_lezen(const char* in, uint16_t* out) {
     char s[24]; strncpy(s, in, sizeof(s) - 1); s[sizeof(s) - 1] = '\0';
     char* p = s; while (*p == ' ') p++;
     if (*p == '#') p++;
@@ -203,7 +203,7 @@ void screen_kleur_run(int x, int y, bool aanraking) {
         if (screen_config_toetsenbord_run(x, y)) {
             if (cfg_kb_opgeslagen && kl_ov_veld >= 0) {
                 uint16_t kleur;
-                if (_kl_parse_kleur(cfg_invoer, &kleur)) {
+                if (kleur_tekst_lezen(cfg_invoer, &kleur)) {
                     *_kl_veld_ptr(kl_ov_veld) = kleur;
                     _kl_live_toepassen();
                 }

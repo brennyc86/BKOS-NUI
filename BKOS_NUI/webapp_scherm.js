@@ -1117,7 +1117,7 @@ var BKS = (function () {
   }
 
   // ── IO OVERZICHT (screen_io.ino) ───────────────────────────────────────────
-  var IO_RIJ_H = 44, IO_RIJEN = Math.trunc(CONTENT_H / IO_RIJ_H), ioPagina = 0;
+  var IO_RIJEN = 8, IO_RIJ_H = Math.trunc(CONTENT_H / IO_RIJEN), ioPagina = 0;   // 8 = één module per pagina, zoals de firmware
   var C_LIGHT_OFF = RGB(18, 22, 38), C_LIGHT_COOLING = RGB(160, 80, 0), C_LIGHT_PENDING = RGB(180, 160, 50);
   function ioStaat(k) {   // io_licht_staat(): ingang = AAN/UIT; uitgang = UIT / KOELT / WACHT / AAN
     var d = S.io, aan = d.o[k] === 1 || d.o[k] === 3, inn = !!d.i[k];

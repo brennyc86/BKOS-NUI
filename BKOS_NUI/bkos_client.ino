@@ -1273,9 +1273,9 @@ static void _mdns_start() {
     if (!MDNS.begin(_mdns_host)) return;
     strncpy(_mdns_bid, bid, sizeof(_mdns_bid) - 1); _mdns_bid[sizeof(_mdns_bid) - 1] = 0;
     MDNS.addService("bkos", "tcp", BKOS_WS_POORT);
-    MDNS.addServiceTxt("bkos", "tcp", "comp", String(net_eigen_naam).c_str());
-    MDNS.addServiceTxt("bkos", "tcp", "boot", info_boot_naam());
-    MDNS.addServiceTxt("bkos", "tcp", "bid", (const char*)bid);
+    MDNS.addServiceTxt("bkos", "tcp", "comp", net_eigen_naam[0] ? net_eigen_naam : "-");   // nooit leeg: zie _boten_taak
+    MDNS.addServiceTxt("bkos", "tcp", "boot", info_boot_naam()[0] ? info_boot_naam() : "-");
+    MDNS.addServiceTxt("bkos", "tcp", "bid", bid[0] ? (const char*)bid : "-");
     MDNS.addServiceTxt("bkos", "tcp", "modus", String(net_modus).c_str());
     MDNS.addServiceTxt("bkos", "tcp", "id", (const char*)_eigen_id);
     MDNS.addServiceTxt("bkos", "tcp", "rol", "-");
@@ -1332,11 +1332,16 @@ static void _boten_taak(void*) {
         memset(&c, 0, sizeof(c));
         String b = MDNS.txt(i, "boot");
         String comp = MDNS.txt(i, "comp");
+        if (b == "-") b = "";          // "-" = leeg (lege TXT-waarden worden niet meer verstuurd)
+        if (comp == "-") comp = "";
         strncpy(c.boot, b.length() ? b.c_str() : "BKOS", sizeof(c.boot) - 1);
-        strncpy(c.comp, comp.c_str(), sizeof(c.comp) - 1);
+        // 0.2.261129.6: een lege TXT-waarde (computer zonder naam) geeft een String waarvan c_str()
+        // NULL is — strncpy las dan adres 0 (crash in "boten", beide computers, 0.2.261129.5).
+        if (comp.length()) strncpy(c.comp, comp.c_str(), sizeof(c.comp) - 1);
         String bid = MDNS.txt(i, "bid");
+        if (bid == "-") bid = "";
         if (bid.length()) strncpy(c.bid, bid.c_str(), sizeof(c.bid) - 1);
-        else _bkos_norm(b.c_str(), c.bid, sizeof(c.bid));   // oudere firmware zonder "bid"
+        else if (b.length()) _bkos_norm(b.c_str(), c.bid, sizeof(c.bid));   // oudere firmware zonder "bid"
         // Oudere firmware zonder "id": rangschik achteraan binnen zijn rol (geen MAC bekend) —
         // "~" sorteert na elk hex-cijfer, IP erachter maakt hem uniek.
         if (id.length()) strncpy(c.id, id.c_str(), sizeof(c.id) - 1);

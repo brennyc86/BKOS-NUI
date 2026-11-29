@@ -1305,17 +1305,12 @@ void io_verlichting_update() {
         else if (rood_nr >=  1) io_output[i] = (lamp_aan[rood_nr] &&  int_rood) ? IO_AAN : IO_UIT;
     }
 
-    // Alleen op master/standalone: markeer gewijzigd zodat achtergrondtaak loopt.
-    // Op gepairde slave regelt de master de hardware; io_output[] is hier enkel een display-kopie.
-#if PLATFORM_ESP32
-    if (net_modus == NET_MASTER || net_modus == NET_STANDALONE || !net_gepaard) {
-        for (int i = 0; i < n; i++) io_gewijzigd[i] = true;
-        io_direct_aanvraag = true;
-    }
-#else
+    // Markeer gewijzigd zodat de IO-taak meteen schrijft. Sinds de gedeelde IO (0.2.261129.3) drijft
+    // ELKE computer zijn eigen modules, ook een gekoppelde slave (n = io_zichtbaar() = alleen eigen
+    // kanalen). Tot 0.2.261129.10 stond hier nog "op een gekoppelde slave regelt de master de
+    // hardware": de slave zette zijn lampen dan pas om bij een volgende schrijfactie (uit/aan).
     for (int i = 0; i < n; i++) io_gewijzigd[i] = true;
     io_direct_aanvraag = true;
-#endif
 }
 
 void io_zekering_check() {

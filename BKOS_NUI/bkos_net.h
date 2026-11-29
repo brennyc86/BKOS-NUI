@@ -44,6 +44,7 @@
 #define NET_MSG_DEEL_LAMP   0x63  // lampgroepen + interieur: [comp, interieur, req, bitmap 13 B, kleurkeuze+1, vaarmodus]
 #define NET_MSG_DEEL_NR     0x64  // master → slave: jouw computernummer (data[0])
 #define NET_MSG_DEEL_PANEEL 0x65  // master → slaves: vaar-/huispaneel [soort, offset, chunk, totaal, namen]
+#define NET_MSG_DEEL_MELD   0x67  // computer → master → rest: naam/rol + waarschuwing + post (statusbalk)
 #define NET_MSG_DEEL_WENS   0x66  // slave → master: knop op paneel aan/uit [soort, aan, req, naam]
 
 // Speciale staat-waarde voor toggle (gebruik samen met NET_MSG_IO_TOGGLE / NET_MSG_IO_NAAM)
@@ -152,6 +153,7 @@ void        net_deel_naar_peer(int peer_idx, uint8_t type, const uint8_t* data, 
 void        net_deel_naar_alle(uint8_t type, const uint8_t* data, int len, int behalve_peer);    // alle bevestigde peers
 int         net_peer_van_comp(uint8_t comp);   // peer-index met dit computernummer, -1 = geen
 uint8_t     net_peer_comp(int peer_idx);       // computernummer van een peer (0xFF = onbekend)
+uint32_t    net_master_stil_ms();              // slave: ms sinds laatste heartbeat van de master (0xFFFFFFFF = nooit)
 
 // App-staat (vaarmodus, verlichting, enz.)
 void        net_app_staat_sturen();                 // slave → master: vaarmodus + verlichting

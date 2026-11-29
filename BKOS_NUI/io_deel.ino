@@ -5,6 +5,8 @@
 #include "lamp.h"
 #include "paneel.h"
 #include "huispaneel.h"
+#include "nav_bar.h"   // sb_waarschuwing_* — gedeelde meldingen
+#include "post.h"      // post_ongelezen_aantal() — gedeelde meldingen
 #include "logboek.h"
 
 volatile int  io_ext_cnt      = 0;
@@ -284,7 +286,7 @@ static void _zet_wacht_loop() {
         IoDeelComp* d = _comp[w.c];
         if (d && d->geldig && w.idx < d->cnt && _is_aan(d->out[w.idx]) == _is_aan(w.staat)) { w.actief = false; continue; }
         if ((int32_t)(nu - w.volgende) < 0) continue;
-        if (++w.pog > ZET_MAX_POG) { w.actief = false; _herbouw_nodig = true; continue; }   // opgegeven: echte stand tonen
+        if (++w.pog > ZET_MAX_POG) { w.actief = false; _herbouw_nodig = true; _zet_opgegeven_ms = nu ? nu : 1; continue; }   // opgegeven: echte stand tonen; netwerksymbool even oranje
         w.volgende = nu + ZET_HERHAAL_MS;
         _zet_versturen(w.c, w.idx, w.staat);
     }
@@ -479,6 +481,150 @@ static void _pn_loop_master(unsigned long nu) {
     if (wijz || nu - stuur_ms >= 10000UL) { _pn_forceer = false; stuur_ms = nu; _pn_versturen(); }
 }
 
+// ─── Meldingen + netwerkstatus voor de statusbalk (0.2.261129.8) ────────────────────────────────
+// Elke computer deelt zijn naam (plek aan boord), rol, waarschuwing en ongelezen post. Zo toont elk
+// scherm ook de problemen van de andere computers aan boord, met de computernaam erbij.
+#define MELD_ALERT_LEN 64
+#define MELD_POST_LEN  48
+struct MeldComp {
+    bool     geldig;
+    uint32_t ms;
+    uint8_t  modus;
+    char     naam[NET_NAAM_LEN];
+    bool     alert;
+    char     alert_tekst[MELD_ALERT_LEN];
+    uint8_t  post_n;
+    char     post_titel[MELD_POST_LEN];
+};
+static MeldComp _meld[IO_DEEL_MAX_COMP];
+static uint32_t _zet_opgegeven_ms = 0;   // laatste keer dat een schakelopdracht niet bevestigd werd
+
+#define MELD_LEN (4 + NET_NAAM_LEN + MELD_ALERT_LEN + MELD_POST_LEN)
+static void _meld_bouw(uint8_t* b) {
+    memset(b, 0, MELD_LEN);
+    b[0] = io_eigen_comp; b[1] = net_modus;
+    b[2] = sb_waarschuwing_actief ? 1 : 0;
+    int pn = post_ongelezen_aantal(); b[3] = (uint8_t)(pn > 255 ? 255 : pn);
+    strncpy((char*)&b[4], net_eigen_naam, NET_NAAM_LEN - 1);
+    if (sb_waarschuwing_actief) strncpy((char*)&b[4 + NET_NAAM_LEN], sb_waarschuwing_tekst, MELD_ALERT_LEN - 1);
+    if (pn > 0 && post_aantal > 0 && post_bericht) strncpy((char*)&b[4 + NET_NAAM_LEN + MELD_ALERT_LEN], post_bericht[0].titel, MELD_POST_LEN - 1);
+}
+
+static void _meld_ontvang(const uint8_t* d, int len) {
+    if (len < MELD_LEN) return;
+    uint8_t c = d[0];
+    if (c >= IO_DEEL_MAX_COMP || c == io_eigen_comp) return;
+    MeldComp& m = _meld[c];
+    m.geldig = true; m.ms = millis(); m.modus = d[1]; m.alert = d[2] != 0; m.post_n = d[3];
+    memcpy(m.naam, &d[4], NET_NAAM_LEN); m.naam[NET_NAAM_LEN - 1] = 0;
+    memcpy(m.alert_tekst, &d[4 + NET_NAAM_LEN], MELD_ALERT_LEN); m.alert_tekst[MELD_ALERT_LEN - 1] = 0;
+    memcpy(m.post_titel, &d[4 + NET_NAAM_LEN + MELD_ALERT_LEN], MELD_POST_LEN); m.post_titel[MELD_POST_LEN - 1] = 0;
+}
+
+static void _meld_loop(unsigned long nu, bool master) {
+    static uint8_t vorig[MELD_LEN]; static bool geldig = false; static unsigned long ms = 0;
+    uint8_t b[MELD_LEN]; _meld_bouw(b);
+    bool wijz = !geldig || memcmp(b, vorig, MELD_LEN) != 0;
+    if (wijz || nu - ms >= 10000UL) {
+        memcpy(vorig, b, MELD_LEN); geldig = true; ms = nu;
+        if (master) net_deel_naar_alle(NET_MSG_DEEL_MELD, b, MELD_LEN, -1);
+        else        net_deel_naar_master(NET_MSG_DEEL_MELD, b, MELD_LEN, false);
+    }
+    for (int c = 0; c < IO_DEEL_MAX_COMP; c++)
+        if (_meld[c].geldig && nu - _meld[c].ms > 30000UL) _meld[c].geldig = false;
+}
+
+// "Vooronder (slave 1)", "Salon (master)", of zonder naam "Slave 1" / "Master"
+void io_deel_comp_label(int c, char* buf, size_t n) {
+    if (!n) return;
+    const char* naam = "";
+    if (c == io_eigen_comp) naam = net_eigen_naam;
+    else if (c >= 0 && c < IO_DEEL_MAX_COMP && _meld[c].geldig) naam = _meld[c].naam;
+    else if (net_modus == NET_MASTER) { int p = net_peer_van_comp((uint8_t)c); if (p >= 0) naam = net_peers[p].naam; }
+    char rol[12];
+    if (c == 0) snprintf(rol, sizeof(rol), "master"); else snprintf(rol, sizeof(rol), "slave %d", c);
+    if (naam[0] && strcmp(naam, "BKOS-NUI")) {
+        char nm[NET_NAAM_LEN]; strncpy(nm, naam, sizeof(nm) - 1); nm[sizeof(nm) - 1] = 0;
+        if (nm[0] >= 'a' && nm[0] <= 'z') nm[0] -= 32;   // "salon" -> "Salon"
+        snprintf(buf, n, "%s (%s)", nm, rol);
+    } else {
+        snprintf(buf, n, "%s", rol);
+        if (buf[0] >= 'a' && buf[0] <= 'z') buf[0] -= 32;
+    }
+}
+
+// Andere computers met een waarschuwing of post, op computernummer
+int io_deel_meld_aantal() {
+    int n = 0;
+    for (int c = 0; c < IO_DEEL_MAX_COMP; c++) if (c != io_eigen_comp && _meld[c].geldig && (_meld[c].alert || _meld[c].post_n)) n++;
+    return n;
+}
+int io_deel_meld_comp(int i) {   // i-de computer met een melding → computernummer (-1 = geen)
+    for (int c = 0; c < IO_DEEL_MAX_COMP; c++)
+        if (c != io_eigen_comp && _meld[c].geldig && (_meld[c].alert || _meld[c].post_n)) { if (i-- == 0) return c; }
+    return -1;
+}
+bool io_deel_meld_alert(int c, char* tekst, size_t n) {
+    if (c < 0 || c >= IO_DEEL_MAX_COMP || !_meld[c].geldig || !_meld[c].alert) return false;
+    if (n) { strncpy(tekst, _meld[c].alert_tekst, n - 1); tekst[n - 1] = 0; }
+    return true;
+}
+int io_deel_meld_post(int c, char* titel, size_t n) {
+    if (c < 0 || c >= IO_DEEL_MAX_COMP || !_meld[c].geldig) return 0;
+    if (n) { strncpy(titel, _meld[c].post_titel, n - 1); titel[n - 1] = 0; }
+    return _meld[c].post_n;
+}
+bool io_deel_ergens_alert() { for (int c = 0; c < IO_DEEL_MAX_COMP; c++) if (c != io_eigen_comp && _meld[c].geldig && _meld[c].alert) return true; return false; }
+bool io_deel_ergens_post()  { for (int c = 0; c < IO_DEEL_MAX_COMP; c++) if (c != io_eigen_comp && _meld[c].geldig && _meld[c].post_n) return true; return false; }
+
+// Netwerkstatus: 0 = geen netwerk (geen symbool), 1 = in orde, 2 = haperend (oranje), 3 = verbroken (rood)
+int net_gezondheid(char* tekst, size_t n) {
+    char t[80] = "";
+    int g = 0;
+    uint32_t nu = millis();
+    bool haper = _zet_opgegeven_ms && (nu - _zet_opgegeven_ms < 60000UL);
+    if (net_modus == NET_MASTER) {
+        int b = 0, weg = 0, eerste_weg = -1;
+        for (int i = 0; i < net_peers_cnt; i++) {
+            if (!net_peers[i].bevestigd) continue;
+            b++;
+            if (nu - net_peers[i].laast_gezien > 8000UL) { weg++; if (eerste_weg < 0) eerste_weg = net_peers[i].comp_nr; }
+        }
+        if (b == 0) g = 0;
+        else if (weg == 0) { g = haper ? 2 : 1; snprintf(t, sizeof(t), haper ? "%d computer(s) verbonden, opdracht niet bevestigd" : "%d computer(s) verbonden", b); }
+        else {
+            char lbl[40]; io_deel_comp_label(eerste_weg, lbl, sizeof(lbl));
+            g = (weg == b) ? 3 : 2;
+            if (weg == 1) snprintf(t, sizeof(t), "%s niet bereikbaar", lbl);
+            else          snprintf(t, sizeof(t), "%d van %d computers niet bereikbaar", weg, b);
+        }
+    } else if (net_master_bekend()) {
+        char lbl[40]; io_deel_comp_label(0, lbl, sizeof(lbl));
+        uint32_t stil = net_master_stil_ms();
+        if (!net_gepaard)              { g = 3; snprintf(t, sizeof(t), "Geen verbinding met %s", lbl); }
+        else if (stil > 8000UL)        { g = 2; snprintf(t, sizeof(t), "%s reageert traag", lbl); }
+        else if (io_eigen_comp == IO_DEEL_ONBEKEND) { g = 2; snprintf(t, sizeof(t), "Verbonden, wacht op computernummer"); }
+        else                           { g = haper ? 2 : 1; snprintf(t, sizeof(t), haper ? "Verbonden met %s, opdracht niet bevestigd" : "Verbonden met %s", lbl); }
+    }
+    if (tekst && n) { strncpy(tekst, t, n - 1); tekst[n - 1] = 0; }
+    return g;
+}
+
+// Verandert er iets dat de statusbalk moet laten zien? (hardware.ino hertekent dan)
+uint32_t io_deel_status_som() {
+    uint32_t som = 2166136261UL;
+    char t[80]; int g = net_gezondheid(t, sizeof(t));
+    som = (som ^ (uint32_t)g) * 16777619UL;
+    for (const char* q = t; *q; q++) som = (som ^ (uint8_t)*q) * 16777619UL;
+    for (int c = 0; c < IO_DEEL_MAX_COMP; c++) {
+        if (!_meld[c].geldig) continue;
+        som = (som ^ (uint32_t)(c * 7 + _meld[c].alert * 3 + _meld[c].post_n)) * 16777619UL;
+        for (const char* q = _meld[c].alert_tekst; *q; q++) som = (som ^ (uint8_t)*q) * 16777619UL;
+        for (const char* q = _meld[c].naam; *q; q++) som = (som ^ (uint8_t)*q) * 16777619UL;
+    }
+    return som;
+}
+
 // ─── Ontvangen ────────────────────────────────────────────────────────────────
 void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8_t* data, int len) {
     // Afzendercontrole: master accepteert alleen bevestigde slaves, slave alleen de eigen master
@@ -582,6 +728,12 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
         break;
     }
 
+    case NET_MSG_DEEL_MELD:
+        if (net_modus == NET_MASTER && (len < 1 || data[0] != net_peer_comp(peer_idx))) break;   // alleen zichzelf
+        _meld_ontvang(data, len);
+        if (net_modus == NET_MASTER) net_deel_naar_alle(NET_MSG_DEEL_MELD, data, len, peer_idx);
+        break;
+
     case NET_MSG_DEEL_LAMP:
         if (len < DEEL_LAMP_LEN) break;
         if (net_modus != NET_MASTER && millis() < _lamp_rust_tot) break;   // eigen wijziging nog onderweg
@@ -609,6 +761,7 @@ void io_deel_loop() {
         if (io_ext_cnt > 0 || io_ext_begrensd) io_deel_wis();
         _pn_herstel();
         _lamp_van_master = false;
+        for (int c = 0; c < IO_DEEL_MAX_COMP; c++) _meld[c].geldig = false;
         return;
     }
 
@@ -623,6 +776,7 @@ void io_deel_loop() {
     _zet_wacht_loop();
     if (_herbouw_nodig) _herbouw();
     if (master) _pn_loop_master(nu);
+    _meld_loop(nu, master);
 
     // Eigen toestand: bij wijziging (max 4x/s) of elke 5 s
     static uint8_t _snap_out[MAX_IO_KANALEN], _snap_in[MAX_IO_KANALEN];
@@ -689,5 +843,14 @@ void io_deel_wis() {}
 const char* io_deel_opslag_naam(int i) { return io_namen[i]; }
 uint8_t io_deel_opslag_richting(int i) { return io_richting[i]; }
 int io_deel_paneel_opslaan(int soort) { return -1; }
+void io_deel_comp_label(int c, char* buf, size_t n) { if (n) snprintf(buf, n, "Master"); }
+int  io_deel_meld_aantal() { return 0; }
+int  io_deel_meld_comp(int i) { return -1; }
+bool io_deel_meld_alert(int c, char* tekst, size_t n) { return false; }
+int  io_deel_meld_post(int c, char* titel, size_t n) { return 0; }
+bool io_deel_ergens_alert() { return false; }
+bool io_deel_ergens_post() { return false; }
+int  net_gezondheid(char* tekst, size_t n) { if (tekst && n) tekst[0] = 0; return 0; }
+uint32_t io_deel_status_som() { return 0; }
 
 #endif

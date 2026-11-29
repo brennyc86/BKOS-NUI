@@ -44,3 +44,14 @@ uint8_t     io_deel_opslag_richting(int i);
 // huispaneel_opslaan() (soort 1). -1 = gewoon opslaan; 0/1 = afgehandeld (mislukt/gelukt): een
 // gekoppelde slave stuurt de wijziging als wens naar de master en bewaart zijn eigen lijst apart.
 int io_deel_paneel_opslaan(int soort);
+
+// Statusbalk: netwerksymbool + gedeelde meldingen (0.2.261129.8)
+int      net_gezondheid(char* tekst, size_t n);   // 0 = geen netwerk, 1 = in orde, 2 = haperend (oranje), 3 = verbroken (rood)
+void     io_deel_comp_label(int comp, char* buf, size_t n);   // "Vooronder (slave 1)" / "Salon (master)"
+int      io_deel_meld_aantal();                    // andere computers met een waarschuwing of post
+int      io_deel_meld_comp(int i);                 // i-de daarvan → computernummer
+bool     io_deel_meld_alert(int comp, char* tekst, size_t n);
+int      io_deel_meld_post(int comp, char* titel, size_t n);   // aantal ongelezen
+bool     io_deel_ergens_alert();
+bool     io_deel_ergens_post();
+uint32_t io_deel_status_som();                     // verandert als de statusbalk iets anders moet tonen

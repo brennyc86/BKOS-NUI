@@ -1,3 +1,4 @@
+#include "io_deel.h"   // io_deel_status_som() — statusbalk bijwerken
 #include "instellingen_sync.h"   // inst_gui_loop()
 #include "lettertype.h"          // lettertype_actief
 #include "hardware.h"
@@ -784,6 +785,14 @@ void hw_loop() {
     if (post_ongelezen_aantal() != vorige_post_ongelezen) {   // belletje verschijnt/verdwijnt
         vorige_post_ongelezen = post_ongelezen_aantal();
         scherm_bouwen = true;
+    }
+    {   // netwerksymbool / meldingen van andere computers veranderd → statusbalk opnieuw (max 1x/s)
+        static uint32_t som_vorig = 0; static unsigned long som_ms = 0;
+        if (millis() - som_ms >= 1000UL) {
+            som_ms = millis();
+            uint32_t som = io_deel_status_som();
+            if (som != som_vorig) { som_vorig = som; scherm_bouwen = true; }
+        }
     }
 
     // Periodieke data-opslag (elke 60s als er wijzigingen zijn)

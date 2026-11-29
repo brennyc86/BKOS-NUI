@@ -379,6 +379,12 @@ static void _comp_toekennen(int idx) {
     }
 }
 
+// Slave: ms sinds de laatste heartbeat van de master (0xFFFFFFFF = nog nooit)
+uint32_t net_master_stil_ms() {
+    if (_last_master_hb == 0) return 0xFFFFFFFFUL;
+    return (uint32_t)(millis() - _last_master_hb);
+}
+
 int net_peer_van_comp(uint8_t comp) {
     if (comp == 0) return -1;
     for (int i = 0; i < net_peers_cnt; i++)
@@ -873,6 +879,7 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
     case NET_MSG_DEEL_LAMP:
     case NET_MSG_DEEL_NR:
     case NET_MSG_DEEL_PANEEL:
+    case NET_MSG_DEEL_MELD:
     case NET_MSG_DEEL_WENS: {
         int dlen = _rx_len_huidig - (int)(sizeof(NetPaket) - sizeof(pkt.data));
         if (dlen < 0) dlen = 0;

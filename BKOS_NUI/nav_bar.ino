@@ -1,3 +1,4 @@
+#include "io_deel.h"   // netwerksymbool + gedeelde meldingen in de statusbalk
 #include "nav_bar.h"
 #include "post.h"
 #include "screen_info.h"
@@ -175,6 +176,18 @@ static void _hotspot_icon(int x, int cy, float s) {
     tft.drawCircle(cx, cy, _sb_ic_o(8, s), c);
 }
 
+// Netwerk aan boord (master/slaves): drie verbonden knooppunten. Groen = in orde,
+// oranje = haperend, rood = verbroken (zie net_gezondheid() in io_deel.ino).
+static void _net_icon(int x, int cy, float s, uint16_t c) {
+    int r  = max(2, _sb_ic_o(3, s));
+    int x1 = x + _sb_ic_o(3, s),  y1 = cy + _sb_ic_o(5, s);
+    int x2 = x + _sb_ic_o(15, s), y2 = cy + _sb_ic_o(5, s);
+    int x3 = x + _sb_ic_o(9, s),  y3 = cy - _sb_ic_o(6, s);
+    tft.drawLine(x1, y1, x2, y2, c); tft.drawLine(x1, y1, x3, y3, c); tft.drawLine(x2, y2, x3, y3, c);
+    tft.fillCircle(x1, y1, r, c); tft.fillCircle(x2, y2, r, c); tft.fillCircle(x3, y3, r, c);
+}
+static uint16_t _net_kleur(int g) { return g >= 3 ? C_RED_BRIGHT : (g == 2 ? C_AMBER : C_GREEN); }
+
 // Waarschuwing-icoon — nu alleen getekend als er echt iets actief is (zie
 // sb_teken_basis()), dus geen vaste gedimde kleur meer: kleur komt van de
 // aanroeper.
@@ -255,7 +268,13 @@ void sb_teken_basis() {
         _wifi_icon(SB_ICON_X0, SB_ICON_CY, 1.0f);
         _hotspot_icon(SB_HOTSPOT_X, SB_ICON_CY, 1.0f);
         int x = SB_HOTSPOT_X + SB_HOTSPOT_W;
-        if (post_ongelezen_aantal() > 0) {
+        int ng = net_gezondheid(nullptr, 0);
+        if (ng > 0) {   // alleen zolang er een netwerk aan boord is ingericht
+            x += SB_ICON_GAP;
+            _net_icon(x, SB_ICON_CY, 1.0f, _net_kleur(ng));
+            x += SB_NET_W;
+        }
+        if (post_ongelezen_aantal() > 0 || io_deel_ergens_post()) {
             x += SB_ICON_GAP;
             _bel_icon(x, SB_ICON_CY, 1.0f, C_AMBER);
             x += SB_BEL_W;
@@ -265,7 +284,7 @@ void sb_teken_basis() {
             _update_icon(x, SB_ICON_CY, 1.0f, C_AMBER);
             x += SB_UPDATE_W;
         }
-        if (sb_waarschuwing_actief) {
+        if (sb_waarschuwing_actief || io_deel_ergens_alert()) {
             x += SB_ICON_GAP;
             _alert_icon(x, SB_ICON_CY, 1.0f, C_RED_BRIGHT);
             x += SB_ALERT_W;
@@ -315,13 +334,24 @@ void sb_app_teken(const char* app_naam) {
 // altijd, UPDATE/ALERT alleen als ze actief zijn. Zelfde array wordt door
 // zowel het tekenen als de hit-test gebruikt, zodat ze nooit uit de pas
 // kunnen lopen (zie WiFi-terugknop-les eerder deze sessie).
+// Eerst alles van deze computer, daarna per andere computer (op nummer) zijn waarschuwing/post.
+// Rijtype >= 100: andere computer, (type-100)/2 = computernummer, oneven = post, even = waarschuwing.
+#define SB_PANEEL_MAX_RIJEN 14
 static int _sb_paneel_rijen(int* types) {
     int n = 0;
     types[n++] = 0;   // wifi
     types[n++] = 1;   // hotspot
+    if (net_gezondheid(nullptr, 0) > 0) types[n++] = 5;   // netwerk aan boord
     if (post_ongelezen_aantal() > 0) types[n++] = 4;   // post (belletje)
     if (ota_nieuwer_beschikbaar) types[n++] = 2;   // update
     if (sb_waarschuwing_actief)  types[n++] = 3;   // alert
+    for (int i = 0; i < io_deel_meld_aantal() && n < SB_PANEEL_MAX_RIJEN - 1; i++) {
+        int c = io_deel_meld_comp(i);
+        if (c < 0) break;
+        char d[4];
+        if (io_deel_meld_alert(c, d, sizeof(d)))      types[n++] = 100 + c * 2;
+        if (io_deel_meld_post(c, d, sizeof(d)) > 0 && n < SB_PANEEL_MAX_RIJEN) types[n++] = 100 + c * 2 + 1;
+    }
     return n;
 }
 
@@ -331,7 +361,38 @@ static void _sb_paneel_rij_teken(int y, int type) {
     const char* label;
     String sub;
     uint16_t kleur;
+    char lbl_buf[72];
+    if (type >= 100) {   // melding van een andere computer
+        int c = (type - 100) / 2; bool post = (type - 100) & 1;
+        char naam[40]; io_deel_comp_label(c, naam, sizeof(naam));
+        char tekst[64] = "";
+        if (post) {
+            int pn = io_deel_meld_post(c, tekst, sizeof(tekst));
+            snprintf(lbl_buf, sizeof(lbl_buf), "%s: POST (%d)", naam, pn);
+            kleur = C_AMBER;
+            _bel_icon(icx, cy, 1.8f, C_AMBER);
+        } else {
+            io_deel_meld_alert(c, tekst, sizeof(tekst));
+            snprintf(lbl_buf, sizeof(lbl_buf), "%s: WAARSCHUWING", naam);
+            kleur = C_RED_BRIGHT;
+            _alert_icon(icx, cy, 1.8f, C_RED_BRIGHT);
+        }
+        for (char* q = lbl_buf; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
+        tft.setTextSize(1); tft.setTextColor(kleur);
+        tft.setCursor(SB_PANEEL_X + 54, y + 11); tft.print(lbl_buf);
+        tft.setTextColor(C_TEXT_DIM);
+        tft.setCursor(SB_PANEEL_X + 54, y + 27); tft.print(tekst);
+        return;
+    }
     switch (type) {
+        case 5: {
+            char t[80]; int g = net_gezondheid(t, sizeof(t));
+            label = "NETWERK AAN BOORD";
+            sub   = String(t);
+            kleur = _net_kleur(g);
+            _net_icon(icx, cy, 1.8f, kleur);
+            break;
+        }
         case 0:
             label = "WIFI";
             sub   = wifi_verbonden ? WiFi.SSID() : String("Niet verbonden");
@@ -377,7 +438,7 @@ void sb_paneel_teken() {
     int breedte = (sb_iconen_eind_x + 4) - (SB_ICON_X0 - 4);
     tft.fillRect(SB_ICON_X0 - 4, 0, breedte, SB_H, C_STATUSBAR);
 
-    int types[5];
+    int types[SB_PANEEL_MAX_RIJEN];
     int n = _sb_paneel_rijen(types);
     int h = 2 * SB_PANEEL_PAD + n * SB_PANEEL_RIJ_H;
     ui_rrect_gevuld_rand(SB_PANEEL_X, SB_PANEEL_Y0, SB_PANEEL_W, h, C_SURFACE, C_CYAN, 2);
@@ -386,7 +447,7 @@ void sb_paneel_teken() {
 }
 
 int sb_paneel_klik(int x, int y) {
-    int types[5];
+    int types[SB_PANEEL_MAX_RIJEN];
     int n = _sb_paneel_rijen(types);
     int h = 2 * SB_PANEEL_PAD + n * SB_PANEEL_RIJ_H;
     if (x < SB_PANEEL_X || x >= SB_PANEEL_X + SB_PANEEL_W ||
@@ -399,6 +460,7 @@ int sb_paneel_klik(int x, int y) {
         case 1: return SCREEN_BESTANDEN;
         case 2: return SCREEN_OTA;
         case 4: return SCREEN_POST;
+        case 5: return SCREEN_NETWERK;
         default: return -1;   // ALERT: toont alleen tekst, navigeert niet
     }
 }

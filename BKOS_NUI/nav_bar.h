@@ -90,6 +90,7 @@ void nav_midden_bouwen();
 #define SB_HOTSPOT_X    (SB_ICON_X0 + SB_WIFI_W + SB_ICON_GAP + 1)
 #define SB_UPDATE_W     18          // breedte update-beschikbaar-icoon (pijl + bakje)
 #define SB_BEL_W        16          // breedte belletje (ongelezen post)
+#define SB_NET_W        18          // breedte netwerk-aan-boord-symbool (drie knooppunten)
 #define SB_ALERT_W      14          // breedte alert-icoon
 #define SB_TITEL_GAP    18          // extra ruimte tussen laatste icoon en schermtitel
 
@@ -107,7 +108,7 @@ extern int sb_iconen_eind_x;
 extern bool sb_paneel_open;
 #define SB_PANEEL_X      (SB_ICON_X0 - 4)
 #define SB_PANEEL_Y0     SB_H
-#define SB_PANEEL_W      240
+#define SB_PANEEL_W      ((TFT_W >= 480) ? 360 : 240)   // breed genoeg voor "VOORONDER (SLAVE 1): WAARSCHUWING"
 #define SB_PANEEL_RIJ_H  46
 #define SB_PANEEL_PAD    6
 

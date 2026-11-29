@@ -4,6 +4,9 @@
 #include "io.h"           // io_zichtbaar, io_naam_is, io_apparaat_toggle
 #include "hw_io.h"        // io_aparaten_cnt, io_kanalen_cnt
 #include "io_deel.h"      // gedeelde IO tussen master en slaves
+#if PLATFORM_ESP32
+#include "esp_heap_caps.h"   // ontvangstwachtrij in PSRAM
+#endif
 #include "lamp.h"         // lamp_aan[] — virtuele "**IL_<N>"-lampgroepen (zie io_il_lamp_nr)
 #include "app_manager.h"  // apps[], apps_cnt, app_master_lijst_verwerken
 #include "wifi.h"         // ntp_vanaf_net()
@@ -58,12 +61,21 @@ static uint8_t       _boot_sync_licht     = 0;
 static uint8_t       _boot_sync_cfg       = 0;
 
 // SPSC ontvangst-queue (callback = Core 0, net_loop = Core 1)
-#define NET_RX_Q 8
+// 0.2.261129.4: 32 plekken (was 8), in PSRAM. net_loop draait in loopTask (prio 1) onder de
+// GUI-taak; tijdens een schermhertekening liep de wachtrij met 8 plekken vol en vielen berichten
+// weg (gedeelde IO: schakelopdrachten/toestand kwamen pas na een herhaling aan = traag).
+#define NET_RX_Q 32
 static volatile uint8_t _rx_head = 0;  // consumer schrijft
 static volatile uint8_t _rx_tail = 0;  // producer schrijft
 static uint8_t          _rx_q_mac[NET_RX_Q][6];
-static NetPaket         _rx_q_buf[NET_RX_Q];
+static NetPaket*        _rx_q_buf = nullptr;   // [NET_RX_Q], zie _rx_q_klaar()
 static int              _rx_q_len[NET_RX_Q];
+static bool _rx_q_klaar() {
+    if (_rx_q_buf) return true;
+    _rx_q_buf = (NetPaket*)heap_caps_malloc(sizeof(NetPaket) * NET_RX_Q, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!_rx_q_buf) _rx_q_buf = (NetPaket*)malloc(sizeof(NetPaket) * NET_RX_Q);
+    return _rx_q_buf != nullptr;
+}
 static int              _rx_len_huidig = 0;   // ontvangen lengte van het pakket dat _verwerk nu behandelt
 
 // Uitgaande commando-retry (slave → master): IO_TOGGLE/IO_NAAM zijn losse,
@@ -538,7 +550,7 @@ static void _net_ontvangen_cb(const struct esp_now_recv_info* info, const uint8_
 #else
 static void _net_ontvangen_cb(const uint8_t* mac, const uint8_t* data, int len) {
 #endif
-    if (len < 3 || len > (int)sizeof(NetPaket)) return;
+    if (len < 3 || len > (int)sizeof(NetPaket) || !_rx_q_buf) return;
     uint8_t tail = _rx_tail;
     uint8_t next = (tail + 1) % NET_RX_Q;
     if (next == _rx_head) return;  // queue vol, pakket weggooien
@@ -805,13 +817,15 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
     case NET_MSG_DEEL_NAMEN:
     case NET_MSG_DEEL_ZET:
     case NET_MSG_DEEL_LAMP:
-    case NET_MSG_DEEL_NR: {
+    case NET_MSG_DEEL_NR:
+    case NET_MSG_DEEL_PANEEL:
+    case NET_MSG_DEEL_WENS: {
         int dlen = _rx_len_huidig - (int)(sizeof(NetPaket) - sizeof(pkt.data));
         if (dlen < 0) dlen = 0;
         if (dlen > (int)sizeof(pkt.data)) dlen = sizeof(pkt.data);
         // Betrouwbare berichten van een slave (data[2] = req_id) bevestigen
         if (net_modus == NET_MASTER && idx >= 0 && net_peers[idx].bevestigd &&
-            (pkt.type == NET_MSG_DEEL_ZET || pkt.type == NET_MSG_DEEL_LAMP) && dlen >= 3)
+            (pkt.type == NET_MSG_DEEL_LAMP || pkt.type == NET_MSG_DEEL_WENS) && dlen >= 3)
             _stuur_cmd_ack(mac, pkt.data[2]);
         io_deel_ontvang(mac, idx, pkt.type, pkt.data, dlen);
         break;
@@ -1342,6 +1356,7 @@ void net_loop() {
     if (!_espnow_ok) {
         WiFi.mode(WIFI_STA);
         if (esp_now_init() != ESP_OK) return;  // probeer volgende loop
+        _rx_q_klaar();   // buffer vóór de callback, anders gooit die alles weg
         esp_now_register_recv_cb(_net_ontvangen_cb);
         // Zet vaste channel als geen WiFi verbinding (beide apparaten op ch.1)
         if (WiFi.status() != WL_CONNECTED)

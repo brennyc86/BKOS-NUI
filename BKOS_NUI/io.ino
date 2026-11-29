@@ -1177,6 +1177,8 @@ void interieur_kleur_overrulen(bool rood) {
 }
 
 int interieur_overrule_kleur() { return _int_overrule; }
+byte interieur_overrule_vaarmodus() { return _int_overrule_vaarmodus; }
+void interieur_overrule_zet(int kleur, byte vaarmodus) { _int_overrule = kleur; _int_overrule_vaarmodus = vaarmodus; }
 
 void io_verlichting_update() {
     int n = io_zichtbaar();

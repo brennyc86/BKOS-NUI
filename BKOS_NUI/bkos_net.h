@@ -41,8 +41,10 @@
 #define NET_MSG_DEEL_STATE  0x60  // computer → master → rest: eigen kanalen (uit/in/richting + modules)
 #define NET_MSG_DEEL_NAMEN  0x61  // computer → master → rest: eigen kanaalnamen
 #define NET_MSG_DEEL_ZET    0x62  // schakelopdracht voor een kanaal van een andere computer: [comp, idx, req, staat]
-#define NET_MSG_DEEL_LAMP   0x63  // lampgroepen + interieurstand: [comp, interieur, req, bitmap 13 B]
+#define NET_MSG_DEEL_LAMP   0x63  // lampgroepen + interieur: [comp, interieur, req, bitmap 13 B, kleurkeuze+1, vaarmodus]
 #define NET_MSG_DEEL_NR     0x64  // master → slave: jouw computernummer (data[0])
+#define NET_MSG_DEEL_PANEEL 0x65  // master → slaves: vaar-/huispaneel [soort, offset, chunk, totaal, namen]
+#define NET_MSG_DEEL_WENS   0x66  // slave → master: knop op paneel aan/uit [soort, aan, req, naam]
 
 // Speciale staat-waarde voor toggle (gebruik samen met NET_MSG_IO_TOGGLE / NET_MSG_IO_NAAM)
 #define NET_IO_TOGGLE       0xFF

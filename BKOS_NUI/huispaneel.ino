@@ -1,3 +1,4 @@
+#include "io_deel.h"
 #include "huispaneel.h"
 #include "platform_fs.h"
 
@@ -29,6 +30,7 @@ void huispaneel_laden() {
 }
 
 bool huispaneel_opslaan() {
+    { int h = io_deel_paneel_opslaan(1); if (h >= 0) return h == 1; }   // gekoppelde slave: wens naar de master (io_deel.h)
     File f = SPIFFS.open(HUISPANEEL_BESTAND, "w");
     if (!f) return false;
     bool schrijf_ok = true;

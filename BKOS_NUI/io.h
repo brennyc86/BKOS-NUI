@@ -9,6 +9,8 @@ extern bool interieur_kleur_rood;  // laatst berekende interieurkleur (true=rood
 // Vervalt vanzelf zodra vaar_modus wijzigt. Zie io_verlichting_update().
 void interieur_kleur_overrulen(bool rood);
 int  interieur_overrule_kleur();  // -1 = geen overrule actief, 0 = wit, 1 = rood
+byte interieur_overrule_vaarmodus();                      // vaar_modus waarbij de kleurkeuze gemaakt is (gedeelde IO)
+void interieur_overrule_zet(int kleur, byte vaarmodus);   // kleurkeuze van een andere computer overnemen (-1/0/1)
 
 // Cross-core signalering (Core 0 = io_taak, Core 1 = UI loop)
 extern volatile bool io_direct_aanvraag;  // Core 1 → Core 0: voer io_cyclus direct uit

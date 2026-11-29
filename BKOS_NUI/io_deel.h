@@ -39,3 +39,8 @@ void io_deel_wis();               // alle kopieën weghalen (ontkoppeld / modus 
 // kopie van een andere computer staat — anders zou een kopie als eigen instelling bewaard worden.
 const char* io_deel_opslag_naam(int i);
 uint8_t     io_deel_opslag_richting(int i);
+
+// Panelen (master leidend): aangeroepen aan het begin van paneel_opslaan() (soort 0) en
+// huispaneel_opslaan() (soort 1). -1 = gewoon opslaan; 0/1 = afgehandeld (mislukt/gelukt): een
+// gekoppelde slave stuurt de wijziging als wens naar de master en bewaart zijn eigen lijst apart.
+int io_deel_paneel_opslaan(int soort);

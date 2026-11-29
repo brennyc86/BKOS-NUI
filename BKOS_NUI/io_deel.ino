@@ -3,6 +3,8 @@
 #include "io.h"
 #include "bkos_net.h"
 #include "lamp.h"
+#include "paneel.h"
+#include "huispaneel.h"
 #include "logboek.h"
 
 volatile int  io_ext_cnt      = 0;
@@ -133,6 +135,8 @@ static void _herbouw() {
     scherm_bouwen = true;
 }
 
+static bool _zet_wacht_op(uint8_t c, uint8_t idx);
+
 // Alleen waarden bijwerken (zelfde indeling): geen herbouw nodig
 static void _ext_waarden_bijwerken(uint8_t c) {
     IoDeelComp* d = _comp[c];
@@ -142,7 +146,7 @@ static void _ext_waarden_bijwerken(uint8_t c) {
     for (int j = 0; j < io_ext_cnt; j++) {
         if (_ext_comp[j] != c) continue;
         int k = L + j, i = _ext_idx[j];
-        if (io_output[k] != d->out[i]) { io_output[k] = d->out[i]; gewijzigd = true; }
+        if (!_zet_wacht_op(c, i) && io_output[k] != d->out[i]) { io_output[k] = d->out[i]; gewijzigd = true; }
         bool in_ny = d->in[i] != 0;
         if (io_input[k] != in_ny) { io_input[k] = in_ny; gewijzigd = true; }
         io_richting[k] = d->richting[i];
@@ -229,25 +233,60 @@ static void _lokaal_zet(int idx, uint8_t staat) {
     io_direct_aanvraag = true;
 }
 
+// Openstaande schakelopdrachten: herhalen tot de eigenaar de nieuwe stand meldt (0.2.261129.4).
+// Altijd een ABSOLUTE stand (geen toggle) zodat een herhaling nooit terugschakelt.
+#define ZET_WACHT_N   8
+#define ZET_HERHAAL_MS 250UL
+#define ZET_MAX_POG   8        // ~2 s
+struct ZetWacht { bool actief; uint8_t c, idx, staat, pog; uint32_t volgende; };
+static ZetWacht _zw[ZET_WACHT_N];
+
+static bool _is_aan(uint8_t o) { return o == IO_AAN || o == IO_INV_AAN; }
+
+static void _zet_versturen(uint8_t c, uint8_t idx, uint8_t staat) {
+    uint8_t d[4] = { c, idx, 0, staat };
+    if (net_modus == NET_MASTER) {
+        int p = net_peer_van_comp(c);
+        if (p >= 0) net_deel_naar_peer(p, NET_MSG_DEEL_ZET, d, 4);
+    } else {
+        net_deel_naar_master(NET_MSG_DEEL_ZET, d, 4, false);   // eigen herhaling hieronder
+    }
+}
+
+static bool _zet_wacht_op(uint8_t c, uint8_t idx) {
+    for (int i = 0; i < ZET_WACHT_N; i++) if (_zw[i].actief && _zw[i].c == c && _zw[i].idx == idx) return true;
+    return false;
+}
+
 void io_deel_zet(int k, uint8_t staat) {
     int j = k - io_ext_basis;
     if (j < 0 || j >= io_ext_cnt) return;
     if (io_richting[k] == IO_RICHTING_IN) return;
     uint8_t c = _ext_comp[j], idx = _ext_idx[j];
-    // Meteen tonen; de eigenaar bevestigt met zijn volgende toestandsbericht
-    if (staat == NET_IO_TOGGLE) {
-        bool aan = (io_output[k] == IO_AAN || io_output[k] == IO_INV_AAN);
-        io_output[k] = aan ? IO_UIT : IO_AAN;
-    } else {
-        io_output[k] = staat;
-    }
+    if (staat == NET_IO_TOGGLE) staat = _is_aan(io_output[k]) ? IO_UIT : IO_AAN;
+    io_output[k] = staat;   // meteen tonen; blijft staan tot de eigenaar het bevestigt
     io_runned = true;
-    uint8_t d[4] = { c, idx, 0, staat };   // d[2] = req_id (ingevuld door net_deel_naar_master)
-    if (net_modus == NET_MASTER) {
-        int p = net_peer_van_comp(c);
-        if (p >= 0) net_deel_naar_peer(p, NET_MSG_DEEL_ZET, d, 4);
-    } else {
-        net_deel_naar_master(NET_MSG_DEEL_ZET, d, 4, true);
+    int vrij = -1;
+    for (int i = 0; i < ZET_WACHT_N; i++) {
+        if (_zw[i].actief && _zw[i].c == c && _zw[i].idx == idx) { vrij = i; break; }
+        if (!_zw[i].actief && vrij < 0) vrij = i;
+    }
+    if (vrij < 0) vrij = 0;   // vol: oudste plek hergebruiken
+    _zw[vrij] = { true, c, idx, staat, 0, (uint32_t)(millis() + ZET_HERHAAL_MS) };
+    _zet_versturen(c, idx, staat);
+}
+
+static void _zet_wacht_loop() {
+    uint32_t nu = millis();
+    for (int i = 0; i < ZET_WACHT_N; i++) {
+        ZetWacht& w = _zw[i];
+        if (!w.actief) continue;
+        IoDeelComp* d = _comp[w.c];
+        if (d && d->geldig && w.idx < d->cnt && _is_aan(d->out[w.idx]) == _is_aan(w.staat)) { w.actief = false; continue; }
+        if ((int32_t)(nu - w.volgende) < 0) continue;
+        if (++w.pog > ZET_MAX_POG) { w.actief = false; _herbouw_nodig = true; continue; }   // opgegeven: echte stand tonen
+        w.volgende = nu + ZET_HERHAAL_MS;
+        _zet_versturen(w.c, w.idx, w.staat);
     }
 }
 
@@ -295,11 +334,13 @@ static void _stuur_namen(uint8_t c, bool eigen, int naar_peer, int behalve_peer)
 }
 
 // Lampgroepen + interieurstand: samen één klein pakket
-#define DEEL_LAMP_LEN 16
-static void _lamp_bouw(uint8_t* b) {   // [comp, interieur, req, bitmap 13 B]
+#define DEEL_LAMP_LEN 18
+static void _lamp_bouw(uint8_t* b) {   // [comp, interieur, req, bitmap 13 B, kleurkeuze+1, vaarmodus]
     memset(b, 0, DEEL_LAMP_LEN);
     b[0] = io_eigen_comp;
     b[1] = (uint8_t)interieur_modus;
+    b[16] = (uint8_t)(interieur_overrule_kleur() + 1);   // 0 = geen, 1 = wit, 2 = rood (HAVEN/huispaneel)
+    b[17] = interieur_overrule_vaarmodus();
     for (int n = 1; n <= LAMP_MAX && n < 104; n++) if (lamp_aan[n]) b[3 + n / 8] |= (uint8_t)(1 << (n % 8));
 }
 static bool          _lamp_van_master = false;   // slave: lampstand van de master al overgenomen
@@ -314,9 +355,128 @@ static void _lamp_toepassen(const uint8_t* b) {
         if (lamp_aan[n] != aan) { lamp_aan[n] = aan; gewijzigd = true; }
     }
     if ((uint8_t)interieur_modus != b[1]) { interieur_modus = (decltype(interieur_modus))b[1]; gewijzigd = true; }
+    int kleur = (int)b[16] - 1;
+    if (kleur != interieur_overrule_kleur() || (kleur >= 0 && b[17] != interieur_overrule_vaarmodus())) {
+        interieur_overrule_zet(kleur, b[17]);
+        gewijzigd = true;
+    }
     _lamp_bouw(_lamp_laatst); _lamp_laatst_geldig = true;   // geen echo terugsturen
     _lamp_van_master = true;
     if (gewijzigd) { io_verlichting_update(); scherm_bouwen = true; }
+}
+
+// ─── Panelen: vaarpaneel (paneel_knop) en huispaneel (huispaneel_knop), master leidend ───────────
+// Een gekoppelde slave TOONT de lijsten van de master (en houdt zijn eigen lijst apart bewaard);
+// valt de koppeling weg, dan komt zijn eigen lijst terug — zo zie je aan de knoppen of de koppeling
+// er is. Wijzigt iemand op de slave een paneel, dan gaat dat als wens (knop erbij/eraf) naar de
+// master; die bepaalt de plek, slaat op en stuurt de nieuwe lijst naar iedereen.
+#define PN_VAAR 0
+#define PN_HUIS 1
+#define PN_CHUNK 15
+static char* _pn_arr(int soort) { return soort == PN_VAAR ? &paneel_knop[0][0] : &huispaneel_knop[0][0]; }
+static int   _pn_max(int soort) { return soort == PN_VAAR ? PANEEL_KNOP_MAX : HUISPANEEL_KNOP_MAX; }
+static char* _pn_eigen[2]  = { nullptr, nullptr };
+static char* _pn_master[2] = { nullptr, nullptr };
+static bool  _pn_actief[2] = { false, false };
+static bool  _pn_bypass    = false;
+static bool  _pn_forceer   = false;   // master: lijsten meteen opnieuw versturen
+
+static bool _pn_klaar(int sr) {
+    size_t n = (size_t)_pn_max(sr) * IO_NAAM_LEN;
+    if (!_pn_eigen[sr])  _pn_eigen[sr]  = (char*)_deel_alloc(n);
+    if (!_pn_master[sr]) _pn_master[sr] = (char*)_deel_alloc(n);
+    return _pn_eigen[sr] && _pn_master[sr];
+}
+static int _pn_zoek(const char* lijst, int max, const char* naam) {
+    if (!naam || !naam[0]) return -1;
+    for (int i = 0; i < max; i++) if (lijst[i * IO_NAAM_LEN] && strncmp(&lijst[i * IO_NAAM_LEN], naam, IO_NAAM_LEN) == 0) return i;
+    return -1;
+}
+static bool _pn_toevoegen(char* lijst, int max, const char* naam) {
+    if (!naam[0] || _pn_zoek(lijst, max, naam) >= 0) return false;
+    for (int i = 0; i < max; i++) if (!lijst[i * IO_NAAM_LEN]) {
+        strncpy(&lijst[i * IO_NAAM_LEN], naam, IO_NAAM_LEN - 1); lijst[i * IO_NAAM_LEN + IO_NAAM_LEN - 1] = 0; return true;
+    }
+    return false;   // vol
+}
+static bool _pn_verwijderen(char* lijst, int max, const char* naam) {
+    int i = _pn_zoek(lijst, max, naam);
+    if (i < 0) return false;
+    for (; i < max - 1; i++) memcpy(&lijst[i * IO_NAAM_LEN], &lijst[(i + 1) * IO_NAAM_LEN], IO_NAAM_LEN);
+    memset(&lijst[(max - 1) * IO_NAAM_LEN], 0, IO_NAAM_LEN);
+    return true;
+}
+static bool _pn_opslaan_echt(int sr) {
+    _pn_bypass = true;
+    bool ok = (sr == PN_VAAR) ? paneel_opslaan() : huispaneel_opslaan();
+    _pn_bypass = false;
+    return ok;
+}
+
+// Slave terug naar zijn eigen panelen (koppeling weg / rol gewijzigd)
+static void _pn_herstel() {
+    for (int sr = 0; sr < 2; sr++) {
+        if (!_pn_actief[sr]) continue;
+        memcpy(_pn_arr(sr), _pn_eigen[sr], (size_t)_pn_max(sr) * IO_NAAM_LEN);
+        _pn_actief[sr] = false;
+        scherm_bouwen = true;
+    }
+}
+
+// Aangeroepen vanuit paneel_opslaan()/huispaneel_opslaan(): -1 = gewoon opslaan, 0/1 = afgehandeld (mislukt/gelukt)
+int io_deel_paneel_opslaan(int sr) {
+    if (_pn_bypass || net_modus == NET_MASTER || sr < 0 || sr > 1 || !_pn_actief[sr]) return -1;
+    char* a = _pn_arr(sr); int m = _pn_max(sr); size_t n = (size_t)m * IO_NAAM_LEN;
+    uint8_t w[3 + IO_NAAM_LEN];
+    for (int i = 0; i < m; i++) {   // erbij gekomen
+        const char* nm = &a[i * IO_NAAM_LEN];
+        if (!nm[0] || _pn_zoek(_pn_master[sr], m, nm) >= 0) continue;
+        w[0] = sr; w[1] = 1; w[2] = 0; memset(&w[3], 0, IO_NAAM_LEN); strncpy((char*)&w[3], nm, IO_NAAM_LEN - 1);
+        net_deel_naar_master(NET_MSG_DEEL_WENS, w, sizeof(w), true);
+        _pn_toevoegen(_pn_eigen[sr], m, nm);
+    }
+    for (int i = 0; i < m; i++) {   // weggehaald
+        const char* nm = &_pn_master[sr][i * IO_NAAM_LEN];
+        if (!nm[0] || _pn_zoek(a, m, nm) >= 0) continue;
+        w[0] = sr; w[1] = 0; w[2] = 0; memset(&w[3], 0, IO_NAAM_LEN); strncpy((char*)&w[3], nm, IO_NAAM_LEN - 1);
+        net_deel_naar_master(NET_MSG_DEEL_WENS, w, sizeof(w), true);
+        _pn_verwijderen(_pn_eigen[sr], m, nm);
+    }
+    // Eigen lijst (voor als de koppeling wegvalt) met de gewone routine bewaren
+    char* tmp = (char*)malloc(n);
+    if (!tmp) return 0;
+    memcpy(tmp, a, n); memcpy(a, _pn_eigen[sr], n);
+    bool ok = _pn_opslaan_echt(sr);
+    memcpy(a, tmp, n); free(tmp);
+    return ok ? 1 : 0;
+}
+
+static void _pn_versturen() {   // master → alle slaves
+    uint8_t buf[4 + PN_CHUNK * IO_NAAM_LEN];
+    for (int sr = 0; sr < 2; sr++) {
+        int m = _pn_max(sr); const char* a = _pn_arr(sr);
+        for (int off = 0; off < m; off += PN_CHUNK) {
+            int ch = min(PN_CHUNK, m - off);
+            buf[0] = sr; buf[1] = off; buf[2] = ch; buf[3] = m;
+            memcpy(&buf[4], &a[off * IO_NAAM_LEN], (size_t)ch * IO_NAAM_LEN);
+            net_deel_naar_alle(NET_MSG_DEEL_PANEEL, buf, 4 + ch * IO_NAAM_LEN, -1);
+        }
+    }
+}
+
+static void _pn_loop_master(unsigned long nu) {
+    static uint32_t som_vorig = 0; static unsigned long som_ms = 0, stuur_ms = 0;
+    bool wijz = _pn_forceer;
+    if (nu - som_ms >= 1000UL) {
+        som_ms = nu;
+        uint32_t som = 2166136261UL;
+        for (int sr = 0; sr < 2; sr++) {
+            const uint8_t* a = (const uint8_t*)_pn_arr(sr);
+            for (int i = 0; i < _pn_max(sr) * IO_NAAM_LEN; i++) som = (som ^ a[i]) * 16777619UL;
+        }
+        if (som != som_vorig) { som_vorig = som; wijz = true; }
+    }
+    if (wijz || nu - stuur_ms >= 10000UL) { _pn_forceer = false; stuur_ms = nu; _pn_versturen(); }
 }
 
 // ─── Ontvangen ────────────────────────────────────────────────────────────────
@@ -393,6 +553,35 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
         break;
     }
 
+    case NET_MSG_DEEL_PANEEL: {   // slave: lijst van de master tonen
+        if (net_modus == NET_MASTER || len < 4) break;
+        uint8_t sr = data[0], off = data[1], ch = data[2];
+        if (sr > 1 || !_pn_klaar(sr) || off + ch > _pn_max(sr) || len < 4 + ch * IO_NAAM_LEN) break;
+        size_t n = (size_t)_pn_max(sr) * IO_NAAM_LEN;
+        memcpy(&_pn_master[sr][off * IO_NAAM_LEN], &data[4], (size_t)ch * IO_NAAM_LEN);
+        for (int i = 0; i < _pn_max(sr); i++) _pn_master[sr][i * IO_NAAM_LEN + IO_NAAM_LEN - 1] = 0;
+        char* a = _pn_arr(sr);
+        if (!_pn_actief[sr]) { memcpy(_pn_eigen[sr], a, n); _pn_actief[sr] = true; }
+        if (memcmp(a, _pn_master[sr], n) != 0) { memcpy(a, _pn_master[sr], n); scherm_bouwen = true; }
+        break;
+    }
+
+    case NET_MSG_DEEL_WENS: {   // master: een slave wil een knop erbij/eraf
+        if (net_modus != NET_MASTER || len < 3 + 1) break;
+        uint8_t sr = data[0], aan = data[1];
+        if (sr > 1) break;
+        char nm[IO_NAAM_LEN]; memset(nm, 0, sizeof(nm));
+        memcpy(nm, &data[3], min((int)IO_NAAM_LEN - 1, len - 3));
+        bool gewijzigd = aan ? _pn_toevoegen(_pn_arr(sr), _pn_max(sr), nm) : _pn_verwijderen(_pn_arr(sr), _pn_max(sr), nm);
+        if (gewijzigd) {
+            _pn_opslaan_echt(sr);
+            logboek_log("IO-deel: %s %s %s (wens van computer %u)", sr == PN_VAAR ? "vaarpaneel" : "huispaneel", aan ? "+" : "-", nm, (unsigned)net_peer_comp(peer_idx));
+            scherm_bouwen = true;
+        }
+        _pn_forceer = true;   // ook bij geen wijziging: slave krijgt de echte lijst terug
+        break;
+    }
+
     case NET_MSG_DEEL_LAMP:
         if (len < DEEL_LAMP_LEN) break;
         if (net_modus != NET_MASTER && millis() < _lamp_rust_tot) break;   // eigen wijziging nog onderweg
@@ -411,12 +600,14 @@ void io_deel_loop() {
         _modus_vorig = net_modus;
         io_eigen_comp = master ? 0 : IO_DEEL_ONBEKEND;
         io_deel_wis();
+        _pn_herstel();
         _lamp_van_master = false; _lamp_laatst_geldig = false;
     }
     bool slave_ok = !master && net_modus != NET_STANDALONE && net_gepaard && io_eigen_comp != IO_DEEL_ONBEKEND;
 
     if (!master && !slave_ok) {   // geen netwerk: alle kopieën weg
         if (io_ext_cnt > 0 || io_ext_begrensd) io_deel_wis();
+        _pn_herstel();
         _lamp_van_master = false;
         return;
     }
@@ -429,7 +620,9 @@ void io_deel_loop() {
         IoDeelComp* d = _comp[c];
         if (d && d->geldig && nu - d->gezien_ms > 30000UL) { d->geldig = false; _herbouw_nodig = true; }
     }
+    _zet_wacht_loop();
     if (_herbouw_nodig) _herbouw();
+    if (master) _pn_loop_master(nu);
 
     // Eigen toestand: bij wijziging (max 4x/s) of elke 5 s
     static uint8_t _snap_out[MAX_IO_KANALEN], _snap_in[MAX_IO_KANALEN];
@@ -440,7 +633,7 @@ void io_deel_loop() {
     for (int i = 0; i < L && !wijz; i++)
         if (_snap_out[i] != io_output[i] || _snap_in[i] != (io_kanaal_input_effectief(i) ? 1 : 0)) wijz = true;
     bool cnt_wijz = (_snap_cnt != L);
-    if ((wijz && nu - _state_ms >= 250UL) || nu - _state_ms >= 5000UL) {
+    if ((wijz && nu - _state_ms >= 80UL) || nu - _state_ms >= 5000UL) {
         _state_ms = nu; _snap_cnt = L;
         for (int i = 0; i < L; i++) { _snap_out[i] = io_output[i]; _snap_in[i] = io_kanaal_input_effectief(i) ? 1 : 0; }
         _stuur_state(io_eigen_comp, true, master ? -1 : -2, -1);
@@ -454,7 +647,7 @@ void io_deel_loop() {
         for (int i = 0; i < L; i++) for (int j = 0; j < IO_NAAM_LEN && io_namen[i][j]; j++) som = (som ^ (uint8_t)io_namen[i][j]) * 16777619UL;
         if (som != _namen_som) { _namen_som = som; namen_wijz = true; }
     }
-    if (nu - _namen_ms >= 15000UL || cnt_wijz || namen_wijz) {
+    if (nu - _namen_ms >= 30000UL || cnt_wijz || namen_wijz) {
         _namen_ms = nu;
         _stuur_namen(io_eigen_comp, true, master ? -1 : -2, -1);
     }
@@ -495,5 +688,6 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
 void io_deel_wis() {}
 const char* io_deel_opslag_naam(int i) { return io_namen[i]; }
 uint8_t io_deel_opslag_richting(int i) { return io_richting[i]; }
+int io_deel_paneel_opslaan(int soort) { return -1; }
 
 #endif

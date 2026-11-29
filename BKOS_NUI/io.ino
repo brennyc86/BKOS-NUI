@@ -1400,6 +1400,51 @@ bool io_apparaat_gevonden(const char* prefix) {
     return false;
 }
 
+// ─── Zichtbare paneelknoppen (0.2.261129.6) ──────────────────────────────────
+// Een knop (USB, water, 230, lampgroep, ...) verschijnt op het vaar- of huispaneel alleen als hij
+// in de paneelinstellingen staat ÉN er ergens in het netwerk een uitgang voor bestaat — op deze
+// computer of (via gedeelde IO) op een andere. Valt de koppeling weg, dan verdwijnen de knoppen
+// van de andere computer vanzelf: zo zie je op elk scherm meteen of de verbinding er is.
+bool io_paneel_knop_aanwezig(const char* naam) {
+    if (!naam || !naam[0]) return false;
+    int lamp_nr = io_il_lamp_nr(naam);
+    if (lamp_nr > 0) {   // virtuele lampgroep: bestaat als er een **IL_wit<N>/**IL_rood<N> is
+        int n = io_totaal();
+        for (int i = 0; i < n; i++) if (io_il_kanaal_lamp_nr(i) == lamp_nr) return true;
+        return false;
+    }
+    return io_apparaat_gevonden(naam);
+}
+
+int paneel_zichtbaar_aantal() {
+    int n = paneel_aantal(), c = 0;
+    for (int i = 0; i < n; i++) if (io_paneel_knop_aanwezig(paneel_knop_naam(i))) c++;
+    return c;
+}
+const char* paneel_zichtbaar_naam(int idx) {
+    int n = paneel_aantal(), c = 0;
+    for (int i = 0; i < n; i++) {
+        const char* nm = paneel_knop_naam(i);
+        if (!io_paneel_knop_aanwezig(nm)) continue;
+        if (c++ == idx) return nm;
+    }
+    return "";
+}
+int huispaneel_zichtbaar_aantal() {
+    int n = huispaneel_aantal(), c = 0;
+    for (int i = 0; i < n; i++) if (io_paneel_knop_aanwezig(huispaneel_knop_naam(i))) c++;
+    return c;
+}
+const char* huispaneel_zichtbaar_naam(int idx) {
+    int n = huispaneel_aantal(), c = 0;
+    for (int i = 0; i < n; i++) {
+        const char* nm = huispaneel_knop_naam(i);
+        if (!io_paneel_knop_aanwezig(nm)) continue;
+        if (c++ == idx) return nm;
+    }
+    return "";
+}
+
 void io_apparaat_toggle(const char* prefix) {
     int lamp_nr = io_il_lamp_nr(prefix);
     if (lamp_nr > 0) {

@@ -636,14 +636,11 @@ void paneel_knop_teken(int x, int y, int w, int h, const char* label,
 // testmodus) wordt niet gefilterd, want dan is er toch niets om tegen te
 // controleren.
 static int _paneel_zichtbaar_lijst(const char** out, int max_n) {
-    int n = paneel_aantal();
-    bool filter = (io_totaal() > 0);
+    // 0.2.261129.6: altijd filteren — alleen knoppen die in de instellingen staan én waarvoor er
+    // (ergens in het netwerk) een uitgang bestaat; zie io_paneel_knop_aanwezig().
+    int n = paneel_zichtbaar_aantal();
     int c = 0;
-    for (int i = 0; i < n && c < max_n; i++) {
-        const char* naam = paneel_knop_naam(i);
-        if (filter && !io_apparaat_gevonden(naam)) continue;
-        out[c++] = naam;
-    }
+    for (int i = 0; i < n && c < max_n; i++) out[c++] = paneel_zichtbaar_naam(i);
     return c;
 }
 
@@ -671,7 +668,7 @@ static void apparaat_knoppen_teken() {
 
 static void interieur_status_teken() {
     // Schuift naar onder de 3e paneelknoppenrij zodra die actief is (7-9 knoppen)
-    int y = (paneel_aantal() > 6) ? INT_STATUS_Y3 : INT_STATUS_Y;
+    int y = (paneel_zichtbaar_aantal() > 6) ? INT_STATUS_Y3 : INT_STATUS_Y;
     if (y + 30 > NAV_Y) return;  // niet genoeg ruimte (bijv. CYD40H, of 3 rijen op een kleiner scherm)
     int x = CTRL_PANEL_X + 10;
     int w = CTRL_PANEL_W - 20;
@@ -1475,7 +1472,7 @@ void screen_main_run(int x, int y, bool aanraking) {
     // Interieurverlichting (aantikbaar deel van interieur_status_teken(),
     // losgekoppeld van de buitenverlichting-knoppen hierboven)
     {
-        int isy = (paneel_aantal() > 6) ? INT_STATUS_Y3 : INT_STATUS_Y;
+        int isy = (paneel_zichtbaar_aantal() > 6) ? INT_STATUS_Y3 : INT_STATUS_Y;
         if (isy + 30 <= NAV_Y &&
             x >= CTRL_PANEL_X + 10 && x < CTRL_PANEL_X + 10 + INT_STATUS_KNOP_W &&
             y >= isy && y < isy + 38) {

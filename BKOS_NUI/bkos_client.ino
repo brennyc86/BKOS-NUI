@@ -191,10 +191,10 @@ static String _info_json() {
 
 static String _paneel_json() {
     String s = F("{\"t\":\"paneel\",\"items\":[");
-    int n = paneel_aantal();
+    int n = paneel_zichtbaar_aantal();   // alleen knoppen met een bestaande uitgang (zelfde als het scherm)
     for (int i = 0; i < n && i < PANEEL_KNOP_MAX; i++) {
         if (i) s += ',';
-        const char* naam = paneel_knop_naam(i);
+        const char* naam = paneel_zichtbaar_naam(i);
         char lbl[IO_NAAM_LEN]; paneel_label(naam, lbl, sizeof(lbl));
         // "lb" = precies het label dat het scherm zelf toont (lampgroep → lampnaam of nummer);
         // "ic" = icoon-id (I_* uit screen_main.h, -1 = geen icoon) voor de BKOS-weergave.
@@ -220,10 +220,10 @@ static String _paneel_json() {
 // te dupliceren.
 static String _huispaneel_json() {
     String s = F("{\"t\":\"huispaneel\",\"items\":[");
-    int n = huispaneel_aantal();
+    int n = huispaneel_zichtbaar_aantal();
     for (int i = 0; i < n && i < HUISPANEEL_KNOP_MAX; i++) {
         if (i) s += ',';
-        const char* naam = huispaneel_knop_naam(i);
+        const char* naam = huispaneel_zichtbaar_naam(i);
         char lbl[IO_NAAM_LEN]; paneel_label(naam, lbl, sizeof(lbl));
         s += F("{\"naam\":\""); s += lbl;
         s += F("\",\"ic\":"); s += paneel_icoon(naam);   // icoon-id voor de BKOS-weergave (I_* in screen_main.h)
@@ -912,8 +912,8 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
         int idx = t.indexOf(F("\"i\":"));
         if (idx >= 0) {
             int i = t.substring(idx + 4).toInt();
-            if (i >= 0 && i < paneel_aantal()) {
-                const char* naam = paneel_knop_naam(i);
+            if (i >= 0 && i < paneel_zichtbaar_aantal()) {   // i = plaats in de getoonde lijst
+                const char* naam = paneel_zichtbaar_naam(i);
                 if (_ws_niveau[num] >= io_min_niveau_voor_naam(naam)) net_io_apparaat_toggle(naam);
                 else { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); }
             }
@@ -923,8 +923,8 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
         int idx = t.indexOf(F("\"i\":"));
         if (idx >= 0) {
             int i = t.substring(idx + 4).toInt();
-            if (i >= 0 && i < huispaneel_aantal()) {
-                const char* naam = huispaneel_knop_naam(i);
+            if (i >= 0 && i < huispaneel_zichtbaar_aantal()) {
+                const char* naam = huispaneel_zichtbaar_naam(i);
                 if (_ws_niveau[num] >= io_min_niveau_voor_naam(naam)) net_io_apparaat_toggle(naam);
                 else { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); }
             }
@@ -1588,20 +1588,24 @@ void bkos_client_loop() {
     }
 
     {
-        int pn = paneel_aantal();
-        bool gewijzigd = false;
+        static int pn_vorig = -1;
+        int pn = paneel_zichtbaar_aantal();
+        bool gewijzigd = (pn != pn_vorig);   // knop erbij/eraf (bv. koppeling weg): lijst opnieuw sturen
+        pn_vorig = pn;
         for (int i = 0; i < pn && i < PANEEL_KNOP_MAX; i++) {
-            byte st = io_apparaat_staat3(paneel_knop_naam(i));
+            byte st = io_apparaat_staat3(paneel_zichtbaar_naam(i));
             if (st != _ws_prev_paneel[i]) { _ws_prev_paneel[i] = st; gewijzigd = true; }
         }
         if (gewijzigd) { String p = _paneel_json(); _bc(p); }
     }
 
     {
-        int hn = huispaneel_aantal();
-        bool gewijzigd = false;
+        static int hn_vorig = -1;
+        int hn = huispaneel_zichtbaar_aantal();
+        bool gewijzigd = (hn != hn_vorig);
+        hn_vorig = hn;
         for (int i = 0; i < hn && i < HUISPANEEL_KNOP_MAX; i++) {
-            byte st = io_apparaat_staat3(huispaneel_knop_naam(i));
+            byte st = io_apparaat_staat3(huispaneel_zichtbaar_naam(i));
             if (st != _ws_prev_huispaneel[i]) { _ws_prev_huispaneel[i] = st; gewijzigd = true; }
         }
         if (gewijzigd) { String hp = _huispaneel_json(); _bc(hp); }

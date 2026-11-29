@@ -259,6 +259,7 @@ static void _hv_scan() {
     for (int i = 0; i < pn; i++) {
         const char* naam = huispaneel_knop_naam(i);
         if (io_il_lamp_nr(naam) > 0) continue;  // al gedekt door de LAMPEN-sectie
+        if (!io_paneel_knop_aanwezig(naam)) continue;  // geen uitgang (ook niet op een andere computer): niet tonen
         if (_hv_is_licht_naam(naam) && hv_licht_paneel_idx && hv_licht_paneel_cnt < HUISPANEEL_KNOP_MAX) {
             hv_licht_paneel_idx[hv_licht_paneel_cnt++] = i;
         } else if (hv_paneel_idx && hv_paneel_cnt < HUISPANEEL_KNOP_MAX) {

@@ -11,6 +11,11 @@ extern bool     huisnaam_achter_aan;  // achtergrondvlak tonen
 extern uint16_t huisnaam_achter;      // achtergrondkleur (RGB565)
 extern int8_t   huisnaam_fnt;         // -1 = zoals de rest, anders lettertype-index (0 = klassiek)
 
-void huisnaam_teken(int y0);          // in een statusbalk die op y0 begint (SB_H hoog)
+// In een statusbalk die op y0 begint (SB_H hoog), na sb_teken_basis(). Achtergrond: volle hoogte, van
+// net na de iconen tot het zwarte klokvenster. tekst_rechts = waar de vrije ruimte voor de naam ophoudt
+// (de TERUG-knop); die knop tekent de aanroeper daarna óp de achtergrond.
+void huisnaam_teken(int y0, int tekst_rechts);
+int  haven_terug_x();                 // screen_haven.ino
+void haven_terug_knop_teken(int y0);
 void screen_huisnaam_teken();
 void screen_huisnaam_run(int x, int y, bool aanraking);

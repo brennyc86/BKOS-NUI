@@ -15,30 +15,28 @@ int8_t   huisnaam_fnt        = -1;
 
 // ─── De naam zelf ─────────────────────────────────────────────────────────────
 // Midden op het scherm, zo groot als past tussen de schermtitel links en de klok rechts.
-void huisnaam_teken(int y0) {
+void huisnaam_teken(int y0, int tekst_rechts) {
     if (!huisnaam_aan) return;
     const char* bn = info_boot_naam();
     String nm = bn ? bn : ""; nm.trim();
     if (!nm.length()) return;
     char t[32]; strncpy(t, nm.c_str(), sizeof(t) - 1); t[sizeof(t) - 1] = '\0';
     int len = strlen(t);
-#if SCREEN_SMALL
-    int links = 70, rechts = SB_KLOK_ZWART_X - 4;
-#else
-    int links  = sb_iconen_eind_x + SB_TITEL_GAP + 6 * 12 + 12;   // na de titel ("HAVEN")
-    int rechts = SB_KLOK_ZWART_X - 8;
-#endif
-    int half = min(TFT_W / 2 - links, rechts - TFT_W / 2);
-    int maxw = 2 * half - (huisnaam_achter_aan ? 20 : 4);
+    int bg_l = sb_iconen_eind_x + 12;            // marge na het laatste icoon (aantal iconen wisselt)
+    int bg_r = SB_KLOK_ZWART_X;                  // klok houdt zijn zwarte vlak
+    int L = bg_l + 10, R = min(tekst_rechts, bg_r) - 10;
+    int maxw = R - L;
+    if (maxw < 12) return;
+    if (huisnaam_achter_aan) tft.fillRect(bg_l, y0, bg_r - bg_l, SB_H, huisnaam_achter);
     int s = 4;
     while (s > 1 && (len * 6 * s > maxw || 8 * s > SB_H - 8)) s--;
+    if (len * 6 * s > maxw) { len = max(1, maxw / (6 * s)); t[len] = '\0'; }
     int tw = len * 6 * s, th = 8 * s;
-    if (tw > maxw) { len = max(1, maxw / (6 * s)); t[len] = '\0'; tw = len * 6 * s; }
-    int x = (TFT_W - tw) / 2, y = y0 + (SB_H - th) / 2;
-    if (huisnaam_achter_aan) tft.fillRoundRect(x - 10, y0 + 3, tw + 20, SB_H - 7, 6, huisnaam_achter);
+    int x = (TFT_W - tw) / 2;                    // liefst midden op het scherm,
+    if (x < L || x + tw > R) x = L + (maxw - tw) / 2;   // anders midden in de vrije ruimte
     if (huisnaam_fnt >= 0 && huisnaam_fnt < lettertype_aantal()) lettertype_forceer = huisnaam_fnt;
     tft.setTextSize(s); tft.setTextColor(huisnaam_kleur);
-    tft.setCursor(x, y); tft.print(t);
+    tft.setCursor(x, y0 + (SB_H - th) / 2); tft.print(t);
     lettertype_forceer = -1;
 }
 
@@ -90,15 +88,16 @@ static uint16_t _hn_kleur(int h, int l) {
 static uint16_t* _hn_doel() { return _hn_doel_achter ? &huisnaam_achter : &huisnaam_kleur; }
 
 static void _hn_voorbeeld_teken() {
+    // Nabootsing van sb_teken_basis() op een andere hoogte: balk, (lege) iconenstrook, zwart klokvenster
     tft.fillRect(0, HN_VB_Y, TFT_W, SB_H, C_STATUSBAR);
     tft.drawFastHLine(0, HN_VB_Y + SB_H - 1, TFT_W, C_SURFACE2);
-    tft.setTextSize(2); tft.setTextColor(C_CYAN);
-    tft.setCursor(sb_iconen_eind_x + SB_TITEL_GAP, HN_VB_Y + (SB_H - 16) / 2); tft.print("HAVEN");
     tft.fillRect(SB_KLOK_ZWART_X, HN_VB_Y, TFT_W - SB_KLOK_ZWART_X, SB_H, C_BLACK);
-    tft.setTextColor(C_TEXT); tft.setCursor(SB_KLOK_X, HN_VB_Y + (SB_H - 16) / 2); tft.print("12:00");
+    tft.setTextSize(2); tft.setTextColor(C_TEXT);
+    tft.setCursor(SB_KLOK_X, HN_VB_Y + (SB_H - 16) / 2); tft.print(klok_tijd.c_str());
     bool was = huisnaam_aan; huisnaam_aan = true;   // voorbeeld ook als hij (nog) uit staat
-    huisnaam_teken(HN_VB_Y);
+    huisnaam_teken(HN_VB_Y, haven_terug_x());
     huisnaam_aan = was;
+    haven_terug_knop_teken(HN_VB_Y);
     { const char* bn = info_boot_naam(); if (!bn || !bn[0]) {
         tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
         tft.setCursor(TFT_W / 2 - 90, HN_VB_Y + (SB_H - 8) / 2); tft.print("(geen bootnaam ingesteld)");

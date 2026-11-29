@@ -9,11 +9,12 @@
 //    een slave gaat naar de master, die hem aan alle slaves doorgeeft.
 //  - de webapp (bericht 'weergave' / 'weergave_set'); die is altijd synchroon met het toestel
 //    waarmee hij verbonden is (in de praktijk de master).
+// Ook de stijl van de scheepsnaam in het huispaneel (kleur/achtergrond/lettertype) hoort bij de boot.
 // Bewust NIET gedeeld (hangt af van het paneel/de montage van dít scherm): scherm 180° draaien,
 // SCHERM PCLK, dubbele buffering en de actuele handmatige helderheid.
 #include <Arduino.h>
 
-#define INST_VERSIE 1
+#define INST_VERSIE 2   // 2: + naam in huispaneel (0.2.261129.17)
 
 struct __attribute__((packed)) InstSet {
     uint8_t  v;              // INST_VERSIE (0 = verzoek: "stuur mij je set")
@@ -29,6 +30,9 @@ struct __attribute__((packed)) InstSet {
     int32_t  timer;          // scherm_timer (dimtijd, s; 0 = nooit)
     uint8_t  held_dag, held_na, held_nv;
     uint8_t  fnt;            // lettertype_keuze
+    uint8_t  hn_vlag;        // naam in huispaneel: bit0 tonen, bit1 achtergrond
+    uint16_t hn_kl, hn_bg;   // letter- en achtergrondkleur (RGB565)
+    int8_t   hn_fnt;         // -1 = zoals de rest
 };
 
 extern bool net_inst_sync;   // slave: WEERGAVE & ENERGIE + lettertype synchroon met de master (standaard aan)

@@ -714,6 +714,12 @@ static void _hv_apparaten_teken(int x0, int w) {
     }
 }
 
+// Ook voor het voorbeeld in NAAM IN HUISPANEEL (screen_huisnaam.ino)
+int  haven_terug_x() { return HV_BACK_X; }
+void haven_terug_knop_teken(int y0) {
+    ui_knop(HV_BACK_X, y0 + HV_BACK_Y, HV_BACK_W, HV_BACK_H, HV_BACK_LBL, C_SURFACE2, C_TEXT_DIM);
+}
+
 void screen_haven_teken() {
     _hv_scan();
 
@@ -725,9 +731,9 @@ void screen_haven_teken() {
 
     haven_achtergrond_teken();   // achtergrondfoto (incl. letterbox-fill) — tegels komen er overheen
 
-    sb_scherm_teken("HAVEN", C_CYAN);
-    huisnaam_teken(0);
-    ui_knop(HV_BACK_X, HV_BACK_Y, HV_BACK_W, HV_BACK_H, HV_BACK_LBL, C_SURFACE2, C_TEXT_DIM);
+    sb_teken_basis();               // geen titel meer: de scheepsnaam zegt genoeg (Brendan)
+    huisnaam_teken(0, HV_BACK_X);
+    haven_terug_knop_teken(0);
     // "Scan nog bezig"-melding zit nu in het lichtere hoekje rechtsonder van
     // de achtergrondfoto zelf (haven_achtergrond.ino: _hab_hoek_teken()) —
     // geen los tekstlabel hier meer nodig. Paneel/tegels blijven gewoon

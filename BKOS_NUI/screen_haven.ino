@@ -1,3 +1,4 @@
+#include "io_deel.h"   // io_totaal(): ook kanalen van andere computers
 #include "screen_haven.h"
 #include "screen_main.h"   // teken_icoon/teken_icoon_lamp/paneel_icoon (gedeelde tegel-primitieven)
 #include "app_state.h"
@@ -240,7 +241,7 @@ static void _hv_scan() {
     _hv_buf_klaar();
 
     hv_lamp_cnt = 0;
-    int n = io_zichtbaar();
+    int n = io_totaal();   // ook lampen op andere computers (gedeelde IO)
     for (int i = 0; i < n && hv_lamp_cnt < LAMP_MAX; i++) {
         int nr = io_il_kanaal_lamp_nr(i);
         if (nr < 1) continue;
@@ -595,7 +596,7 @@ static void _hv_paneel_tegel_teken(int x, int y, int w, int h, const char* label
 
 static void _hv_paneel_teken(int paneel_idx, int x, int y, int w, int h) {
     const char* naam = huispaneel_knop_naam(paneel_idx);
-    byte s3 = (io_zichtbaar() > 0) ? io_apparaat_staat3(naam) : (dev_lokaal_huis[paneel_idx] ? 2 : 0);
+    byte s3 = (io_totaal() > 0) ? io_apparaat_staat3(naam) : (dev_lokaal_huis[paneel_idx] ? 2 : 0);
     char lab[16]; paneel_label(naam, lab, sizeof(lab));
     _hv_paneel_tegel_teken(x, y, w, h, lab, paneel_icoon(naam), (s3 == 2), (s3 == 1));
 }

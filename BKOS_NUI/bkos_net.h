@@ -37,6 +37,13 @@
 #define NET_MSG_TIJD        0x50  // broadcast: epoch tijd (time_t, 4 bytes in data[0..3])
 #define NET_MSG_STATE_REQ   0x51  // master → slave: verzoek om huidige app-staat
 
+// Gedeelde IO (io_deel.h, 0.2.261129.3): elke computer stuurt alleen zijn eigen modules aan
+#define NET_MSG_DEEL_STATE  0x60  // computer → master → rest: eigen kanalen (uit/in/richting + modules)
+#define NET_MSG_DEEL_NAMEN  0x61  // computer → master → rest: eigen kanaalnamen
+#define NET_MSG_DEEL_ZET    0x62  // schakelopdracht voor een kanaal van een andere computer: [comp, idx, req, staat]
+#define NET_MSG_DEEL_LAMP   0x63  // lampgroepen + interieurstand: [comp, interieur, req, bitmap 13 B]
+#define NET_MSG_DEEL_NR     0x64  // master → slave: jouw computernummer (data[0])
+
 // Speciale staat-waarde voor toggle (gebruik samen met NET_MSG_IO_TOGGLE / NET_MSG_IO_NAAM)
 #define NET_IO_TOGGLE       0xFF
 
@@ -76,6 +83,7 @@ struct NetPeer {
     char     pin[5];         // 4-cijferige PIN van slave (bekende peer)
     bool     scherm_actief;    // laatst gemelde scherm-status (master-kant, zie NET_MSG_SCHERM_STATUS)
     uint32_t scherm_actief_ms; // millis() van die melding — voor staleness (net_slave_scherm_actief)
+    uint8_t  comp_nr;          // computernummer voor gedeelde IO (1 = eerste slave, ...), 0 = nog niet toegekend
 };
 
 // ESP-NOW pakket (max 250 bytes)
@@ -134,6 +142,13 @@ void        net_io_naam_toggle(const char* naam);                 // toggle op e
 void        net_io_naam_zet(const char* naam, uint8_t staat);     // zet op exacte kanaalnaam
 void        net_io_apparaat_toggle(const char* prefix);           // toggle alle kanalen met prefix
 void        net_io_apparaat_zet(const char* prefix, uint8_t staat); // zet alle kanalen met prefix
+
+// Gedeelde IO (io_deel.ino): verzenden via ESP-NOW
+void        net_deel_naar_master(uint8_t type, const uint8_t* data, int len, bool betrouwbaar);  // betrouwbaar: data[2] = req_id
+void        net_deel_naar_peer(int peer_idx, uint8_t type, const uint8_t* data, int len);
+void        net_deel_naar_alle(uint8_t type, const uint8_t* data, int len, int behalve_peer);    // alle bevestigde peers
+int         net_peer_van_comp(uint8_t comp);   // peer-index met dit computernummer, -1 = geen
+uint8_t     net_peer_comp(int peer_idx);       // computernummer van een peer (0xFF = onbekend)
 
 // App-staat (vaarmodus, verlichting, enz.)
 void        net_app_staat_sturen();                 // slave → master: vaarmodus + verlichting

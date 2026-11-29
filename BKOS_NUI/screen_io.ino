@@ -1,6 +1,7 @@
 #include "screen_io.h"
 #include "nav_bar.h"
 #include "bkos_net.h"
+#include "io_deel.h"   // io_totaal()/io_weergave_kanaal(): ook de kanalen van de andere computers
 
 int io_pagina = 0;
 
@@ -16,11 +17,13 @@ static int  prev_pagina = -1;
 #define PICO_IO_SCROLL_Y (CONTENT_Y + PICO_IO_RIJEN_N * PICO_IO_RIJ_H)
 #define PICO_IO_SCROLL_H (NAV_Y - PICO_IO_SCROLL_Y)
 
-static void pico_io_rij_teken(int kanaal, int rij_y) {
-    int n_vis = io_zichtbaar();
-    bool geldig = (kanaal < n_vis && kanaal < MAX_IO_KANALEN);
+static void pico_io_rij_teken(int pos, int rij_y) {
+    // pos = plaats in de lijst (computers op volgorde: 0A1.., 1A1..); kanaal = index in de IO-arrays
+    int n_vis = io_totaal();
+    int kanaal = (pos >= 0 && pos < n_vis) ? io_weergave_kanaal(pos) : MAX_IO_KANALEN;
+    bool geldig = (pos < n_vis && kanaal < MAX_IO_KANALEN);
 
-    tft.fillRect(0, rij_y, TFT_W, PICO_IO_RIJ_H, (kanaal % 2 == 0) ? C_SURFACE : C_BG);
+    tft.fillRect(0, rij_y, TFT_W, PICO_IO_RIJ_H, (pos % 2 == 0) ? C_SURFACE : C_BG);
     tft.drawFastHLine(0, rij_y + PICO_IO_RIJ_H - 1, TFT_W, C_SURFACE2);
     if (!geldig) return;
 
@@ -29,7 +32,7 @@ static void pico_io_rij_teken(int kanaal, int rij_y) {
     bool is_in  = (io_richting[kanaal] == IO_RICHTING_IN);
 
     tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
-    char lbl[8]; io_kanaal_label(kanaal, lbl, sizeof(lbl));
+    char lbl[10]; io_kanaal_label(kanaal, lbl, sizeof(lbl));
     tft.setCursor(2, rij_y + (PICO_IO_RIJ_H - 8) / 2);
     tft.print(lbl);
 
@@ -62,7 +65,7 @@ static void pico_io_rij_teken(int kanaal, int rij_y) {
 }
 
 static void pico_io_scroll_teken() {
-    int n_vis = io_zichtbaar();
+    int n_vis = io_totaal();
     int n_pag = max(1, (n_vis + PICO_IO_RIJEN_N - 1) / PICO_IO_RIJEN_N);
     bool voor = (io_pagina > 0);
     bool acht = (io_pagina < n_pag - 1);
@@ -83,11 +86,13 @@ static void pico_io_scroll_teken() {
 #endif  // SCREEN_SMALL
 // ────────────────────────────────────────────────────────────────────────────
 
-static void io_rij_teken(int kanaal, int rij_y) {
-    int n_vis = io_zichtbaar();
-    bool geldig = (kanaal < n_vis && kanaal < MAX_IO_KANALEN);
+static void io_rij_teken(int pos, int rij_y) {
+    // pos = plaats in de lijst (computers op volgorde: 0A1.., 1A1..); kanaal = index in de IO-arrays
+    int n_vis = io_totaal();
+    int kanaal = (pos >= 0 && pos < n_vis) ? io_weergave_kanaal(pos) : MAX_IO_KANALEN;
+    bool geldig = (pos < n_vis && kanaal < MAX_IO_KANALEN);
 
-    tft.fillRect(0, rij_y, TFT_W, IO_RIJ_H, (kanaal % 2 == 0) ? C_SURFACE : C_BG);
+    tft.fillRect(0, rij_y, TFT_W, IO_RIJ_H, (pos % 2 == 0) ? C_SURFACE : C_BG);
     tft.drawFastHLine(0, rij_y + IO_RIJ_H - 1, TFT_W, C_SURFACE2);
 
     if (!geldig) return;
@@ -98,7 +103,7 @@ static void io_rij_teken(int kanaal, int rij_y) {
 
     // Kanaallabel (A1, A2, ... B1, ...)
     tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
-    char lbl[8]; io_kanaal_label(kanaal, lbl, sizeof(lbl));
+    char lbl[10]; io_kanaal_label(kanaal, lbl, sizeof(lbl));
     tft.setCursor(8, rij_y + (IO_RIJ_H - 8) / 2);
     tft.print(lbl);
 
@@ -142,7 +147,7 @@ static void io_rij_teken(int kanaal, int rij_y) {
 }
 
 static void io_sb_teken() {
-    int n_vis  = io_zichtbaar();
+    int n_vis  = io_totaal();
     int n_pag  = max(1, (n_vis + IO_RIJEN_PER_PAGINA - 1) / IO_RIJEN_PER_PAGINA);
     bool voor  = (io_pagina > 0);
     bool achter = (io_pagina < n_pag - 1);
@@ -203,7 +208,7 @@ void screen_io_run(int x, int y, bool aanraking) {
         actief_scherm = nav; scherm_bouwen = true; return;
     }
     if (y >= PICO_IO_SCROLL_Y && y < NAV_Y) {
-        int n_vis = io_zichtbaar();
+        int n_vis = io_totaal();
         int n_pag = max(1, (n_vis + PICO_IO_RIJEN_N - 1) / PICO_IO_RIJEN_N);
         if (x < TFT_W / 2 && io_pagina > 0) {
             io_pagina--;
@@ -218,27 +223,29 @@ void screen_io_run(int x, int y, bool aanraking) {
     }
     if (y >= CONTENT_Y && y < PICO_IO_SCROLL_Y && x >= 184) {
         int rij    = (y - CONTENT_Y) / PICO_IO_RIJ_H;
-        int kanaal = io_pagina * PICO_IO_RIJEN_N + rij;
-        int n_vis  = io_zichtbaar();
-        if (kanaal >= 0 && kanaal < n_vis && kanaal < MAX_IO_KANALEN) {
+        int pos    = io_pagina * PICO_IO_RIJEN_N + rij;
+        int n_vis  = io_totaal();
+        int kanaal = (pos >= 0 && pos < n_vis) ? io_weergave_kanaal(pos) : MAX_IO_KANALEN;
+        if (pos >= 0 && pos < n_vis && kanaal < MAX_IO_KANALEN) {
             if (io_richting[kanaal] != IO_RICHTING_IN) {
                 net_io_kanaal_toggle(kanaal);
-                pico_io_rij_teken(kanaal, CONTENT_Y + rij * PICO_IO_RIJ_H);
+                pico_io_rij_teken(pos, CONTENT_Y + rij * PICO_IO_RIJ_H);
             }
         }
     }
 #else
     if (!aanraking) {
         if (io_runned) {
-            int n_vis = io_zichtbaar();
+            int n_vis = io_totaal();
             bool pagina_veranderd = (prev_pagina != io_pagina);
             prev_pagina = io_pagina;
             for (int r = 0; r < IO_RIJEN_PER_PAGINA; r++) {
-                int k = io_pagina * IO_RIJEN_PER_PAGINA + r;
-                byte cur_out = (k < n_vis && k < MAX_IO_KANALEN) ? io_output[k] : 0xFF;
-                bool cur_in  = (k < n_vis && k < MAX_IO_KANALEN) ? io_input[k]  : false;
+                int pos = io_pagina * IO_RIJEN_PER_PAGINA + r;
+                int k   = (pos < n_vis) ? io_weergave_kanaal(pos) : MAX_IO_KANALEN;
+                byte cur_out = (k < MAX_IO_KANALEN) ? io_output[k] : 0xFF;
+                bool cur_in  = (k < MAX_IO_KANALEN) ? io_input[k]  : false;
                 if (pagina_veranderd || cur_out != prev_io_output[r] || cur_in != prev_io_input[r]) {
-                    io_rij_teken(k, CONTENT_Y + r * IO_RIJ_H);
+                    io_rij_teken(pos, CONTENT_Y + r * IO_RIJ_H);
                     prev_io_output[r] = cur_out;
                     prev_io_input[r]  = cur_in;
                 }
@@ -256,7 +263,7 @@ void screen_io_run(int x, int y, bool aanraking) {
 
     // Paginering (knoppen in statusbalk)
     if (y >= 0 && y < SB_H) {
-        int n_vis = io_zichtbaar();
+        int n_vis = io_totaal();
         int n_pag = max(1, (n_vis + IO_RIJEN_PER_PAGINA - 1) / IO_RIJEN_PER_PAGINA);
         int px    = TFT_W - UI_SCX(340);  // zelfde als io_sb_teken
         if (x >= px && x < px + UI_SCX(80) && io_pagina > 0) {
@@ -276,12 +283,13 @@ void screen_io_run(int x, int y, bool aanraking) {
     // Schakelaar klik
     if (y >= CONTENT_Y && y < NAV_Y && x >= UI_SCX(592) && x <= UI_SCX(592) + UI_SCX(90)) {
         int rij    = (y - CONTENT_Y) / IO_RIJ_H;
-        int kanaal = io_pagina * IO_RIJEN_PER_PAGINA + rij;
-        int n_vis  = io_zichtbaar();
-        if (kanaal >= 0 && kanaal < n_vis && kanaal < MAX_IO_KANALEN) {
+        int pos    = io_pagina * IO_RIJEN_PER_PAGINA + rij;
+        int n_vis  = io_totaal();
+        int kanaal = (pos >= 0 && pos < n_vis) ? io_weergave_kanaal(pos) : MAX_IO_KANALEN;
+        if (pos >= 0 && pos < n_vis && kanaal < MAX_IO_KANALEN) {
             if (io_richting[kanaal] != IO_RICHTING_IN) {
                 net_io_kanaal_toggle(kanaal);
-                io_rij_teken(kanaal, CONTENT_Y + rij * IO_RIJ_H);
+                io_rij_teken(pos, CONTENT_Y + rij * IO_RIJ_H);
                 prev_io_output[rij] = io_output[kanaal];
             }
         }

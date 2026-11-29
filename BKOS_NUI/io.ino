@@ -1,3 +1,4 @@
+#include "io_deel.h"   // gedeelde IO: kanalen van andere computers achter de eigen kanalen
 #include "io.h"
 #include <ctype.h>
 #include "app_state.h"
@@ -592,7 +593,9 @@ static void _io_achtergrond_taak(void*) {
 
     for (;;) {
         io_stap_watchdog();
-        if (net_modus == NET_STANDALONE || net_modus == NET_MASTER || !net_gepaard) {
+        // 0.2.261129.3: elke computer stuurt altijd zijn EIGEN modules aan, ook een gekoppelde slave
+        // (gedeelde IO, io_deel.h). Voorheen stopte een slave hiermee zodra hij gekoppeld was.
+        {
             unsigned long nu = millis();
 
             if (io_diag_pauze_actief()) {
@@ -675,9 +678,7 @@ void io_loop() {
         unsigned long nu = millis();
         if (nu - zekering_gecheckt >= 5000) {
             zekering_gecheckt = nu;
-            // Alleen op master/standalone: slave heeft geen echte IO-hardware
-            if (net_modus == NET_MASTER || net_modus == NET_STANDALONE)
-                io_zekering_check();
+            io_zekering_check();   // elke computer bewaakt zijn eigen kanalen (gedeelde IO)
         }
     }
     {
@@ -685,14 +686,12 @@ void io_loop() {
         unsigned long nu = millis();
         if (nu - boot_onthoud_gecheckt >= 5000) {
             boot_onthoud_gecheckt = nu;
-            if ((net_modus == NET_MASTER || net_modus == NET_STANDALONE) &&
-                hw_io_boot_onthouden_bijwerken())
+            if (hw_io_boot_onthouden_bijwerken())
                 hw_io_cfg_opslaan();
         }
     }
 #else
     // Pico: io_cyclus() is snel (GPIO, geen UART) — gewoon in de main loop
-    if (net_modus != NET_STANDALONE && net_modus != NET_MASTER && net_gepaard) return;
 
     unsigned long nu = millis();
 
@@ -1079,7 +1078,7 @@ bool io_lamp_effectief_aan(int nr) {
     // Scant io_output[] (al door io_verlichting_update() correct bepaald,
     // incl. kleurmodus) i.p.v. die logica hier te herhalen — blijft zo
     // gegarandeerd in sync met wat er daadwerkelijk aangestuurd wordt.
-    int n = io_zichtbaar();
+    int n = io_totaal();   // ook lampen op andere computers (gedeelde IO)
     for (int i = 0; i < n && i < MAX_IO_KANALEN; i++) {
         if (io_il_kanaal_lamp_nr(i) == nr && io_output[i] == IO_AAN) return true;
     }
@@ -1090,7 +1089,7 @@ bool io_lamp_effectief_aan(int nr) {
 // io_verlichting_update() voor hoe dit onderscheiden wordt van de genummerde
 // lampgroepen hierboven.
 bool io_hoofdverlichting_aanwezig() {
-    int n = io_zichtbaar();
+    int n = io_totaal();   // ook lampen op andere computers (gedeelde IO)
     for (int i = 0; i < n && i < MAX_IO_KANALEN; i++) {
         if (_il_kleur_lamp_nr(i, "**IL_wit") == -1 || _il_kleur_lamp_nr(i, "**IL_rood") == -1) return true;
     }
@@ -1098,7 +1097,7 @@ bool io_hoofdverlichting_aanwezig() {
 }
 
 bool io_hoofdverlichting_aan() {
-    int n = io_zichtbaar();
+    int n = io_totaal();   // ook lampen op andere computers (gedeelde IO)
     for (int i = 0; i < n && i < MAX_IO_KANALEN; i++) {
         bool is_hoofd = (_il_kleur_lamp_nr(i, "**IL_wit") == -1) || (_il_kleur_lamp_nr(i, "**IL_rood") == -1);
         if (is_hoofd && io_output[i] == IO_AAN) return true;
@@ -1324,7 +1323,7 @@ void io_zekering_check() {
     if (vaar_modus == MODE_HAVEN) { geen_sig_teller = 0; return; }
 
     bool gevonden = false;
-    for (int i = 0; i < io_kanalen_cnt && i < MAX_IO_KANALEN; i++) {
+    for (int i = 0; i < io_zichtbaar(); i++) {   // alleen eigen kanalen (gedeelde IO)
         if ((io_naam_is(i, "**L_3kl") || io_naam_is(i, "**L_navi") ||
              io_naam_is(i, "**L_stoom") || io_naam_is(i, "**L_hek") ||
              io_naam_is(i, "**L_anker")) &&
@@ -1376,7 +1375,7 @@ byte io_apparaat_staat3(const char* prefix) {
     int lamp_nr = io_il_lamp_nr(prefix);
     if (lamp_nr > 0) return lamp_aan[lamp_nr] ? 2 : 0;
 
-    int n = io_zichtbaar();
+    int n = io_totaal();   // eigen kanalen + die van de andere computers (gedeelde IO)
     int gevonden = 0, aan = 0;
     for (int i = 0; i < n; i++) {
         if (io_richting[i] == IO_RICHTING_IN) continue;  // ingang: geen uitgangsapparaat
@@ -1391,7 +1390,7 @@ byte io_apparaat_staat3(const char* prefix) {
 }
 
 bool io_apparaat_gevonden(const char* prefix) {
-    int n = io_zichtbaar();
+    int n = io_totaal();
     for (int i = 0; i < n; i++) {
         if (io_richting[i] == IO_RICHTING_IN) continue;
         if (io_naam_match(i, prefix)) return true;
@@ -1405,18 +1404,22 @@ void io_apparaat_toggle(const char* prefix) {
         lamp_aan[lamp_nr] = !lamp_aan[lamp_nr];
         // Zet meteen door naar de fysieke **IL_wit<N>/**IL_rood<N>-kanalen
         // (welke van de twee hangt af van de huidige verlichtingskleur).
+        // De andere computers volgen via io_deel_loop (lampstand-bericht).
         io_verlichting_update();
         return;
     }
 
     byte s    = io_apparaat_staat3(prefix);
     byte nieuw = (s > 0) ? IO_UIT : IO_AAN;
-    int  n     = io_zichtbaar();
+    int  n     = io_totaal();
     for (int i = 0; i < n; i++) {
         if (io_richting[i] == IO_RICHTING_IN) continue;  // ingang: nooit aansturen
-        if (io_naam_match(i, prefix)) {
+        if (!io_naam_match(i, prefix)) continue;
+        if (io_is_lokaal(i)) {
             io_output[i]    = nieuw;
             io_gewijzigd[i] = true;
+        } else {
+            io_deel_zet(i, nieuw);   // kanaal van een andere computer: opdracht naar die computer
         }
     }
 }
@@ -1531,6 +1534,10 @@ int io_zichtbaar() {
             ? max(io_kanalen_cnt, io_kanalen_cfg)
             : io_kanalen_cnt;
     if (io_kanalen_max > 0) n = min(n, io_kanalen_max);   // bovengrens: detectie zag meer modules dan er echt zijn
+    // Gedeelde IO (io_deel.h): vanaf io_ext_basis staan kopieën van kanalen van ANDERE computers.
+    // io_cyclus mag die nooit aansturen, dus nooit verder tellen dan io_ext_basis — ook niet als een
+    // herscan intussen meer eigen kanalen vond (io_deel_loop bouwt het gebied dan eerst opnieuw op).
+    if (io_ext_begrensd && n > io_ext_basis) n = io_ext_basis;
     return min(n, MAX_IO_KANALEN);
 }
 
@@ -1600,11 +1607,14 @@ int io_kanaal_module(int kanaal) {
 // virtuele 8-kanaals modules genummerd; dat is de gebruikelijke modulegrootte.
 void io_kanaal_label(int kanaal, char* buf, size_t buflen) {
     if (kanaal < 0) { if (buflen) buf[0] = '\0'; return; }
+    if (!io_is_lokaal(kanaal) && kanaal < io_totaal()) { io_deel_label(kanaal, buf, buflen); return; }
     int rest;
     int module_idx = _io_kanaal_module_intern(kanaal, &rest);
     char letter[6];
     _module_letter(module_idx, letter, sizeof(letter));
-    snprintf(buf, buflen, "%s%d", letter, rest + 1);
+    // Gedeelde IO actief: computernummer ervoor (0A1 = master, 1A1 = eerste slave)
+    if (io_deel_actief()) snprintf(buf, buflen, "%u%s%d", (unsigned)io_eigen_comp, letter, rest + 1);
+    else                  snprintf(buf, buflen, "%s%d", letter, rest + 1);
 }
 
 void io_actie_uitvoeren(uint8_t actie, uint8_t param) {

@@ -1,3 +1,4 @@
+#include "io_deel.h"   // opslag: eigen waarden, nooit kopieën van andere computers
 #include "hw_io.h"
 #if PLATFORM_ESP32
   #include <esp_log.h>
@@ -144,8 +145,9 @@ void hw_io_namen_opslaan() {
     for (int i = 0; i < MAX_IO_KANALEN; i++) {
         char standaard[IO_NAAM_LEN];
         snprintf(standaard, IO_NAAM_LEN, "IO %d", i);
-        if (strcmp(io_namen[i], standaard) != 0) {
-            f.printf("%d:%s\n", i, io_namen[i]);
+        const char* nm = io_deel_opslag_naam(i);   // eigen naam, ook waar nu een kopie van een andere computer staat
+        if (strcmp(nm, standaard) != 0) {
+            f.printf("%d:%s\n", i, nm);
         }
     }
     f.close();
@@ -209,7 +211,8 @@ void hw_io_cfg_laden() {
 // handmatige schakeling meteen naar flash te schrijven.
 bool hw_io_boot_onthouden_bijwerken() {
     bool gewijzigd = false;
-    for (int i = 0; i < MAX_IO_KANALEN; i++) {
+    int n = io_zichtbaar();   // alleen eigen kanalen (gedeelde IO: daarachter staan kopieën)
+    for (int i = 0; i < n; i++) {
         if (io_boot_gedrag[i] != IO_BOOT_ONTHOUD) continue;
         uint8_t nieuw = (io_output[i] == IO_AAN || io_output[i] == IO_INV_AAN) ? 1 : 0;
         if (io_boot_waarde[i] != nieuw) { io_boot_waarde[i] = nieuw; gewijzigd = true; }
@@ -230,10 +233,11 @@ void hw_io_cfg_opslaan() {
         uint8_t niveau_i = io_min_niveau ? io_min_niveau[i] : NIVEAU_GAST;
         bool huis_i = io_huispaneel && io_huispaneel[i];
         bool vaar_i = io_vaarpaneel && io_vaarpaneel[i];
-        if (io_richting[i] || io_alert[i] || io_actie_aan[i] || io_actie_uit[i] || io_boot_gedrag[i] ||
+        uint8_t richting_i = io_deel_opslag_richting(i);   // eigen richting, niet die van een kopie
+        if (richting_i || io_alert[i] || io_actie_aan[i] || io_actie_uit[i] || io_boot_gedrag[i] ||
             niveau_i != NIVEAU_GAST || huis_i || vaar_i) {
             f.printf("%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d\n",
-                     i, io_richting[i], io_alert[i],
+                     i, richting_i, io_alert[i],
                      io_actie_aan[i], io_actie_uit[i], io_actie_param[i],
                      io_boot_gedrag[i], io_boot_waarde[i], niveau_i,
                      huis_i ? 1 : 0, vaar_i ? 1 : 0);

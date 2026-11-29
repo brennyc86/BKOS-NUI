@@ -1,3 +1,4 @@
+#include "io_deel.h"   // io_totaal(): ook kanalen van andere computers
 #include "screen_paneel.h"
 #include "paneel.h"
 #include "huispaneel.h"
@@ -38,7 +39,7 @@ static bool  _pn_opslaan(bool is_huis) { return is_huis ? huispaneel_opslaan() :
 // informatief op dit scherm (de daadwerkelijke koppeling/schakel-groepering
 // gebeurt via io_naam_match(), zie io_apparaat_staat3()/_toggle()).
 static int _pn_kanaal_telling(const char* naam) {
-    int n = io_zichtbaar(), tel = 0;
+    int n = io_totaal(), tel = 0;   // ook kanalen op andere computers (gedeelde IO)
     for (int i = 0; i < n; i++) {
         if (io_richting[i] == IO_RICHTING_IN) continue;
         if (io_naam_match(i, naam)) tel++;

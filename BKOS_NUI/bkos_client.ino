@@ -1,3 +1,4 @@
+#include "io_deel.h"   // io_totaal(): ook kanalen van andere computers
 // bkos_client.ino — WebSocket server (poort 8080) + mDNS: live status/besturing
 // Gebruikt door de lokale webapp (poort 80, webapp.h/.ino) — hetzelfde protocol
 // staat open voor een latere telefoon-app of BKOS-Brug.
@@ -125,7 +126,7 @@ static void _bc(const String& s) {
 // ─── JSON builders (String in handtekening: String = Arduino-type, geen probleem) ──
 
 static String _io_full_json() {
-    int n = io_zichtbaar();
+    int n = io_totaal();   // ook kanalen op andere computers (gedeelde IO)
     String s; s.reserve(64 + n * 40);
     s = F("{\"t\":\"io_full\",\"cnt\":");
     s += n;
@@ -143,7 +144,7 @@ static String _io_full_json() {
     s += F("],\"lbl\":[");
     for (int i = 0; i < n; i++) {
         if (i) s += ',';
-        char lbl[8]; io_kanaal_label(i, lbl, sizeof(lbl));
+        char lbl[10]; io_kanaal_label(i, lbl, sizeof(lbl));
         s += '"'; s += lbl; s += '"';
     }
     s += F("]}");
@@ -264,7 +265,7 @@ static bool _ws_lamp_buf_klaar() {
 static void _ws_lamp_scan() {
     _ws_lamp_cnt = 0;
     if (!_ws_lamp_buf_klaar()) return;  // heap-tekort: gracieus "geen lampen" i.p.v. crashen
-    int n = io_zichtbaar();
+    int n = io_totaal();
     for (int i = 0; i < n && _ws_lamp_cnt < WS_LAMP_MAX; i++) {
         int nr = io_il_kanaal_lamp_nr(i);
         if (nr < 1) continue;
@@ -1530,7 +1531,7 @@ void bkos_client_loop() {
     }
     if (!_ws_gestart && !ble_app_verbonden()) return;
 
-    int n = io_zichtbaar();
+    int n = io_totaal();
     for (int i = 0; i < n && i < MAX_IO_KANALEN; i++) {
         bool in_nu = io_kanaal_input_effectief(i);
         if (io_output[i] != _ws_prev_output[i] || in_nu != _ws_prev_input[i]) {

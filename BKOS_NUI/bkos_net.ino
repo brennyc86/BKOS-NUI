@@ -3,6 +3,7 @@
 #include "screen_info.h"  // info_boot_naam(), info_sync_verwerken(), net_info_sync_sturen()
 #include "io.h"           // io_zichtbaar, io_naam_is, io_apparaat_toggle
 #include "hw_io.h"        // io_aparaten_cnt, io_kanalen_cnt
+#include "io_deel.h"      // gedeelde IO tussen master en slaves
 #include "lamp.h"         // lamp_aan[] — virtuele "**IL_<N>"-lampgroepen (zie io_il_lamp_nr)
 #include "app_manager.h"  // apps[], apps_cnt, app_master_lijst_verwerken
 #include "wifi.h"         // ntp_vanaf_net()
@@ -62,6 +63,8 @@ static volatile uint8_t _rx_head = 0;  // consumer schrijft
 static volatile uint8_t _rx_tail = 0;  // producer schrijft
 static uint8_t          _rx_q_mac[NET_RX_Q][6];
 static NetPaket         _rx_q_buf[NET_RX_Q];
+static int              _rx_q_len[NET_RX_Q];
+static int              _rx_len_huidig = 0;   // ontvangen lengte van het pakket dat _verwerk nu behandelt
 
 // Uitgaande commando-retry (slave → master): IO_TOGGLE/IO_NAAM zijn losse,
 // onbevestigde esp_now_send()-oproepen — als de master op dat moment sliep
@@ -195,7 +198,9 @@ void net_laden() {
             String naam = (p3 > p2) ? lijn.substring(p2 + 1, p3) : lijn.substring(p2 + 1);
             strncpy(net_peers[net_peers_cnt].naam, naam.c_str(), NET_NAAM_LEN - 1);
         }
-        if (p3 > 0) strncpy(net_peers[net_peers_cnt].pin, lijn.substring(p3 + 1).c_str(), 4);
+        int p4 = (p3 > 0) ? lijn.indexOf(':', p3 + 1) : -1;   // 0.2.261129.3: computernummer (gedeelde IO)
+        if (p3 > 0) strncpy(net_peers[net_peers_cnt].pin, (p4 > 0 ? lijn.substring(p3 + 1, p4) : lijn.substring(p3 + 1)).c_str(), 4);
+        net_peers[net_peers_cnt].comp_nr = (p4 > 0) ? (uint8_t)lijn.substring(p4 + 1).toInt() : 0;
         net_peers[net_peers_cnt].bevestigd = true;
         net_peers[net_peers_cnt].actief    = false;
         net_peers_cnt++;
@@ -220,11 +225,12 @@ void net_opslaan() {
         if (!fp) return;
         for (int i = 0; i < net_peers_cnt; i++) {
             if (!net_peers[i].bevestigd) continue;
-            fp.printf("%s:%d:%s:%s\n",
+            fp.printf("%s:%d:%s:%s:%u\n",
                 net_mac_str(net_peers[i].mac).c_str(),
                 net_peers[i].modus,
                 net_peers[i].naam,
-                net_peers[i].pin);
+                net_peers[i].pin,
+                (unsigned)net_peers[i].comp_nr);
         }
         fp.close();
     }
@@ -293,6 +299,74 @@ static void _stuur_cmd_ack(const uint8_t* mac, uint8_t req_id) {
     strncpy(ack.naam, net_eigen_naam, NET_NAAM_LEN - 1);
     ack.data[0] = req_id;
     _stuur(mac, ack, 1);
+}
+
+// ─── Gedeelde IO: computernummers en verzenden (io_deel.ino) ─────────────────
+// Kleinste vrije nummer (1..NET_MAX_PEERS) voor een bevestigde peer; blijft daarna vast (net_opslaan).
+static void _comp_toekennen(int idx) {
+    if (idx < 0 || idx >= net_peers_cnt || net_peers[idx].comp_nr != 0) return;
+    for (uint8_t nr = 1; nr <= NET_MAX_PEERS; nr++) {
+        bool bezet = false;
+        for (int i = 0; i < net_peers_cnt; i++)
+            if (i != idx && net_peers[i].bevestigd && net_peers[i].comp_nr == nr) { bezet = true; break; }
+        if (!bezet) { net_peers[idx].comp_nr = nr; return; }
+    }
+}
+
+int net_peer_van_comp(uint8_t comp) {
+    if (comp == 0) return -1;
+    for (int i = 0; i < net_peers_cnt; i++)
+        if (net_peers[i].bevestigd && net_peers[i].comp_nr == comp) return i;
+    return -1;
+}
+
+uint8_t net_peer_comp(int peer_idx) {
+    if (peer_idx < 0 || peer_idx >= net_peers_cnt || net_peers[peer_idx].comp_nr == 0) return 0xFF;
+    return net_peers[peer_idx].comp_nr;
+}
+
+#if PLATFORM_ESP32
+static void _deel_pkt(NetPaket& pkt, uint8_t type, const uint8_t* data, int len) {
+    pkt.versie = NET_PROTOCOL_VERSIE;
+    pkt.type   = type;
+    pkt.modus  = net_modus;
+    strncpy(pkt.naam, net_eigen_naam, NET_NAAM_LEN - 1);
+    if (len > (int)sizeof(pkt.data)) len = sizeof(pkt.data);
+    if (len > 0) memcpy(pkt.data, data, len);
+}
+#endif
+
+void net_deel_naar_master(uint8_t type, const uint8_t* data, int len, bool betrouwbaar) {
+#if PLATFORM_ESP32
+    if (!_espnow_ok || !net_gepaard || !net_master_bekend() || len < 0) return;
+    NetPaket pkt = {};
+    _deel_pkt(pkt, type, data, len);
+    if (len > (int)sizeof(pkt.data)) len = sizeof(pkt.data);
+    if (betrouwbaar && len >= 3) pkt.data[2] = ++_tx_req_id_teller;   // zie _tx_q_ack_verwerk (data[2])
+    _stuur(net_master_mac, pkt, len);
+    if (betrouwbaar && len >= 3) _tx_q_toevoegen(pkt, len);
+#endif
+}
+
+void net_deel_naar_peer(int peer_idx, uint8_t type, const uint8_t* data, int len) {
+#if PLATFORM_ESP32
+    if (!_espnow_ok || peer_idx < 0 || peer_idx >= net_peers_cnt || !net_peers[peer_idx].bevestigd) return;
+    NetPaket pkt = {};
+    _deel_pkt(pkt, type, data, len);
+    if (len > (int)sizeof(pkt.data)) len = sizeof(pkt.data);
+    _stuur(net_peers[peer_idx].mac, pkt, len);
+#endif
+}
+
+void net_deel_naar_alle(uint8_t type, const uint8_t* data, int len, int behalve_peer) {
+#if PLATFORM_ESP32
+    if (!_espnow_ok || net_modus != NET_MASTER) return;
+    NetPaket pkt = {};
+    _deel_pkt(pkt, type, data, len);
+    if (len > (int)sizeof(pkt.data)) len = sizeof(pkt.data);
+    for (int i = 0; i < net_peers_cnt; i++)
+        if (i != behalve_peer && net_peers[i].bevestigd) _stuur(net_peers[i].mac, pkt, len);
+#endif
 }
 
 // ─── Synchrone weergave tussen boordcomputers (NET_MSG_SCHERM_SYNC) ────────────
@@ -470,6 +544,7 @@ static void _net_ontvangen_cb(const uint8_t* mac, const uint8_t* data, int len) 
     if (next == _rx_head) return;  // queue vol, pakket weggooien
     memcpy(_rx_q_mac[tail], mac, 6);
     memcpy(&_rx_q_buf[tail], data, min(len, (int)sizeof(NetPaket)));
+    _rx_q_len[tail] = len;
     _rx_tail = next;  // publiceer NADAT data geschreven is
 }
 
@@ -510,6 +585,9 @@ void net_pair_bevestigen(int idx) {
     _stuur(net_peers[idx].mac, pkt, 0);
 #endif
     net_peers[idx].bevestigd = true;
+#if PLATFORM_ESP32
+    _comp_toekennen(idx);   // computernummer voor gedeelde IO
+#endif
     if (net_pair_pending == idx) net_pair_pending = -1;
     // Volgende openstaande request tonen
     for (int i = 0; i < net_peers_cnt; i++) {
@@ -634,6 +712,7 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
             net_peers[idx].io_modules   = 0;
             net_peers[idx].io_kanalen   = 0;
             net_peers[idx].pin[0]       = '\0';
+            net_peers[idx].comp_nr      = 0;
             net_peers[idx].scherm_actief    = false;
             net_peers[idx].scherm_actief_ms = 0;
         }
@@ -694,6 +773,8 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
     case NET_MSG_HEARTBEAT:
         // Slave: registreer ontvangst voor heartbeat-timeout detectie
         if (net_modus != NET_MASTER) _last_master_hb = millis();
+        // Heartbeat van de eigen master = nog gekoppeld (deed vroeger IO_STATE, zie gedeelde IO)
+        if (net_modus != NET_MASTER && net_master_bekend() && _mac_gelijk(mac, net_master_mac)) net_gepaard = true;
         if (idx >= 0 && _espnow_ok) {
             NetPaket ack = {};
             ack.versie = NET_PROTOCOL_VERSIE;
@@ -714,47 +795,25 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
         if (idx >= 0) net_peers[idx].actief = true;
         break;
 
-    case NET_MSG_IO_STATE: {
-        if (net_modus == NET_MASTER) break;
-        // Alleen accepteren van onze eigen, al bekende master — anders kan
-        // IO_STATE van een willekeurige andere afzender (bv. een los testbordje
-        // dat toevallig ooit gepaird is geweest, of gewoon in ESP-NOW-bereik
-        // staat) io_output[]/io_input[]/io_richting[] overschrijven. Dat laatste
-        // is hoe **motor per ongeluk van INGANG naar UITGANG kan omslaan.
-        if (!net_master_bekend() || !_mac_gelijk(mac, net_master_mac)) break;
-        // IO_STATE ontvangen = master herkent ons nog; stel gepaard in
-        net_gepaard = true;
-        uint8_t cnt = pkt.data[0];
-        if (cnt > MAX_IO_KANALEN) cnt = MAX_IO_KANALEN;
-        bool gewijzigd = ((int)cnt != io_kanalen_cnt);
-        io_kanalen_cnt = (int)cnt;
-        for (int i = 0; i < cnt; i++) {
-            uint8_t ny = pkt.data[1 + i];
-            if (io_output[i] != ny) { io_output[i] = ny; gewijzigd = true; }
-        }
-        for (int i = 0; i < cnt; i++) {
-            bool ny = (pkt.data[1 + cnt + i] != 0);
-            if (io_input[i] != ny) { io_input[i] = ny; gewijzigd = true; }
-        }
-        for (int i = 0; i < cnt; i++) io_richting[i] = pkt.data[1 + 2*cnt + i];
-        if (gewijzigd) {
-            io_runned = true;
-            if (actief_scherm == SCREEN_MAIN) scherm_bouwen = true;
-        }
+    case NET_MSG_IO_STATE:
+    case NET_MSG_IO_NAMEN:
+        // 0.2.261129.3: niet meer gebruikt. Een slave neemt de kanalen van de master niet meer over
+        // in zijn eigen arrays (dan stopte hij met zijn eigen modules aansturen); zie io_deel.h.
         break;
-    }
 
-    case NET_MSG_IO_NAMEN: {
-        if (net_modus == NET_MASTER) break;
-        if (!net_master_bekend() || !_mac_gelijk(mac, net_master_mac)) break;
-        uint8_t offset = pkt.data[0];
-        uint8_t chunk  = pkt.data[1];
-        for (int j = 0; j < chunk; j++) {
-            int k = offset + j;
-            if (k >= MAX_IO_KANALEN) break;
-            memcpy(io_namen[k], &pkt.data[2 + j * IO_NAAM_LEN], IO_NAAM_LEN);
-            io_namen[k][IO_NAAM_LEN - 1] = '\0';
-        }
+    case NET_MSG_DEEL_STATE:
+    case NET_MSG_DEEL_NAMEN:
+    case NET_MSG_DEEL_ZET:
+    case NET_MSG_DEEL_LAMP:
+    case NET_MSG_DEEL_NR: {
+        int dlen = _rx_len_huidig - (int)(sizeof(NetPaket) - sizeof(pkt.data));
+        if (dlen < 0) dlen = 0;
+        if (dlen > (int)sizeof(pkt.data)) dlen = sizeof(pkt.data);
+        // Betrouwbare berichten van een slave (data[2] = req_id) bevestigen
+        if (net_modus == NET_MASTER && idx >= 0 && net_peers[idx].bevestigd &&
+            (pkt.type == NET_MSG_DEEL_ZET || pkt.type == NET_MSG_DEEL_LAMP) && dlen >= 3)
+            _stuur_cmd_ack(mac, pkt.data[2]);
+        io_deel_ontvang(mac, idx, pkt.type, pkt.data, dlen);
         break;
     }
 
@@ -951,6 +1010,7 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
 // Intern snapshot voorkomt onnodige pakketten wanneer niets veranderd is.
 void net_io_sturen() {
 #if PLATFORM_ESP32
+    return;   // 0.2.261129.3: vervangen door gedeelde IO (io_deel_loop)
     if (net_modus != NET_MASTER || !_espnow_ok) return;
     int cnt = io_zichtbaar();
     if (cnt > NET_IO_MAX_PER_PKT) cnt = NET_IO_MAX_PER_PKT;
@@ -1001,6 +1061,7 @@ void net_io_sturen() {
 // IO_NAMEN — traag (elke 5s) of direct na pairing
 void net_io_namen_sturen() {
 #if PLATFORM_ESP32
+    return;   // 0.2.261129.3: vervangen door gedeelde IO (io_deel_loop)
     if (net_modus != NET_MASTER || !_espnow_ok) return;
     int cnt = io_zichtbaar();
     if (cnt <= 0) return;
@@ -1077,118 +1138,42 @@ static void _stuur_io_naam(const char* naam, uint8_t staat, uint8_t match_type) 
 }
 #endif
 
-// ─── Kanaalbediening op index ─────────────────────────────────────────────────
-void net_io_kanaal_zet(int kanaal, uint8_t staat) {
-    if (kanaal < 0 || kanaal >= MAX_IO_KANALEN) return;
-#if PLATFORM_ESP32
-    if (net_io_lokaal()) {
-        io_output[kanaal]    = staat;
-        io_gewijzigd[kanaal] = true;
-        io_direct_aanvraag   = true;
+// ─── Kanaalbediening ──────────────────────────────────────────────────────────
+// 0.2.261129.3: per kanaal beslissen. Een eigen kanaal (io_is_lokaal) schakelt dit apparaat zelf;
+// een kanaal van een andere computer gaat als opdracht naar die computer (io_deel_zet), die zijn
+// eigen veiligheidsregels toepast. Dus ook een gekoppelde slave stuurt zijn eigen modules gewoon aan.
+static void _kanaal_zet(int k, uint8_t staat) {   // staat = IO_AAN / IO_UIT / NET_IO_TOGGLE
+    if (k < 0 || k >= io_totaal()) return;
+    if (!io_is_lokaal(k)) { io_deel_zet(k, staat); return; }
+    if (staat == NET_IO_TOGGLE) {
+        bool aan = (io_output[k] == IO_AAN || io_output[k] == IO_INV_AAN);
+        io_output[k] = aan ? IO_UIT : IO_AAN;
     } else {
-        _stuur_io_toggle(kanaal, staat);
+        io_output[k] = staat;
     }
-#else
-    io_output[kanaal]    = staat;
-    io_gewijzigd[kanaal] = true;
-#endif
+    io_gewijzigd[k]    = true;
+    io_direct_aanvraag = true;
 }
 
-void net_io_kanaal_toggle(int kanaal) {
-    if (kanaal < 0 || kanaal >= MAX_IO_KANALEN) return;
-#if PLATFORM_ESP32
-    if (net_io_lokaal()) {
-        bool aan = (io_output[kanaal] == IO_AAN || io_output[kanaal] == IO_INV_AAN);
-        io_output[kanaal]    = aan ? IO_UIT : IO_AAN;
-        io_gewijzigd[kanaal] = true;
-        io_direct_aanvraag   = true;
-    } else {
-        _stuur_io_toggle(kanaal, NET_IO_TOGGLE);
-    }
-#else
-    bool aan = (io_output[kanaal] == IO_AAN || io_output[kanaal] == IO_INV_AAN);
-    io_output[kanaal]    = aan ? IO_UIT : IO_AAN;
-    io_gewijzigd[kanaal] = true;
-#endif
-}
+void net_io_kanaal_zet(int kanaal, uint8_t staat) { _kanaal_zet(kanaal, staat); }
+void net_io_kanaal_toggle(int kanaal)             { _kanaal_zet(kanaal, NET_IO_TOGGLE); }
 
-// ─── Kanaalbediening op naam ──────────────────────────────────────────────────
 void net_io_naam_zet(const char* naam, uint8_t staat) {
-#if PLATFORM_ESP32
-    if (net_io_lokaal()) {
-        int n = io_zichtbaar();
-        for (int k = 0; k < n && k < MAX_IO_KANALEN; k++) {
-            if (strncmp(io_namen[k], naam, IO_NAAM_LEN) == 0) {
-                io_output[k]    = staat;
-                io_gewijzigd[k] = true;
-            }
-        }
-        io_direct_aanvraag = true;
-    } else {
-        _stuur_io_naam(naam, staat, 0);  // exact match
-    }
-#else
-    int n = io_zichtbaar();
-    for (int k = 0; k < n && k < MAX_IO_KANALEN; k++) {
-        if (strncmp(io_namen[k], naam, IO_NAAM_LEN) == 0) {
-            io_output[k]    = staat;
-            io_gewijzigd[k] = true;
-        }
-    }
-#endif
+    int n = io_totaal();
+    for (int k = 0; k < n; k++)
+        if (strncmp(io_namen[k], naam, IO_NAAM_LEN) == 0) _kanaal_zet(k, staat);
 }
 
 void net_io_naam_toggle(const char* naam) {
-#if PLATFORM_ESP32
-    if (net_io_lokaal()) {
-        int n = io_zichtbaar();
-        for (int k = 0; k < n && k < MAX_IO_KANALEN; k++) {
-            if (strncmp(io_namen[k], naam, IO_NAAM_LEN) == 0) {
-                bool aan = (io_output[k] == IO_AAN || io_output[k] == IO_INV_AAN);
-                io_output[k]    = aan ? IO_UIT : IO_AAN;
-                io_gewijzigd[k] = true;
-            }
-        }
-        io_direct_aanvraag = true;
-    } else {
-        _stuur_io_naam(naam, NET_IO_TOGGLE, 0);
-    }
-#else
-    int n = io_zichtbaar();
-    for (int k = 0; k < n && k < MAX_IO_KANALEN; k++) {
-        if (strncmp(io_namen[k], naam, IO_NAAM_LEN) == 0) {
-            bool aan = (io_output[k] == IO_AAN || io_output[k] == IO_INV_AAN);
-            io_output[k]    = aan ? IO_UIT : IO_AAN;
-            io_gewijzigd[k] = true;
-        }
-    }
-#endif
+    int n = io_totaal();
+    for (int k = 0; k < n; k++)
+        if (strncmp(io_namen[k], naam, IO_NAAM_LEN) == 0) _kanaal_zet(k, NET_IO_TOGGLE);
 }
 
-// ─── Kanaalbediening op prefix (apparaat-groep) ───────────────────────────────
 void net_io_apparaat_zet(const char* prefix, uint8_t staat) {
-#if PLATFORM_ESP32
-    if (net_io_lokaal()) {
-        int n = io_zichtbaar();
-        for (int k = 0; k < n && k < MAX_IO_KANALEN; k++) {
-            if (io_naam_match(k, prefix)) {
-                io_output[k]    = staat;
-                io_gewijzigd[k] = true;
-            }
-        }
-        io_direct_aanvraag = true;
-    } else {
-        _stuur_io_naam(prefix, staat, 1);  // prefix match
-    }
-#else
-    int n = io_zichtbaar();
-    for (int k = 0; k < n && k < MAX_IO_KANALEN; k++) {
-        if (io_naam_match(k, prefix)) {
-            io_output[k]    = staat;
-            io_gewijzigd[k] = true;
-        }
-    }
-#endif
+    int n = io_totaal();
+    for (int k = 0; k < n; k++)
+        if (io_naam_match(k, prefix)) _kanaal_zet(k, staat);
 }
 
 // Bidirectioneel: slave → master (gebruiker wijzigt iets op slave),
@@ -1217,16 +1202,8 @@ void net_app_staat_sturen() {
 }
 
 void net_io_apparaat_toggle(const char* prefix) {
-#if PLATFORM_ESP32
-    if (net_io_lokaal()) {
-        io_apparaat_toggle(prefix);
-        io_direct_aanvraag = true;
-    } else {
-        _stuur_io_naam(prefix, NET_IO_TOGGLE, 1);  // prefix match, toggle
-    }
-#else
-    io_apparaat_toggle(prefix);
-#endif
+    io_apparaat_toggle(prefix);   // eigen kanalen lokaal, kanalen van andere computers via io_deel_zet
+    io_direct_aanvraag = true;
 }
 
 // ─── Info sync verzend-functies ───────────────────────────────────────────────
@@ -1401,9 +1378,13 @@ void net_loop() {
     // Verwerk alle ontvangen berichten uit de queue
     while (_rx_head != _rx_tail) {
         uint8_t h = _rx_head;
+        _rx_len_huidig = _rx_q_len[h];
         _verwerk(_rx_q_mac[h], _rx_q_buf[h]);
         _rx_head = (h + 1) % NET_RX_Q;
     }
+
+    // Gedeelde IO: eigen kanalen versturen, kopieën van andere computers bijhouden
+    io_deel_loop();
 
     unsigned long nu = millis();
 
@@ -1430,6 +1411,13 @@ void net_loop() {
         strncpy(hb.naam, net_eigen_naam, NET_NAAM_LEN - 1);
         for (int i = 0; i < net_peers_cnt; i++)
             if (net_peers[i].bevestigd) _stuur(net_peers[i].mac, hb, 0);
+        // Gedeelde IO: elke slave hoort hier zijn computernummer (1, 2, ...)
+        for (int i = 0; i < net_peers_cnt; i++) {
+            if (!net_peers[i].bevestigd) continue;
+            if (net_peers[i].comp_nr == 0) { _comp_toekennen(i); net_opslaan(); }
+            uint8_t nr = net_peers[i].comp_nr;
+            net_deel_naar_peer(i, NET_MSG_DEEL_NR, &nr, 1);
+        }
         // Markeer inactieve peers
         for (int i = 0; i < net_peers_cnt; i++)
             if (net_peers[i].actief && nu - net_peers[i].laast_gezien > NET_TIMEOUT_MS)

@@ -1,3 +1,4 @@
+#include "io_deel.h"   // io_totaal(): ook kanalen van andere computers
 #include "screen_lampen.h"
 #include "lamp.h"
 #include "io.h"
@@ -37,7 +38,7 @@ static int  lp_cnt = 0;
 
 static void _lp_scan() {
     lp_cnt = 0;
-    int n = io_zichtbaar();
+    int n = io_totaal();   // ook lampen op andere computers (gedeelde IO)
     for (int i = 0; i < n && lp_cnt < LAMP_MAX; i++) {
         int nr = io_il_kanaal_lamp_nr(i);
         if (nr < 1) continue;

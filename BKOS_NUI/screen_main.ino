@@ -1,3 +1,4 @@
+#include "io_deel.h"   // io_totaal(): ook kanalen van andere computers
 #include "slaap.h"   // bkos_gui_spoor() — fijnmazig spoor bij bootpaneel-knoppen
 #include "screen_main.h"
 #include "boot_modellen.h"
@@ -636,7 +637,7 @@ void paneel_knop_teken(int x, int y, int w, int h, const char* label,
 // controleren.
 static int _paneel_zichtbaar_lijst(const char** out, int max_n) {
     int n = paneel_aantal();
-    bool filter = (io_zichtbaar() > 0);
+    bool filter = (io_totaal() > 0);
     int c = 0;
     for (int i = 0; i < n && c < max_n; i++) {
         const char* naam = paneel_knop_naam(i);
@@ -657,7 +658,7 @@ static void apparaat_knoppen_teken() {
     for (int i = 0; i < totaal; i++) {
         const char* naam = lijst[i];
         int bx, by, bw, bh; _paneel_rect(i, totaal, &bx, &by, &bw, &bh);
-        byte s3 = (io_zichtbaar() > 0) ? io_apparaat_staat3(naam) : (dev_lokaal[i] ? 2 : 0);
+        byte s3 = (io_totaal() > 0) ? io_apparaat_staat3(naam) : (dev_lokaal[i] ? 2 : 0);
         char lab[16]; _paneel_label_effectief(naam, lab, sizeof(lab));
         paneel_knop_teken(bx, by, bw, bh, lab, paneel_icoon(naam), (s3 == 2), (s3 == 1));
     }
@@ -1039,7 +1040,7 @@ static void pico_apparaten_teken() {
     for (int i = 0; i < totaal; i++) {
         int bx = 4 + i * (bw + gap);
         const char* naam = lijst[i];
-        byte s3 = (io_zichtbaar() > 0) ? io_apparaat_staat3(naam) : (dev_lokaal[i] ? 2 : 0);
+        byte s3 = (io_totaal() > 0) ? io_apparaat_staat3(naam) : (dev_lokaal[i] ? 2 : 0);
         bool aan = (s3 == 2), mix = (s3 == 1);
         char lab[16]; _paneel_label_effectief(naam, lab, sizeof(lab));
         int icoon = paneel_icoon(naam);

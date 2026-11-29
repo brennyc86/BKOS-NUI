@@ -35,6 +35,10 @@ extern volatile bool motor_draait;     // laatste detectie: dynamo levert spanni
 void io_dynamo_loop();
 int  io_dynamo_kanaal();               // index van **motor als ingang, anders -1
 bool io_kanaal_input_effectief(int kanaal);  // ruwe io_input[], of motor_draait bij **motor
+// Statusbalk (0.2.261129.19): over alle computers (gedeelde IO)
+bool io_motor_draait_ergens();   // een **motor-INGANG (dynamo/D+) meldt dat de motor draait
+bool io_walstroom_ergens();      // een **walstroom-ingang is actief
+int  licht_dagfase();            // 0 = dag, 1 = schemer (navigatielicht aan, interieur nog wit), 2 = nacht
 
 void io_boot();
 void io_setup_taak();

@@ -322,6 +322,11 @@ static void _gui_taak(void*) {
                         // Tik op de statusbalk-iconen (wifi/hotspot/update/alert) -> paneel openen
                         sb_paneel_open = true;
                         sb_paneel_teken();
+                    } else if (SB_STATUS_W > 0 && ts_y < SB_H && ts_x >= SB_KLOK_ZWART_X && ts_x < SB_KLOK_X - 6 &&
+                               actief_scherm != SCREEN_LUA_APP && actief_scherm != SCREEN_WIFI &&
+                               actief_scherm != SCREEN_INFO && actief_scherm != SCREEN_BESTANDEN) {
+                        // Vaarmodus / dagfase in de statusbalk aantikken → vaarpaneel
+                        actief_scherm = SCREEN_MAIN; scherm_bouwen = true;
                     } else if (ts_y < SB_H && ts_x >= SB_KLOK_X &&
                                actief_scherm != SCREEN_WIFI && actief_scherm != SCREEN_INFO &&
                                actief_scherm != SCREEN_TIJD && actief_scherm != SCREEN_HAVEN &&
@@ -793,7 +798,7 @@ void hw_loop() {
         static uint32_t som_vorig = 0; static unsigned long som_ms = 0;
         if (millis() - som_ms >= 1000UL) {
             som_ms = millis();
-            uint32_t som = io_deel_status_som();
+            uint32_t som = io_deel_status_som() ^ (sb_status_som() * 2654435761UL);
             if (som != som_vorig) { som_vorig = som; scherm_bouwen = true; }
         }
     }
@@ -1014,6 +1019,10 @@ void hw_loop() {
                 } else if (ts_y < SB_H && ts_x >= SB_ICON_X0 - 4 && ts_x < sb_iconen_eind_x + 4) {
                     sb_paneel_open = true;
                     sb_paneel_teken();
+                } else if (SB_STATUS_W > 0 && ts_y < SB_H && ts_x >= SB_KLOK_ZWART_X && ts_x < SB_KLOK_X - 6 &&
+                           actief_scherm != SCREEN_LUA_APP && actief_scherm != SCREEN_WIFI &&
+                           actief_scherm != SCREEN_INFO && actief_scherm != SCREEN_BESTANDEN) {
+                    actief_scherm = SCREEN_MAIN; scherm_bouwen = true;
                 } else if (ts_y < SB_H && ts_x >= SB_KLOK_X &&
                            actief_scherm != SCREEN_WIFI && actief_scherm != SCREEN_INFO &&
                            actief_scherm != SCREEN_TIJD && actief_scherm != SCREEN_HAVEN &&

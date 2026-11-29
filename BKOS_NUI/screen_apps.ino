@@ -1164,7 +1164,7 @@ void screen_apps_run(int x, int y, bool aanraking) {
 // nooit uit de pas kunnen lopen.
 #define APPSTORE_TERUG_LBL "< TERUG"
 #define APPSTORE_TERUG_H   20
-static int _apps_terug_x() { return SB_KLOK_X - 12 - ((int)strlen(APPSTORE_TERUG_LBL) * 6 + 16); }
+static int _apps_terug_x() { return SB_KLOK_VRIJ_X - 12 - ((int)strlen(APPSTORE_TERUG_LBL) * 6 + 16); }
 static int _apps_terug_w() { return (int)strlen(APPSTORE_TERUG_LBL) * 6 + 16; }
 static int _apps_terug_y() { return (SB_H - APPSTORE_TERUG_H) / 2; }
 

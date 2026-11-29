@@ -648,12 +648,12 @@ void screen_info_teken() {
     bool kan_bewerken = (info_tab != 2) &&
                         (net_modus == NET_MASTER || net_modus == NET_STANDALONE);
     if (kan_bewerken) {
-        ui_knop(SB_KLOK_X - 120, (SB_H - 26) / 2, 112, 26,
+        ui_knop(SB_KLOK_VRIJ_X - 120, (SB_H - 26) / 2, 112, 26,
                 info_bewerkbaar ? "VERGRENDEL" : "BEWERK",
                 C_SURFACE2, info_bewerkbaar ? C_AMBER : C_TEXT_DIM);
     } else if (info_tab != 2) {
         tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
-        tft.setCursor(SB_KLOK_X - 116, (SB_H - 8) / 2);
+        tft.setCursor(SB_KLOK_VRIJ_X - 116, (SB_H - 8) / 2);
         tft.print("Info van master");
     }
     info_tabs_teken();
@@ -818,7 +818,7 @@ void screen_info_run(int x, int y, bool aanraking) {
     // BEWERK / VERGRENDELEN knop — alleen master/standalone op BOOT/EIGENAAR tabs
     bool kan_bewerken_run = (info_tab != 2) &&
                             (net_modus == NET_MASTER || net_modus == NET_STANDALONE);
-    if (kan_bewerken_run && y < SB_H && x >= SB_KLOK_X - 120 && x < SB_KLOK_X) {
+    if (kan_bewerken_run && y < SB_H && x >= SB_KLOK_VRIJ_X - 120 && x < SB_KLOK_VRIJ_X) {
         if (info_bewerkbaar) {
             info_bewerkbaar = false;
             scherm_bouwen   = true;

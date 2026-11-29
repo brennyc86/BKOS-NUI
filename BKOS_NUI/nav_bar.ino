@@ -6,6 +6,8 @@
 #include "haven_achtergrond.h"  // haven_achtergrond_pixel_klem/haven_kleur_meng — getinte HAVEN-achtergrond
 #include "wifi.h"               // wifi_hotspot_actief() — statusbalk-icoon
 #include "ota.h"                // ota_nieuwer_beschikbaar/ota_versie_github — update-icoon
+#include "screen_main.h"        // teken_icoon (vaarmodus), I_*
+#include "io.h"                 // motor/walstroom/dagfase
 #include <math.h>
 
 // ─── Getinte achtergrond i.p.v. vlakke kleur op het HAVEN-dashboard ─────────
@@ -243,6 +245,46 @@ void sb_waarschuwing_wis() {
 int  sb_iconen_eind_x = SB_HOTSPOT_X + SB_HOTSPOT_W;   // bijgewerkt door sb_teken_basis()
 bool sb_paneel_open   = false;
 
+// ─── Motor, walstroom, vaarmodus en dagfase (0.2.261129.19) ────────────────
+static void _wal_icon(int x, int cy, uint16_t k) {   // stekker: twee pennen, behuizing, snoer
+    tft.fillRect(x + 3, cy - 8, 2, 4, k);
+    tft.fillRect(x + 9, cy - 8, 2, 4, k);
+    tft.fillRoundRect(x + 1, cy - 4, 12, 7, 2, k);
+    tft.fillRect(x + 6, cy + 3, 2, 3, k);
+    tft.drawLine(x + 7, cy + 6, x + 12, cy + 8, k);
+    tft.drawLine(x + 12, cy + 8, x + 15, cy + 8, k);
+}
+static void _dagfase_icon(int cx, int cy, int fase) {
+    if (fase == 0) {          // zon
+        teken_icoon(I_LICHT_AAN, cx, cy, RGB565(255, 210, 40));
+    } else if (fase == 1) {   // schemer: halve zon op de horizon
+        uint16_t k = RGB565(255, 140, 40);
+        tft.fillCircle(cx, cy + 3, 5, k);
+        tft.fillRect(cx - 6, cy + 4, 13, 6, C_BLACK);
+        tft.drawFastHLine(cx - 9, cy + 4, 19, k);
+        tft.drawLine(cx, cy - 7, cx, cy - 4, k);
+        tft.drawLine(cx - 7, cy - 3, cx - 5, cy - 1, k);
+        tft.drawLine(cx + 7, cy - 3, cx + 5, cy - 1, k);
+    } else {                  // nacht: maansikkel
+        tft.fillCircle(cx, cy, 7, RGB565(200, 215, 255));
+        tft.fillCircle(cx + 4, cy - 3, 6, C_BLACK);
+    }
+}
+static void _sb_status_teken() {
+#if !SCREEN_SMALL
+    int x0 = SB_KLOK_ZWART_X;
+    static const int MI[4] = {I_HAVEN, I_ZEILEN, I_MOTOR, I_ANKER};
+    static const uint16_t MK[4] = {C_HAVEN, C_ZEILEN, C_MOTOR, C_ANKER};
+    int m = vaar_modus <= 3 ? vaar_modus : 0;
+    teken_icoon(MI[m], x0 + 14, SB_ICON_CY, MK[m]);
+    _dagfase_icon(x0 + 38, SB_ICON_CY, licht_dagfase());
+#endif
+}
+uint32_t sb_status_som() {
+    return (uint32_t)vaar_modus | ((uint32_t)licht_dagfase() << 4) |
+           (io_motor_draait_ergens() ? 0x100 : 0) | (io_walstroom_ergens() ? 0x200 : 0);
+}
+
 void sb_teken_basis() {
     nb_fill(0, 0, TFT_W, SB_H, C_STATUSBAR, NB_TINT_NORMAAL);
     tft.drawFastHLine(0, SB_H - 1, TFT_W, C_SURFACE2);
@@ -274,6 +316,16 @@ void sb_teken_basis() {
             _net_icon(x, SB_ICON_CY, 1.0f, _net_kleur(ng));
             x += SB_NET_W;
         }
+        if (io_motor_draait_ergens()) {
+            x += SB_ICON_GAP;
+            teken_icoon(I_MOTOR, x + 6, SB_ICON_CY, C_MOTOR);
+            x += SB_MOTOR_W;
+        }
+        if (io_walstroom_ergens()) {
+            x += SB_ICON_GAP;
+            _wal_icon(x, SB_ICON_CY, RGB565(255, 205, 40));
+            x += SB_WAL_W;
+        }
         if (post_ongelezen_aantal() > 0 || io_deel_ergens_post()) {
             x += SB_ICON_GAP;
             _bel_icon(x, SB_ICON_CY, 1.0f, C_AMBER);
@@ -291,6 +343,7 @@ void sb_teken_basis() {
         }
         sb_iconen_eind_x = x;
     }
+    _sb_status_teken();
     tft.setTextSize(2); tft.setTextColor(C_TEXT);
     tft.setCursor(SB_KLOK_X, (SB_H - 16) / 2);
     tft.print(klok_tijd.c_str());
@@ -323,7 +376,7 @@ void sb_app_teken(const char* app_naam) {
     tft.print("X");
     int klok_breedte = 60;
     int klok_x = bx - klok_breedte - 4;
-    tft.fillRect(SB_KLOK_X, 0, TFT_W - SB_KLOK_X, SB_H, C_STATUSBAR);
+    tft.fillRect(SB_KLOK_ZWART_X, 0, TFT_W - SB_KLOK_ZWART_X, SB_H, C_STATUSBAR);
     tft.setTextSize(2); tft.setTextColor(C_TEXT);
     tft.setCursor(klok_x, (SB_H - 16) / 2);
     tft.print(klok_tijd.c_str());

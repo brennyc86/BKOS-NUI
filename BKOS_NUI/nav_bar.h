@@ -69,11 +69,18 @@ void nav_midden_bouwen();
 // andere schermen (bv. screen_haven.ino's TERUG-knop) hun eigen tussenruimte
 // t.o.v. het klokvenster kunnen uitrekenen zonder dat tekenen/positionering
 // uit de pas kan lopen. Loopt tot de rechterrand van het scherm door.
+// Sinds 0.2.261129.19 staan links in dat zwarte vlak ook de vaarmodus en zon/schemer/nacht
+// (SB_STATUS_W breed, alleen grote schermen). Knoppen naast het klokvenster rekenen dus vanaf
+// SB_KLOK_ZWART_X, niet vanaf SB_KLOK_X.
 #if SCREEN_SMALL
+  #define SB_STATUS_W     0
   #define SB_KLOK_ZWART_X (SB_KLOK_X - 4)
 #else
-  #define SB_KLOK_ZWART_X (SB_KLOK_X - 14)
+  #define SB_STATUS_W     52
+  #define SB_KLOK_ZWART_X (SB_KLOK_X - 14 - SB_STATUS_W)
 #endif
+// Waar knoppen naast het klokvenster vroeger op SB_KLOK_X rekenden: nu SB_KLOK_VRIJ_X (zelfde afstand tot het zwarte vlak)
+#define SB_KLOK_VRIJ_X  (SB_KLOK_X - SB_STATUS_W)
 
 // ─── Statusbalk-iconen (wifi/hotspot/alert), alleen niet-SCREEN_SMALL ─────────
 // Eén gedeeld verticaal midden en vaste tussenruimtes, zodat de 3 iconen en de
@@ -92,6 +99,8 @@ void nav_midden_bouwen();
 #define SB_BEL_W        16          // breedte belletje (ongelezen post)
 #define SB_NET_W        18          // breedte netwerk-aan-boord-symbool (drie knooppunten)
 #define SB_ALERT_W      14          // breedte alert-icoon
+#define SB_MOTOR_W      14          // motor draait (schroef)
+#define SB_WAL_W        16          // walstroom aangesloten (stekker)
 #define SB_TITEL_GAP    18          // extra ruimte tussen laatste icoon en schermtitel
 
 // WIFI en HOTSPOT staan altijd op een vaste plek (SB_ICON_X0/SB_HOTSPOT_X).
@@ -125,6 +134,7 @@ void sb_waarschuwing_wis();
 void nav_bar_teken();
 int  nav_bar_klik(int x, int y);
 void sb_teken_basis();
+uint32_t sb_status_som();   // verandert als motor/walstroom/vaarmodus/dagfase in de statusbalk anders moet
 void sb_scherm_teken(const char* titel, uint16_t kleur);
 void sb_app_teken(const char* app_naam);
 void sb_paneel_teken();

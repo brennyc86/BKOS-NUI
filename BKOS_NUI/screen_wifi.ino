@@ -212,7 +212,7 @@ void screen_wifi_teken() {
     return;
 #else
     // Terug knop (vóór klok, die begint op SB_KLOK_X=732)
-    ui_knop(SB_KLOK_X - 120, (SB_H - 26) / 2, 112, 26, "< TERUG", C_SURFACE2, C_TEXT_DIM);
+    ui_knop(SB_KLOK_VRIJ_X - 120, (SB_H - 26) / 2, 112, 26, "< TERUG", C_SURFACE2, C_TEXT_DIM);
 
     if (wifi_staat == WIFI_ST_IDLE) {
         tft.fillRect(0, CONTENT_Y, TFT_W, CONTENT_H, C_BG);
@@ -373,10 +373,10 @@ void screen_wifi_run(int x, int y, bool aanraking) {
     return;
 #else
     // Terug knop in status bar — hit-test moet exact overeenkomen met de
-    // getekende knop (SB_KLOK_X - 120, breedte 112, zie screen_wifi_teken()).
+    // getekende knop (SB_KLOK_VRIJ_X - 120, breedte 112, zie screen_wifi_teken()).
     // Stond hier op `TFT_W - 110`, dat het linker deel van de knop volledig
     // miste (dood gebied) en voorbij de knop (t/m de klok) wél reageerde.
-    if (y < SB_H && x >= SB_KLOK_X - 120 && x < SB_KLOK_X - 8) {
+    if (y < SB_H && x >= SB_KLOK_VRIJ_X - 120 && x < SB_KLOK_VRIJ_X - 8) {
         actief_scherm = SCREEN_CONFIG;
         scherm_bouwen = true;
         wifi_staat = WIFI_ST_IDLE;

@@ -127,7 +127,7 @@ static const char* kb_sym_rijen[4] = {"!\"#$%&'()*", "+,-./:;<=>", "?@[\\]^_{|}~
 
 static const char* cfg_chips_r1[] = {
     "**L_hek", "**L_navi", "**L_3kl", "**L_anker", "**L_stoom",
-    "**IL_wit", "**IL_rood", nullptr
+    "**IL_wit", "**IL_rood", "**walstroom", nullptr
 };
 static const char* cfg_chips_r2[] = {
     "**haven", "**zeilen", "**motor", "**anker",

@@ -71,7 +71,7 @@ extern int hw_touch_drag_dy;  // y-delta van swipe, ingesteld door hardware.ino 
 #else
   #define BF_BACK_W  112
   #define BF_BACK_H  26
-  #define BF_BACK_X  (SB_KLOK_X - BF_BACK_W)
+  #define BF_BACK_X  (SB_KLOK_VRIJ_X - BF_BACK_W)
   #define BF_BACK_LBL "< TERUG"
 #endif
 #define BF_BACK_Y  ((SB_H - BF_BACK_H) / 2)

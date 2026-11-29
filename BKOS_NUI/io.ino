@@ -1180,6 +1180,24 @@ int interieur_overrule_kleur() { return _int_overrule; }
 byte interieur_overrule_vaarmodus() { return _int_overrule_vaarmodus; }
 void interieur_overrule_zet(int kleur, byte vaarmodus) { _int_overrule = kleur; _int_overrule_vaarmodus = vaarmodus; }
 
+bool io_motor_draait_ergens() {
+    int n = io_totaal();
+    for (int k = 0; k < n && k < MAX_IO_KANALEN; k++)
+        if (io_richting[k] == IO_RICHTING_IN && io_naam_is(k, "**motor") && io_kanaal_input_effectief(k)) return true;
+    return false;
+}
+bool io_walstroom_ergens() {
+    int n = io_totaal();
+    for (int k = 0; k < n && k < MAX_IO_KANALEN; k++)
+        if (io_richting[k] == IO_RICHTING_IN && io_naam_is(k, "**walstroom") && io_kanaal_input_effectief(k)) return true;
+    return false;
+}
+// Zelfde tijdregels als de AUTO-verlichting hieronder (onbekende tijd = donker aannemen).
+int licht_dagfase() {
+    if (!_nav_licht_auto_aan()) return 0;
+    return _int_rood_auto_aan() ? 2 : 1;
+}
+
 void io_verlichting_update() {
     int n = io_zichtbaar();
 

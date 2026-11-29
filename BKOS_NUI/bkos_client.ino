@@ -1202,8 +1202,8 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
 #define BOTEN_MAX 12
 struct BkosComp { char boot[28]; char comp[NET_NAAM_LEN]; char bid[32]; char id[13]; uint8_t modus; uint32_t ip; };
 static BkosComp _boten[BOTEN_MAX];
-static BkosComp _scan[BOTEN_MAX];   // werklijst van de boten-taak (geen struct in een functiesignatuur: Arduino-prototypes)
-static int _scan_n = 0;
+static BkosComp _mdns_scan[BOTEN_MAX];   // werklijst van de boten-taak (geen struct in een functiesignatuur: Arduino-prototypes)
+static int _mdns_scan_n = 0;
 static volatile int _boten_n = 0;
 static volatile bool _boten_bezig = false;
 static unsigned long _boten_ms = 0;
@@ -1269,9 +1269,9 @@ static void _mdns_start() {
     MDNS.addService("bkos", "tcp", BKOS_WS_POORT);
     MDNS.addServiceTxt("bkos", "tcp", "comp", String(net_eigen_naam).c_str());
     MDNS.addServiceTxt("bkos", "tcp", "boot", info_boot_naam());
-    MDNS.addServiceTxt("bkos", "tcp", "bid", bid);
+    MDNS.addServiceTxt("bkos", "tcp", "bid", (const char*)bid);
     MDNS.addServiceTxt("bkos", "tcp", "modus", String(net_modus).c_str());
-    MDNS.addServiceTxt("bkos", "tcp", "id", _eigen_id);
+    MDNS.addServiceTxt("bkos", "tcp", "id", (const char*)_eigen_id);
     MDNS.addServiceTxt("bkos", "tcp", "rol", "-");
     MDNS.addService("http", "tcp", 80);   // webapp
     _mdns_gestart = true;
@@ -1281,7 +1281,7 @@ static void _mdns_start() {
 
 // Draait in de "boten"-taak (na de scan): bepaalt of deze computer bkos.local / <bid>.local host.
 static void _verkiezing() {
-    const BkosComp* lijst = _scan; int n = _scan_n;
+    const BkosComp* lijst = _mdns_scan; int n = _mdns_scan_n;
     char bid[32]; _bkos_norm(info_boot_naam(), bid, sizeof(bid));
     bool beste_bkos = true, beste_boot = bid[0] != 0;
     for (int i = 0; i < n; i++) {
@@ -1311,7 +1311,7 @@ static void _verkiezing() {
 }
 
 static void _boten_taak(void*) {
-    BkosComp* lijst = _scan;
+    BkosComp* lijst = _mdns_scan;
     int t = 0;
     int n = MDNS.queryService("bkos", "tcp");
     uint32_t eigen = (uint32_t)WiFi.localIP();
@@ -1339,7 +1339,7 @@ static void _boten_taak(void*) {
         c.ip = a;
         t++;
     }
-    _scan_n = t;
+    _mdns_scan_n = t;
     _verkiezing();
     for (int i = 0; i < t; i++) _boten[i] = lijst[i];
     _boten_n = t;

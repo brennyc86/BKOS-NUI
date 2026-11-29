@@ -22,7 +22,7 @@ Problemen die een tijd in een **stabiele** release hebben gezeten, en in welke s
 ze verholpen zijn. Betaversienummers doen er voor dit overzicht niet toe — alleen of een
 probleem daadwerkelijk in een uitgebrachte stabiele versie zat en welke stabiele versie het
 fixte. Elke rij is geverifieerd tegen de commit-geschiedenis (introductie- en fixcommit
-vergeleken met de promotiedatum van elke stabiele versie); twee items zijn gemarkeerd als
+vergeleken met de promotiedatum van elke stabiele versie); enkele items zijn gemarkeerd als
 *vermoedelijk* verholpen omdat Brendan de fix nooit expliciet heeft bevestigd. Eén eerder
 vermoed probleem (een korte ESP32-core-3.x-regressie eind mei) is hier bewust weggelaten: die
 werd binnen de betafase zelf al teruggedraaid en heeft nooit een stabiele release gehaald.
@@ -36,11 +36,26 @@ werd binnen de betafase zelf al teruggedraaid en heeft nooit een stabiele releas
 | Splash-logo en herstelmenu onbereikbaar na een deep-sleep-wake | 0.1.6 (ontbrekend opstartlogo; vanaf 0.1.8 — toen het herstelmenu er kwam — ook het herstelmenu onbereikbaar) | 0.1.8 | Een RTC-vlag die bijhoudt of het apparaat net uit een échte deep sleep ontwaakte, werd nooit teruggezet naar `false` — na één deep sleep bleef die vlag permanent "plakken" over elke volgende (zachte) herstart heen. |
 | PANEEL-knoppenconfiguratie leek soms te verdwijnen na een update/herstart | 0.1.6 | **vermoedelijk** 0.2.0 — niet bevestigd | Geen reproduceerbare bug gevonden in de opslag-/laadcode zelf. 0.2.0 voegt schrijf-verificatie toe (rode foutmelding bij een mislukte save) zodat een toekomstige mislukking zichtbaar wordt — dit legt de oorzaak bloot als hij terugkomt, maar is geen bevestigde fix. |
 | BKOS-Blanco herinstalleren vanuit het herstelmenu kon per ongeluk terugvallen naar blanco firmware | 0.1.8 | **vermoedelijk** 0.2.0 — niet bevestigd | Vermoedelijke oorzaak: een nog vasthangende aanraking na "installeren" werd als een nieuwe tik op het opstartlogo gelezen. Debounce-status gefixt vlak ná het moment waarop 0.1.8 al was gepromoot, dus de fix zit pas in 0.2.0; nooit expliciet door Brendan bevestigd als verholpen. |
+| Webapp viel weg zodra het scherm uitging; toestel soms niet meer wakker op aanraking | 0.2.1 | 0.2.3 | Light sleep zette de WiFi-radio uit, ook met hotspot aan of een verbonden webapp. Nu geen light sleep meer zolang er WiFi, hotspot, webapp of Bluetooth actief is (alleen het scherm gaat uit). |
+| Appstore: apps installeerden niet ("GitHub fout -1") | 0.2.1 | 0.2.2 | TLS-verbinding naar GitHub mislukte tijdens actieve hotspot; terugval via jsdelivr toegevoegd. |
+| "LUA fout" bij het opstarten van een app | 0.2.1 | 0.2.2 | Onvolledige app-downloads werden stilletjes als geïnstalleerd geaccepteerd, en bij het inlezen kon onder geheugendruk een byte wegvallen. Nu controle na installatie en veilig inlezen. |
+| WiFi-wachtwoord niet onthouden bij een trage/zwakke verbinding (repeater) | 0.2.1 | **vermoedelijk** 0.2.2 — niet bevestigd | Netwerken staan sinds 0.2.2 in een eigen bestand (max 10) i.p.v. in NVS; gepromoot vóórdat Brendan de fix had bevestigd. |
+| Toestel liep elke start rond 70 s vast na een onverwachte herstart | 0.2.3 | 0.2.4 | De automatische crashmelding (HTTPS op de hoofdlus) bleef hangen → waakhond → nieuwe "onverwachte" herstart → opnieuw. Crashmelding gaat nu via het logboek. |
+| Spontane herstarts bij schakelen (bootpaneel, vaarmodus, webapp, METEO) | 0.2.3 | 0.2.5 | De meldingentaak vroeg het grootste vrije geheugenblok op, wat het hele geheugen afloopt met interrupts uit → interrupt-waakhond. Gebeurde bij automatische IO-diagnose, berichten en post, vandaar de schijnbare koppeling met knoppen. |
+| Herstart met de webapp open (telefoon op slot of tab op de achtergrond) | 0.2.3 | 0.2.5 | Schrijven naar een WebSocket die niet meer gelezen werd hield de hoofdlus tot 10 s per bericht vast → taak-waakhond. Nu eerst controleren of de verbinding schrijfbaar is; een dode verbinding wordt gesloten. |
+| Herstartlus en knipperende lampen na een volledige herinstallatie met de grote SPIFFS-partitie (9,5 MB) | 0.2.1 | 0.2.5 | Bestandstoegang werd op die partitie ±10× trager, waardoor de bewaker elke minuut herstartte. Installer kiest nu FATFS; foto-scan zonder losse bestand-voor-bestand-controles. |
+| Rol master/slave wisselde "spontaan" | vóór 0.2.0 | 0.2.5 | Eén tik in NETWERK → MODUS veranderde de rol direct en een volgende opslag bewaarde dat. Nu alleen wisselen via TOEPASSEN + pincode, met herstart; rol staat ook in NVS. |
+| Gekoppelde slave stuurde zijn eigen IO-modules niet meer aan | vóór 0.2.0 | 0.2.5 | Een slave nam de kanaallijst van de master over en stopte met zijn eigen modules. Vervangen door gedeelde IO (zie 0.2.5). |
 
 ## Versies in het kort
 
 | Versie | Datum | Belangrijkste thema |
 |---|---|---|
+| [0.2.5](#025---2026-11-29) | 2026-11-29 | Gedeelde IO tussen boordcomputers, netwerkstabiliteit, scheepsnaam in de statusbalk, updaten van alle computers |
+| [0.2.4](#024---2026-11-12) | 2026-11-12 | Stabiliteit (70 s-vastloper), helderheid, CONFIG gelijk aan de webapp |
+| [0.2.3](#023---2026-11-11) | 2026-11-11 | Echt boordcomputerscherm in de webapp, bkos.local, logboek en crashdiagnose, WiFi altijd online |
+| [0.2.2](#022---2026-11-07) | 2026-11-07 | IO Poorttest-app, APPS-scherm, betrouwbare app-installatie, WiFi-opslag |
+| [0.2.1](#021---2026-09-24) | 2026-09-24 | HAVEN-/huisdashboard met foto's, webapp met rechten en gasten, bestandsbeheer, appplatform |
 | [0.2.0](#020---2026-09-06) | 2026-09-06 | CYD40H-layoutfix, eigen kleurpatroon, genummerde lampgroepen, PANEEL 3×3 |
 | [0.1.8](#018---2026-09-02) | 2026-09-02 | Lokale webapp, herstelmenu, tijd-instelmenu, automatische helderheid |
 | [0.1.7](#017---2026-08-20) | 2026-08-20 | STROMING (vaartijd vs. getijstroom), dynamo-bekrachtiging `**motor` |
@@ -51,6 +66,158 @@ werd binnen de betafase zelf al teruggedraaid en heeft nooit een stabiele releas
 | [0.1.2](#012---2026-05-22) | 2026-05-22 | Multi-platform: CYD28/CYD40H/CYD40V/WROOM |
 | [0.1.1](#011---2026-05-17) | 2026-05-17 | Officieel OTA-kanaalsysteem (beta/stabiel), Victron BLE, multi-device netwerk |
 | [0.1.0](#010---2026-05-11) | 2026-05-11 | Eerste officiële release: kernfuncties + app-systeem + Pico-poort |
+
+---
+
+## [0.2.5] - 2026-11-29
+
+Gepromoot van beta `0.2.261129.18`. Alleen ESP32-S3 (7").
+
+### Toegevoegd
+- **Gedeelde IO tussen boordcomputers**: elke computer stuurt alleen zijn eigen modules aan,
+  maar alle apparaten van alle computers zijn te bedienen vanaf het huispaneel, het
+  vaarpaneel en het IO-overzicht van elke computer. Kanalen krijgen het computernummer
+  ervoor (0 = master, 1.. = slaves: `0A1`, `1A1`); de poortinstellingen blijven op de
+  computer waar de poort fysiek zit. Lampgroepen, interieurkleur en de panelen (master
+  bepaalt de volgorde) zijn gedeeld.
+- **Netwerksymbool** in de statusbalk (drie verbonden punten): groen, oranje bij haperen,
+  rood bij verbroken. Waarschuwingen en post (het belletje) van alle computers in het
+  uitklappaneel, per computer met naam en rol ("Vooronder (slave 1)").
+- **Netwerknaam = scheepsnaam**, computernaam = plek aan boord (salon, vooronder, kuip),
+  instelbaar in CONFIG → BOOT en NETWERK. `bkos.local` en `<scheepsnaam>.local` via een
+  verkiezing tussen de computers; met één boot en één master direct naar de master,
+  het keuzescherm alleen bij meerdere boten of masters.
+- **Updaten**: WACHT OP UPDATE (deze computer of alle computers; beta of stabiel, elke
+  minuut controleren en dan meteen installeren) en ALLE COMPUTERS UPDATEN in één keer.
+- **Scheepsnaam in de statusbalk** van huis- en vaarpaneel, als sfeerbeeld: vrije
+  letter- en achtergrondkleur (tint-/lichtheidsbalk, snelkleuren, HEX/RGB), eigen
+  lettertype en grootte. Gedeeld met alle computers (master leidend).
+- **Kiesbaar lettertype** (18 lettertypen + klassiek) voor alle schermen en de webapp; het
+  basislettertype ORBITRON voor opstartscherm, herstelmenu en veldnamen.
+- **Synchrone weergave** tussen boordcomputers en gedeelde WEERGAVE & ENERGIE-instellingen.
+- Firmware-update starten vanuit de webapp; getijstation kiezen in de webapp.
+- Crashvanger met backtrace en een hoofdlus-bewaker voor betere diagnose op afstand.
+
+### Gewijzigd
+- Paneelknoppen (USB, water, 230 V …) alleen zichtbaar als ze in de instellingen staan én
+  de uitgang ergens in het netwerk bestaat — zo zie je meteen of de koppeling er is.
+- Schakelen tussen computers sneller en betrouwbaarder: opdrachten worden herhaald tot de
+  eigenaar ze bevestigt, lampstanden hebben een versienummer (geen terugspringen meer), en
+  het netwerk heeft een eigen taak zodat het hertekenen van het scherm berichten niet
+  meer ophoudt.
+- Rol alleen nog MASTER of SLAVE (STANDALONE is vervallen); wisselen via TOEPASSEN +
+  pincode.
+- IO-overzicht met 8 regels per pagina (één module per pagina).
+- Huispaneel zonder de titel "HAVEN".
+
+### Opgelost
+- Zie *Bekende problemen*: spontane herstarts bij schakelen, herstart met de webapp open,
+  herstartlus met de grote SPIFFS-partitie, rol die spontaan wisselde, en de slave die
+  zijn eigen modules niet meer aanstuurde.
+
+---
+
+## [0.2.4] - 2026-11-12
+
+Gepromoot van beta `0.2.261112.4`. Alleen ESP32-S3 (7").
+
+### Toegevoegd
+- Helderheid met een ervaren (niet-lineaire) curve, +/- naast AUTO, per apparaat.
+- Webapp: METEO-tabs synchroon met het toestel (incl. WEER-dagdetail), STROOM-tab en
+  VICTRON-scherm; schuifknop voor de BKOS-weergave.
+
+### Gewijzigd
+- CONFIG-hoofdscherm en -indeling op het toestel gelijk aan de webapp, synchroon per
+  onderdeel; uitleg voor volledig scherm op de iPhone.
+
+### Opgelost
+- Vastloper rond 70 s na een onverwachte herstart (zie *Bekende problemen*).
+- BKOS-weergave in de webapp verdween.
+
+---
+
+## [0.2.3] - 2026-11-11
+
+Gepromoot van beta `0.2.261111.5`. Alleen ESP32-S3 (7").
+
+### Toegevoegd
+- **BKOS-weergave in de webapp**: het echte boordcomputerscherm pixel voor pixel als canvas,
+  schermvullend, met inloggen, IO, METEO (dagdetail + GETIJ) en CONFIG.
+- `bkos.local` + bootkeuze in de webapp; vertraging en zwarte lijst bij foute pincodes.
+- Logboek op het toestel, ook te bekijken en te delen vanuit het herstelmenu (incl.
+  CLAUDE-knop om het door te sturen); BETA WACHTEN in het herstelmenu.
+- Crashdiagnose op afstand (crashspoor, GUI-waakhond, hardware-waakhond, RTC-waakhond).
+- BKOS-app via Bluetooth (fase 1).
+- Alleen-IO-export in de webapp.
+
+### Gewijzigd
+- WiFi blijft altijd online (bewaker elke 5 s), geen light sleep meer; GT911-touch herstelt
+  zichzelf.
+- De boordcomputer toont wat er vanuit de webapp geschakeld is; zichtbare toetsreactie bij
+  lage PCLK.
+- Zelfherstel bij geheugentekort.
+
+### Opgelost
+- Webapp-uitval door light sleep (zie *Bekende problemen*).
+- Vastlopers bij het verbinden met WiFi en bij het opstarten (hotspot ↔ ESP-NOW, SNTP-race,
+  HAVEN-fotoscan) — allemaal binnen de betafase gevonden en opgelost.
+
+---
+
+## [0.2.2] - 2026-11-07
+
+Gepromoot van beta `0.2.261107.3`. ESP32-S3, WROOM, CYD28, CYD40H en CYD40V (Pico bleef op 0.2.1).
+
+### Toegevoegd
+- **IO Poorttest**-app: hardwaretest los van de ingestelde IO, met sneltest, kortsluitcheck
+  per module, zelf-calibrerende delay-test voor de IO-timing en een rapport om naar de
+  eigenaar te sturen.
+
+### Gewijzigd
+- APPS-scherm herontworpen: update- en actief-badges in het overzicht en een ruim actiemenu;
+  Lua-foutscherm groter met opvallend regelnummer.
+- Interieurkleur volgt de navigatieverlichting.
+- WiFi-netwerken in een eigen bestand (max 10, was 5).
+- IO-protocoltiming ruimer (lange kabels).
+
+### Opgelost
+- Appstore-installaties ("GitHub fout -1") en "LUA fout" bij opstarten (zie *Bekende problemen*).
+- Race tussen de twee processorkernen in de IO-afhandeling (`io_actief`).
+- Statusbalk ontbrak op het APPS-bureaublad.
+
+---
+
+## [0.2.1] - 2026-09-24
+
+Gepromoot van beta `0.2.260924.12`. ESP32-S3 en Pico.
+
+### Toegevoegd
+- **HAVEN-/huisdashboard**: tegels voor verlichting, lampgroepen en apparaten over een
+  achtergrondfoto (fotomozaïek), eigen foto's uploaden en bijsnijden via de webapp, foto's
+  wisselen onzichtbaar terwijl het scherm zwart is. Opstarten in HAVEN/ANKER opent direct
+  het dashboard.
+- **Webapp vernieuwd**: tabbladen Huis/Boot/Info/Foto's/Instellingen, vier rechtenniveaus
+  (gast, logé, deler, eigenaar) per kanaal, zelf te kiezen gasten-pincodes, berichten met
+  verplichte afzender en noodknoppen, inloggen onthouden per apparaat, instellingen
+  exporteren/importeren.
+- Hotspot standaard aan met captive portal (open netwerk).
+- **BESTANDEN**-scherm voor bestandsbeheer met miniaturen; keuze tussen FATFS en SPIFFS bij
+  een volledige herinstallatie via de installer.
+- **Appplatform**: opstarten in een app, volledig-scherm-apps en vergrendeld openhouden;
+  APPS als bureaublad met icoontjes; eerste app "Digitale Fotolijst" (`bkos.foto.*`).
+- Update-beschikbaar-icoon en een uitklappaneel voor de statusbalk-iconen.
+- Versiecontrole van de ATtiny-firmware (BKOSS).
+
+### Gewijzigd
+- Huis- en vaarpaneel gebaseerd op vinkjes in IO CFG i.p.v. handmatige namen; grotere tegels
+  met duidelijkere symbolen (USB, water, 230 V, TV …), ook in de webapp.
+- Sneller opstarten: paneel en IO eerst, de rest na de eerste schermtekening.
+- Slaapstand alleen nog light sleep; WiFi-modemslaap uit.
+
+### Opgelost
+- Lang indrukken werkte niet betrouwbaar (oorzaak in het touch-mechanisme).
+- HAVEN-scherm crashte bij openen (stack-overflow).
+- CONFIG-kop en -voet werden overschreven tijdens scrollen.
 
 ---
 

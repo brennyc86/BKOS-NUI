@@ -78,6 +78,7 @@ static bool _rx_q_klaar() {
     return _rx_q_buf != nullptr;
 }
 static int              _rx_len_huidig = 0;   // ontvangen lengte van het pakket dat _verwerk nu behandelt
+NetDiag netd = {};   // netwerkdiagnose-tellers (bkos_net.h)
 
 // Uitgaande commando-retry (slave → master): IO_TOGGLE/IO_NAAM zijn losse,
 // onbevestigde esp_now_send()-oproepen — als de master op dat moment sliep
@@ -317,8 +318,10 @@ static void _peer_registreren(const uint8_t* mac) {
 static void _stuur(const uint8_t* mac, const NetPaket& pkt, int data_len = 0) {
     _peer_registreren(mac);
     int len = (int)(sizeof(NetPaket) - sizeof(pkt.data)) + data_len;
-    esp_now_send(mac, (const uint8_t*)&pkt, (size_t)len);
+    netd.tx++;
+    if (esp_now_send(mac, (const uint8_t*)&pkt, (size_t)len) != ESP_OK) netd.tx_fout++;
 }
+
 
 // Bewaar een kopie van een net verstuurd commando voor retry (zie NET_TX_Q hierboven).
 static void _tx_q_toevoegen(const NetPaket& pkt, int data_len) {
@@ -613,7 +616,9 @@ static void _net_ontvangen_cb(const uint8_t* mac, const uint8_t* data, int len) 
     if (len < 3 || len > (int)sizeof(NetPaket) || !_rx_q_buf) return;
     uint8_t tail = _rx_tail;
     uint8_t next = (tail + 1) % NET_RX_Q;
-    if (next == _rx_head) return;  // queue vol, pakket weggooien
+    netd.rx++;
+    if (next == _rx_head) { netd.rx_vol++; return; }  // queue vol, pakket weggooien
+    { uint8_t diepte = (uint8_t)((tail - _rx_head + NET_RX_Q) % NET_RX_Q) + 1; if (diepte > netd.q_max) netd.q_max = diepte; }
     memcpy(_rx_q_mac[tail], mac, 6);
     memcpy(&_rx_q_buf[tail], data, min(len, (int)sizeof(NetPaket)));
     _rx_q_len[tail] = len;
@@ -1419,6 +1424,11 @@ void net_loop() {
         if (esp_now_init() != ESP_OK) return;  // probeer volgende loop
         _rx_q_klaar();   // buffer vóór de callback, anders gooit die alles weg
         esp_now_register_recv_cb(_net_ontvangen_cb);
+        // Aflevering (ESP-NOW-ack van de ontvanger): mislukt = radio/kanaal/bereik-probleem.
+        // Lambda i.p.v. losse functie: esp_now_send_status_t in een signatuur breekt Arduino's prototypes.
+        esp_now_register_send_cb([](const uint8_t* mac, esp_now_send_status_t st) {
+            if (st == ESP_NOW_SEND_SUCCESS) netd.lev_ok++; else netd.lev_fout++;
+        });
         // Zet vaste channel als geen WiFi verbinding (beide apparaten op ch.1)
         if (WiFi.status() != WL_CONNECTED)
             esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
@@ -1451,13 +1461,31 @@ void net_loop() {
         }
     }
 
+    {   // diagnose: tijd tussen twee rondes (loopTask wordt door de GUI-taak verdrongen)
+        static uint32_t vorig = 0; uint32_t nu0 = millis();
+        if (vorig && nu0 - vorig > netd.lus_max_ms) netd.lus_max_ms = nu0 - vorig;
+        vorig = nu0;
+    }
+    uint32_t _verwerk_t0 = millis();
     // Verwerk alle ontvangen berichten uit de queue
     while (_rx_head != _rx_tail) {
         uint8_t h = _rx_head;
         _rx_len_huidig = _rx_q_len[h];
+        {
+            uint8_t ty = _rx_q_buf[h].type; int k = NETD_T_OVERIG;
+            if (ty == NET_MSG_HEARTBEAT || ty == NET_MSG_HB_ACK) k = NETD_T_HB;
+            else if (ty == NET_MSG_DEEL_STATE) k = NETD_T_ST;
+            else if (ty == NET_MSG_DEEL_NAMEN) k = NETD_T_NM;
+            else if (ty == NET_MSG_DEEL_ZET || ty == NET_MSG_CMD_ACK) k = NETD_T_ZET;
+            else if (ty == NET_MSG_DEEL_LAMP) k = NETD_T_LAMP;
+            else if (ty == NET_MSG_DEEL_PANEEL || ty == NET_MSG_DEEL_WENS) k = NETD_T_PN;
+            else if (ty == NET_MSG_DEEL_MELD) k = NETD_T_MELD;
+            netd.rx_type[k]++;
+        }
         _verwerk(_rx_q_mac[h], _rx_q_buf[h]);
         _rx_head = (h + 1) % NET_RX_Q;
     }
+    if (millis() - _verwerk_t0 > netd.verwerk_max_ms) netd.verwerk_max_ms = millis() - _verwerk_t0;
 
     // Gedeelde IO: eigen kanalen versturen, kopieën van andere computers bijhouden
     io_deel_loop();

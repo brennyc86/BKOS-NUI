@@ -8,6 +8,8 @@
 #include "nav_bar.h"   // sb_waarschuwing_* — gedeelde meldingen
 #include "post.h"      // post_ongelezen_aantal() — gedeelde meldingen
 #include "logboek.h"
+#include "fout_log.h"   // netwerkdiagnose versturen (0.2.261129.9)
+#include "wifi.h"
 
 volatile int  io_ext_cnt      = 0;
 volatile int  io_ext_basis    = 0;
@@ -21,6 +23,9 @@ int io_totaal() {
 
 #if PLATFORM_ESP32
 #include "esp_heap_caps.h"
+#include <WiFi.h>
+#include <esp_wifi.h>
+#include "ota.h"   // BKOS_NUI_VERSIE
 
 // ─── Opslag per computer (PSRAM waar beschikbaar) ─────────────────────────────
 struct IoDeelComp {
@@ -84,6 +89,7 @@ static int _lokaal_ruw() {
 static void _herbouw() {
     _herbouw_nodig = false;
     if (!_bk_klaar()) return;
+    _dz_herbouw++;
     io_ext_begrensd = true;
     __sync_synchronize();
 
@@ -233,6 +239,8 @@ static void _lokaal_zet(int idx, uint8_t staat) {
     }
     io_gewijzigd[idx]  = true;
     io_direct_aanvraag = true;
+    _dz_ontv++;
+    if (!_eigen_zet_ms) _eigen_zet_ms = millis() ? millis() : 1;
 }
 
 // Openstaande schakelopdrachten: herhalen tot de eigenaar de nieuwe stand meldt (0.2.261129.4).
@@ -240,8 +248,13 @@ static void _lokaal_zet(int idx, uint8_t staat) {
 #define ZET_WACHT_N   8
 #define ZET_HERHAAL_MS 250UL
 #define ZET_MAX_POG   8        // ~2 s
-struct ZetWacht { bool actief; uint8_t c, idx, staat, pog; uint32_t volgende; };
+struct ZetWacht { bool actief; uint8_t c, idx, staat, pog; uint32_t volgende; uint32_t t0; };
 static ZetWacht _zw[ZET_WACHT_N];
+// Diagnose-tellers (per minuut gereset, zie _diag_loop)
+static uint32_t _dz_n = 0, _dz_herh = 0, _dz_ok = 0, _dz_opg = 0, _dz_lat_som = 0, _dz_lat_max = 0;   // eigen opdrachten naar een ander
+static uint32_t _dz_ontv = 0, _dz_eig_som = 0, _dz_eig_max = 0;   // opdrachten van een ander voor een eigen kanaal
+static uint32_t _dz_herbouw = 0, _dz_st_uit = 0, _dz_st_in = 0;
+static uint32_t _eigen_zet_ms = 0;   // eigenaar: tijdstip van de laatste ontvangen opdracht (tot de toestand eruit is)
 static uint32_t _zet_opgegeven_ms = 0;   // laatste keer dat een schakelopdracht niet bevestigd werd (netwerksymbool oranje)
 
 static bool _is_aan(uint8_t o) { return o == IO_AAN || o == IO_INV_AAN; }
@@ -275,7 +288,8 @@ void io_deel_zet(int k, uint8_t staat) {
         if (!_zw[i].actief && vrij < 0) vrij = i;
     }
     if (vrij < 0) vrij = 0;   // vol: oudste plek hergebruiken
-    _zw[vrij] = { true, c, idx, staat, 0, (uint32_t)(millis() + ZET_HERHAAL_MS) };
+    _zw[vrij] = { true, c, idx, staat, 0, (uint32_t)(millis() + ZET_HERHAAL_MS), (uint32_t)millis() };
+    _dz_n++;
     _zet_versturen(c, idx, staat);
 }
 
@@ -285,9 +299,13 @@ static void _zet_wacht_loop() {
         ZetWacht& w = _zw[i];
         if (!w.actief) continue;
         IoDeelComp* d = _comp[w.c];
-        if (d && d->geldig && w.idx < d->cnt && _is_aan(d->out[w.idx]) == _is_aan(w.staat)) { w.actief = false; continue; }
+        if (d && d->geldig && w.idx < d->cnt && _is_aan(d->out[w.idx]) == _is_aan(w.staat)) {
+            uint32_t lat = nu - w.t0; _dz_ok++; _dz_lat_som += lat; if (lat > _dz_lat_max) _dz_lat_max = lat;
+            w.actief = false; continue;
+        }
         if ((int32_t)(nu - w.volgende) < 0) continue;
-        if (++w.pog > ZET_MAX_POG) { w.actief = false; _herbouw_nodig = true; _zet_opgegeven_ms = nu ? nu : 1; continue; }   // opgegeven: echte stand tonen; netwerksymbool even oranje
+        if (++w.pog > ZET_MAX_POG) { w.actief = false; _herbouw_nodig = true; _zet_opgegeven_ms = nu ? nu : 1; _dz_opg++; continue; }
+        _dz_herh++;   // opgegeven: echte stand tonen; netwerksymbool even oranje
         w.volgende = nu + ZET_HERHAAL_MS;
         _zet_versturen(w.c, w.idx, w.staat);
     }
@@ -657,6 +675,7 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
         for (int i = 0; i < ch; i++) d->richting[off + i] = q[2 * ch + i];
         if (indeling) for (int i = 0; i < cnt; i++) if (!d->namen[i][0]) snprintf(d->namen[i], IO_NAAM_LEN, "...");
         d->geldig = true; d->gezien_ms = millis();
+        _dz_st_in++;
         if (indeling || _ext_aantal_van(c) != cnt) _herbouw_nodig = true;
         else _ext_waarden_bijwerken(c);
         if (net_modus == NET_MASTER) net_deel_naar_alle(NET_MSG_DEEL_STATE, data, len, peer_idx);   // doorgeven aan de andere slaves
@@ -743,9 +762,88 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
     }
 }
 
+// ─── Netwerkdiagnose (0.2.261129.9): elke minuut een regel, elke 5 minuten de laatste 5 versturen ──
+#define DIAG_REGELS 5
+#define DIAG_REGEL_LEN 640
+static char*    _diag_buf = nullptr;   // [DIAG_REGELS][DIAG_REGEL_LEN] (PSRAM)
+static int      _diag_n = 0;
+static uint32_t _diag_volgnr = 0;
+
+static void _diag_regel(char* r, size_t n, unsigned long nu) {
+    char gt[80]; int g = net_gezondheid(gt, sizeof(gt));
+    uint8_t ch = 0; wifi_second_chan_t sec; esp_wifi_get_channel(&ch, &sec);
+    int o = snprintf(r, n, "%lus %s c%u g%d \"%s\" | kan %u wifi %d rssi %d hs %d | ",
+        nu / 1000UL, net_modus == NET_MASTER ? "M" : "S", (unsigned)io_eigen_comp, g, gt,
+        (unsigned)ch, (int)wifi_verbonden, wifi_verbonden ? (int)WiFi.RSSI() : 0, (int)wifi_hotspot_actief());
+    o += snprintf(r + o, n - o, "rx %lu vol %lu q%u [hb%lu st%lu nm%lu zet%lu lp%lu pn%lu me%lu ov%lu] tx %lu fout %lu lev %lu/%lu | lus max %lums verw %lums | ",
+        (unsigned long)netd.rx, (unsigned long)netd.rx_vol, (unsigned)netd.q_max,
+        (unsigned long)netd.rx_type[0], (unsigned long)netd.rx_type[1], (unsigned long)netd.rx_type[2], (unsigned long)netd.rx_type[3],
+        (unsigned long)netd.rx_type[4], (unsigned long)netd.rx_type[5], (unsigned long)netd.rx_type[6], (unsigned long)netd.rx_type[7],
+        (unsigned long)netd.tx, (unsigned long)netd.tx_fout, (unsigned long)netd.lev_ok, (unsigned long)netd.lev_fout,
+        (unsigned long)netd.lus_max_ms, (unsigned long)netd.verwerk_max_ms);
+    o += snprintf(r + o, n - o, "zet %lu ok %lu herh %lu opg %lu lat %lu/%lums | ontv %lu eig %lu/%lums | st uit %lu in %lu herbouw %lu ext %d | ",
+        (unsigned long)_dz_n, (unsigned long)_dz_ok, (unsigned long)_dz_herh, (unsigned long)_dz_opg,
+        (unsigned long)(_dz_ok ? _dz_lat_som / _dz_ok : 0), (unsigned long)_dz_lat_max,
+        (unsigned long)_dz_ontv, (unsigned long)(_dz_ontv ? _dz_eig_som / _dz_ontv : 0), (unsigned long)_dz_eig_max,
+        (unsigned long)_dz_st_uit, (unsigned long)_dz_st_in, (unsigned long)_dz_herbouw, (int)io_ext_cnt);
+    if (net_modus == NET_MASTER) {
+        for (int i = 0; i < net_peers_cnt && o < (int)n - 40; i++) {
+            if (!net_peers[i].bevestigd) continue;
+            o += snprintf(r + o, n - o, "p%u %s %lus; ", (unsigned)net_peers[i].comp_nr, net_peers[i].actief ? "act" : "WEG",
+                          (unsigned long)((nu - net_peers[i].laast_gezien) / 1000UL));
+        }
+    } else {
+        uint32_t st = net_master_stil_ms();
+        o += snprintf(r + o, n - o, "gepaard %d master_hb %lds; ", (int)net_gepaard, st == 0xFFFFFFFFUL ? -1L : (long)(st / 1000UL));
+    }
+    for (int c = 0; c < IO_DEEL_MAX_COMP && o < (int)n - 30; c++) {
+        if (!_comp[c] || !_comp[c]->geldig) continue;
+        o += snprintf(r + o, n - o, "k%d %uch %lus; ", c, (unsigned)_comp[c]->cnt, (unsigned long)((nu - _comp[c]->gezien_ms) / 1000UL));
+    }
+    o += snprintf(r + o, n - o, "RAM %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    // tellers per minuut opnieuw
+    netd.rx = netd.rx_vol = netd.tx = netd.tx_fout = netd.lev_ok = netd.lev_fout = 0;
+    for (int k = 0; k < 8; k++) netd.rx_type[k] = 0;
+    netd.q_max = 0; netd.lus_max_ms = 0; netd.verwerk_max_ms = 0;
+    _dz_n = _dz_ok = _dz_herh = _dz_opg = _dz_lat_som = _dz_lat_max = 0;
+    _dz_ontv = _dz_eig_som = _dz_eig_max = 0; _dz_herbouw = _dz_st_uit = _dz_st_in = 0;
+}
+
+static void _diag_loop(unsigned long nu) {
+    static unsigned long minuut_ms = 0, stuur_ms = 0;
+    static bool wacht_versturen = false;
+    if (!_diag_buf) { _diag_buf = (char*)_deel_alloc(DIAG_REGELS * DIAG_REGEL_LEN); if (!_diag_buf) return; }
+    if (!minuut_ms) { minuut_ms = nu; stuur_ms = nu; }
+    if (nu - minuut_ms >= 60000UL) {
+        minuut_ms = nu;
+        if (_diag_n >= DIAG_REGELS) {   // oudste eruit
+            memmove(_diag_buf, _diag_buf + DIAG_REGEL_LEN, (DIAG_REGELS - 1) * DIAG_REGEL_LEN);
+            _diag_n = DIAG_REGELS - 1;
+        }
+        _diag_regel(_diag_buf + _diag_n * DIAG_REGEL_LEN, DIAG_REGEL_LEN, nu);
+        _diag_n++;
+    }
+    // Elke 5 minuten (pas na 3 min uptime, zodat een crashrapport voorgaat) de verzamelde regels
+    if (!wacht_versturen && _diag_n >= DIAG_REGELS && nu - stuur_ms >= 5UL * 60000UL && nu > 180000UL) wacht_versturen = true;
+    if (wacht_versturen && !fout_log_tls_bezig() && fout_log_cooldown_rest_s() == 0) {
+        static char* tekst = nullptr;   // PSRAM, niet in het krappe interne geheugen
+        const size_t TLEN = DIAG_REGELS * (DIAG_REGEL_LEN + 2) + 64;
+        if (!tekst) tekst = (char*)_deel_alloc(TLEN);
+        if (!tekst) return;
+        int o = snprintf(tekst, TLEN, "NETDIAG #%lu | %s | %s\n", (unsigned long)++_diag_volgnr, BKOS_NUI_VERSIE,
+                         net_eigen_naam[0] ? net_eigen_naam : "(geen naam)");
+        for (int i = 0; i < _diag_n && o < (int)TLEN - 2; i++)
+            o += snprintf(tekst + o, TLEN - o, "%s\n", _diag_buf + i * DIAG_REGEL_LEN);
+        if (fout_log_stuur(FOUT_ALGEMEEN, tekst, "netwerkdiagnose", "schakellog")) {
+            wacht_versturen = false; stuur_ms = nu; _diag_n = 0;
+        }
+    }
+}
+
 // ─── Periodiek ────────────────────────────────────────────────────────────────
 void io_deel_loop() {
     unsigned long nu = millis();
+    _diag_loop(nu);   // ook (juist) als de koppeling weg is
     bool master = (net_modus == NET_MASTER);
     static uint8_t _modus_vorig = 0xFF;
     if (net_modus != _modus_vorig) {   // rol gewijzigd: nummer en kopieën opnieuw
@@ -791,6 +889,10 @@ void io_deel_loop() {
         _state_ms = nu; _snap_cnt = L;
         for (int i = 0; i < L; i++) { _snap_out[i] = io_output[i]; _snap_in[i] = io_kanaal_input_effectief(i) ? 1 : 0; }
         _stuur_state(io_eigen_comp, true, master ? -1 : -2, -1);
+        _dz_st_uit++;
+        if (_eigen_zet_ms) {   // eigenaar: van opdracht ontvangen tot nieuwe stand verstuurd
+            uint32_t l = nu - _eigen_zet_ms; _dz_eig_som += l; if (l > _dz_eig_max) _dz_eig_max = l; _eigen_zet_ms = 0;
+        }
     }
     // Namen: elke 15 s, meteen bij een andere kanaaltelling, en binnen 1 s na een hernoeming
     static uint32_t _namen_som = 0; static unsigned long _som_ms = 0;

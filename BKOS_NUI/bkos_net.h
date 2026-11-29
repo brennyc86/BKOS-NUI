@@ -113,6 +113,24 @@ extern bool     net_staat_gesync;   // master: true zodra staat gesynchroniseerd
 extern bool     net_auto_verbinden; // slave: automatisch zoeken naar master
 extern bool     net_scherm_sync;    // slave: scherm synchroon met de master (zelfde scherm/tab/onderdeel)
 
+// ─── Netwerkdiagnose (0.2.261129.9): tellers per minuut, zie io_deel.ino _diag_loop ──
+#define NETD_T_HB 0
+#define NETD_T_ST 1
+#define NETD_T_NM 2
+#define NETD_T_ZET 3
+#define NETD_T_LAMP 4
+#define NETD_T_PN 5
+#define NETD_T_MELD 6
+#define NETD_T_OVERIG 7
+struct NetDiag {
+    volatile uint32_t rx, rx_vol, tx, tx_fout, lev_ok, lev_fout;
+    volatile uint32_t rx_type[8];
+    volatile uint8_t  q_max;
+    uint32_t lus_max_ms;      // grootste tijd tussen twee net_loop()-aanroepen
+    uint32_t verwerk_max_ms;  // langste verwerking van de ontvangstwachtrij in één ronde
+};
+extern NetDiag netd;
+
 // ─── Functies ─────────────────────────────────────────────────────────────────
 void        net_setup();
 void        net_loop();

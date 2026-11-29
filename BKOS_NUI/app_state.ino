@@ -86,6 +86,7 @@ void state_save() {
     f.printf("hn_ba=%d\n",  (int)huisnaam_achter_aan);
     f.printf("hn_bg=%u\n",  (unsigned)huisnaam_achter);
     f.printf("hn_fnt=%d\n", (int)huisnaam_fnt);
+    f.printf("hn_gr=%d\n",  (int)huisnaam_grootte);
     f.printf("bootapp=%s\n", boot_app_id);
     f.printf("ota_auto=%d\n", (int)ota_auto_update);
     f.printf("updpin=%d\n",   (int)update_zonder_pin);
@@ -203,6 +204,7 @@ void state_load() {
         if (key == "hn_ba")     huisnaam_achter_aan = (val.toInt() != 0);
         if (key == "hn_bg")     huisnaam_achter     = (uint16_t)val.toInt();
         if (key == "hn_fnt")    huisnaam_fnt        = (int8_t)constrain(val.toInt(), -1, 60);
+        if (key == "hn_gr")     huisnaam_grootte    = (uint8_t)constrain(val.toInt(), 0, 4);
         if (key == "bootapp")   { strncpy(boot_app_id, val.c_str(), sizeof(boot_app_id) - 1); boot_app_id[sizeof(boot_app_id) - 1] = '\0'; }
         if (key == "ota_auto")  ota_auto_update        = (val.toInt() != 0);
         if (key == "updpin")    update_zonder_pin      = (val.toInt() != 0);

@@ -15,6 +15,7 @@ void        lettertype_zet(int i);
 extern bool     huisnaam_aan, huisnaam_achter_aan;
 extern uint16_t huisnaam_kleur, huisnaam_achter;
 extern int8_t   huisnaam_fnt;
+extern uint8_t  huisnaam_grootte;
 
 bool net_inst_sync = true;
 
@@ -39,7 +40,7 @@ void inst_huidig(InstSet& s) {
     s.held_dag = (uint8_t)held_dag; s.held_na = (uint8_t)held_nacht_anker; s.held_nv = (uint8_t)held_nacht_varend;
     s.fnt = lettertype_keuze;
     s.hn_vlag = (huisnaam_aan ? 1 : 0) | (huisnaam_achter_aan ? 2 : 0);
-    s.hn_kl = huisnaam_kleur; s.hn_bg = huisnaam_achter; s.hn_fnt = huisnaam_fnt;
+    s.hn_kl = huisnaam_kleur; s.hn_bg = huisnaam_achter; s.hn_fnt = huisnaam_fnt; s.hn_gr = huisnaam_grootte;
 }
 
 void inst_toepassen(const InstSet& s) {
@@ -71,6 +72,7 @@ void inst_toepassen(const InstSet& s) {
     huisnaam_kleur      = s.hn_kl;
     huisnaam_achter     = s.hn_bg;
     huisnaam_fnt        = (s.hn_fnt >= -1 && s.hn_fnt < lettertype_aantal()) ? s.hn_fnt : -1;
+    huisnaam_grootte    = s.hn_gr <= 4 ? s.hn_gr : 0;
     _inst_pal_nodig = (oud.schema != kleurenschema) || memcmp(oud.pal, s.pal, sizeof(s.pal)) != 0;
     _inst_gui_nodig = true;
 }

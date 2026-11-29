@@ -14,7 +14,7 @@
 // SCHERM PCLK, dubbele buffering en de actuele handmatige helderheid.
 #include <Arduino.h>
 
-#define INST_VERSIE 2   // 2: + naam in huispaneel (0.2.261129.17)
+#define INST_VERSIE 3   // 2: + naam in huispaneel (0.2.261129.17), 3: + lettergrootte naam (.18)
 
 struct __attribute__((packed)) InstSet {
     uint8_t  v;              // INST_VERSIE (0 = verzoek: "stuur mij je set")
@@ -33,6 +33,7 @@ struct __attribute__((packed)) InstSet {
     uint8_t  hn_vlag;        // naam in huispaneel: bit0 tonen, bit1 achtergrond
     uint16_t hn_kl, hn_bg;   // letter- en achtergrondkleur (RGB565)
     int8_t   hn_fnt;         // -1 = zoals de rest
+    uint8_t  hn_gr;          // 0 = automatisch, 1..4
 };
 
 extern bool net_inst_sync;   // slave: WEERGAVE & ENERGIE + lettertype synchroon met de master (standaard aan)

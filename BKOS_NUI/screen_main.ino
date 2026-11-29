@@ -7,6 +7,7 @@
 #include "paneel.h"
 #include "lamp.h"
 #include "screen_info.h"
+#include "screen_huisnaam.h"   // scheepsnaam in dezelfde stijl als het huispaneel
 #include "victron_ble.h"
 #include "bkos_net.h"
 #include "data_store.h"
@@ -911,14 +912,11 @@ void screen_main_lang_indruk(int x, int y) {
 static void status_bar_teken() {
     sb_teken_basis();
 
-    // Boot naam gecentreerd (tussen iconen links en klok rechts)
+    // Boot naam: zelfde stijl als het huispaneel (kleur, achtergrond, lettertype, grootte — CONFIG → BOOT
+    // → NAAM IN HUISPANEEL). Geen TERUG-knop hier, dus vrije ruimte tot het klokvenster.
     const char* naam = info_boot_naam();
-    if (strlen(naam) > 0) {
-        char buf[15]; strncpy(buf, naam, 14); buf[14] = '\0';
-        tft.setTextSize(2); tft.setTextColor(C_TEXT);
-        int tw = strlen(buf) * 12;
-        tft.setCursor(TFT_W / 2 - tw / 2, (SB_H - 16) / 2);
-        tft.print(buf);
+    if (naam && strlen(naam) > 0) {
+        huisnaam_teken(0, SB_KLOK_ZWART_X);
     } else {
         tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
         int tw = strlen(BKOS_NUI_VERSIE) * 6;

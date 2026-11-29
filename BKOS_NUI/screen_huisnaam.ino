@@ -12,6 +12,7 @@ uint16_t huisnaam_kleur      = RGB565(255, 255, 255);
 bool     huisnaam_achter_aan = false;
 uint16_t huisnaam_achter     = RGB565(10, 30, 70);
 int8_t   huisnaam_fnt        = -1;
+uint8_t  huisnaam_grootte    = 0;    // 0 = automatisch (zo groot als past), anders 1..4
 
 // ─── De naam zelf ─────────────────────────────────────────────────────────────
 // Midden op het scherm, zo groot als past tussen de schermtitel links en de klok rechts.
@@ -28,7 +29,7 @@ void huisnaam_teken(int y0, int tekst_rechts) {
     int maxw = R - L;
     if (maxw < 12) return;
     if (huisnaam_achter_aan) tft.fillRect(bg_l, y0, bg_r - bg_l, SB_H, huisnaam_achter);
-    int s = 4;
+    int s = (huisnaam_grootte >= 1 && huisnaam_grootte <= 4) ? huisnaam_grootte : 4;   // gekozen grootte, of zo groot als past
     while (s > 1 && (len * 6 * s > maxw || 8 * s > SB_H - 8)) s--;
     if (len * 6 * s > maxw) { len = max(1, maxw / (6 * s)); t[len] = '\0'; }
     int tw = len * 6 * s, th = 8 * s;
@@ -156,8 +157,21 @@ static void _hn_knoppen_teken() {
         tft.drawRoundRect(x, HN_SNEL_Y, sw, HN_SNEL_H, 4, HN_SNEL[i] == *_hn_doel() ? C_CYAN : C_SURFACE3);
     }
     // Rij 3
-    ui_knop(HN_X0, HN_R3_Y, hw, 36, "HEX / RGB INVOEREN", C_SURFACE2, C_AMBER);
-    ui_knop(HN_X0 + hw + 6, HN_R3_Y, hw, 36, "STANDAARD", C_SURFACE, C_TEXT_DIM);
+    {   // HEX/RGB | GROOTTE < x > | STANDAARD
+        int w = (HN_W - 12) / 3;
+        ui_knop(HN_X0, HN_R3_Y, w, 36, "HEX / RGB", C_SURFACE2, C_AMBER);
+        int gx = HN_X0 + w + 6;
+        tft.fillRoundRect(gx, HN_R3_Y, w, 36, 6, C_SURFACE2);
+        tft.setTextSize(2); tft.setTextColor(C_TEXT);
+        tft.setCursor(gx + 10, HN_R3_Y + 10); tft.print("<");
+        tft.setCursor(gx + w - 22, HN_R3_Y + 10); tft.print(">");
+        char g[20];
+        if (huisnaam_grootte) snprintf(g, sizeof(g), "GROOTTE %u", (unsigned)huisnaam_grootte);
+        else snprintf(g, sizeof(g), "GROOTTE AUTO");
+        tft.setTextColor(C_CYAN);
+        tft.setCursor(gx + (w - (int)strlen(g) * 12) / 2, HN_R3_Y + 10); tft.print(g);
+        ui_knop(gx + w + 6, HN_R3_Y, w, 36, "STANDAARD", C_SURFACE, C_TEXT_DIM);
+    }
 }
 
 static void _hn_alles_teken() {
@@ -235,7 +249,14 @@ void screen_huisnaam_run(int x, int y, bool aanraking) {
         return;
     }
     if (y >= HN_R3_Y && y < HN_R3_Y + 38) {
-        if (x < HN_X0 + (HN_W - 6) / 2) {
+        int w = (HN_W - 12) / 3, gx = HN_X0 + w + 6;
+        if (x >= gx && x < gx + w) {   // GROOTTE: AUTO, 1, 2, 3, 4
+            if (x < gx + w / 2) huisnaam_grootte = huisnaam_grootte == 0 ? 4 : huisnaam_grootte - 1;
+            else                huisnaam_grootte = huisnaam_grootte >= 4 ? 0 : huisnaam_grootte + 1;
+            _hn_gewijzigd(false);
+            return;
+        }
+        if (x < gx) {
             uint16_t v = *_hn_doel();
             snprintf(cfg_invoer, CFG_INVOER_LEN, "#%02X%02X%02X",
                      ((v >> 11) & 0x1F) * 255 / 31, ((v >> 5) & 0x3F) * 255 / 63, (v & 0x1F) * 255 / 31);
@@ -246,7 +267,7 @@ void screen_huisnaam_run(int x, int y, bool aanraking) {
             screen_config_toetsenbord_teken();
         } else {
             huisnaam_aan = true; huisnaam_kleur = RGB565(255, 255, 255);
-            huisnaam_achter_aan = false; huisnaam_achter = RGB565(10, 30, 70); huisnaam_fnt = -1;
+            huisnaam_achter_aan = false; huisnaam_achter = RGB565(10, 30, 70); huisnaam_fnt = -1; huisnaam_grootte = 0;
             _hn_gewijzigd(false);
         }
         return;

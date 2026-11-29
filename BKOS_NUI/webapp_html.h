@@ -294,7 +294,7 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
 </header>
 
 <div id="botenBalk"><span>&#9875; <b id="botenNaam"></b></span><button id="botenBtn" onclick="botenKies(false)" style="display:none;">ANDERE BOOT &#9662;</button></div>
-<div id="botenOverlay"><div class="kaart"><h2>Kies je boot</h2><p>Actieve boordcomputers (masters) in dit netwerk.</p><div id="botenLijst"></div><button class="boot" id="botenSluit" onclick="botenSluit()" style="background:transparent;text-align:center;color:var(--text-dim);font-weight:400;">Sluiten</button></div></div>
+<div id="botenOverlay"><div class="kaart"><h2 id="botenTitel">Kies je boot</h2><p id="botenUitleg">Boordcomputers in dit netwerk.</p><div id="botenLijst"></div><button class="boot" id="botenSluit" onclick="botenSluit()" style="background:transparent;text-align:center;color:var(--text-dim);font-weight:400;">Sluiten</button></div></div>
 
 <div class="wrap">
   <div class="tabbar">
@@ -2230,11 +2230,16 @@ function berichtlimietOpslaan(){
 // het netwerk (mDNS) en laat kiezen. De pincode is per boot apart (andere host = andere opslag).
 var botenData = null;
 function botenSluit(){ document.getElementById('botenOverlay').style.display = 'none'; try{ sessionStorage.setItem('bkos_gekozen','1'); }catch(e){} }
+function botenRol(m){ return m ? 'master' : 'slave'; }
 function botenKies(auto){
   if (!botenData) return;
-  var h = '<button class="boot hier" onclick="botenSluit()"><span class="ico">&#9875;</span>' + esc(botenData.eigen) + '<small>verbonden &middot; WiFi</small></button>';
-  (botenData.boten || []).forEach(function(b){
-    h += '<button class="boot" onclick="botenGa(\'' + esc(b.ip) + '\')"><span class="ico">&#9875;</span>' + esc(b.naam) + '<small>master &middot; ' + esc(b.ip) + '</small></button>';
+  var d = botenData, perBoot = d.via === 'boot';
+  document.getElementById('botenTitel').textContent = perBoot ? 'Kies een computer' : 'Kies je boot';
+  document.getElementById('botenUitleg').textContent = perBoot ? ('Boordcomputers van ' + d.eigen + ' in dit netwerk.') : 'Boordcomputers in dit netwerk.';
+  function label(boot, comp){ return perBoot ? (comp || boot) : (comp && comp !== boot ? boot + ' \u00b7 ' + comp : boot); }
+  var h = '<button class="boot hier" onclick="botenSluit()"><span class="ico">&#9875;</span>' + esc(label(d.eigen, d.comp)) + '<small>verbonden &middot; ' + botenRol(d.master) + ' &middot; WiFi</small></button>';
+  (d.boten || []).forEach(function(b){
+    h += '<button class="boot" onclick="botenGa(\'' + esc(b.ip) + '\')"><span class="ico">&#9875;</span>' + esc(label(b.naam, b.comp)) + '<small>' + botenRol(b.master) + ' &middot; ' + esc(b.ip) + '</small></button>';
   });
   document.getElementById('botenLijst').innerHTML = h;
   document.getElementById('botenSluit').style.display = auto ? 'none' : '';
@@ -2247,9 +2252,12 @@ function botenRender(autoOpen){
   bar.style.display = 'flex';
   document.getElementById('botenNaam').textContent = botenData.eigen;
   var meer = (botenData.boten || []).length > 0;
-  document.getElementById('botenBtn').style.display = meer ? '' : 'none';
+  var btn = document.getElementById('botenBtn');
+  btn.style.display = meer ? '' : 'none';
+  btn.innerHTML = (botenData.via === 'boot' ? 'ANDERE COMPUTER' : 'ANDERE BOOT') + ' &#9662;';
   var gekozen = false; try{ gekozen = !!sessionStorage.getItem('bkos_gekozen'); }catch(e){}
-  if (autoOpen && meer && !gekozen) botenKies(true);
+  // Automatisch kiezen alleen via bkos.local of <scheepsnaam>.local; wie het IP-adres intypt wil al hierheen.
+  if (autoOpen && meer && !gekozen && botenData.via !== 'ip') botenKies(true);
 }
 function botenLaad(eerste){
   fetch('/boten').then(function(r){ return r.json(); }).then(function(d){ botenData = d; botenRender(eerste); }).catch(function(){});

@@ -7,6 +7,7 @@
 
 #include "webapp.h"
 #include "bkos_client.h"   // bkos_boten_aantal() — bootkeuze
+#include "bkos_net.h"      // net_modus, net_eigen_naam, NET_NAAM_LEN — bootkeuze
 #include "webapp_html.h"
 #include "webapp_haven_html.h"
 #include "webapp_scherm_js.h"   // BKOS-weergave: renderer van het boordcomputerscherm (gegenereerd)
@@ -334,17 +335,32 @@ void webapp_setup() {
         _http.send(200, "text/plain; charset=utf-8", s);
     });
 
-    // Bootkeuze (bkos.local): deze boot + de andere masters die in dezelfde haven te zien zijn
+    // Bootkeuze: via bkos.local alle computers in het netwerk, via <scheepsnaam>.local alleen de
+    // computers van die boot, via het IP-adres alle (zonder automatisch keuzevenster).
     _http.on("/boten", HTTP_GET, []() {
         bkos_spoor("http:/boten");
         String eigen = info_boot_naam();
         if (eigen.length() == 0) eigen = "BKOS";
-        String s = "{\"eigen\":\""; s += _wa_json_escape(eigen); s += "\",\"boten\":[";
-        int n = bkos_boten_aantal();
+        String host = _http.hostHeader(); host.toLowerCase();
+        int dp = host.indexOf(':'); if (dp >= 0) host = host.substring(0, dp);
+        char eigen_bid[32]; bkos_eigen_bid(eigen_bid, sizeof(eigen_bid));
+        String via = "ip";
+        if (host == "bkos.local") via = "bkos";
+        else if (eigen_bid[0] && host == String(eigen_bid) + ".local") via = "boot";
+        String s = "{\"eigen\":\""; s += _wa_json_escape(eigen);
+        s += "\",\"comp\":\""; s += _wa_json_escape(String(net_eigen_naam));
+        s += "\",\"master\":"; s += (net_modus == NET_MASTER || net_modus == NET_STANDALONE) ? "true" : "false";
+        s += ",\"via\":\""; s += via; s += "\",\"boten\":[";
+        int n = bkos_boten_aantal(), k = 0;
         for (int i = 0; i < n; i++) {
-            char naam[28], ip[20]; bkos_boot_info(i, naam, sizeof(naam), ip, sizeof(ip));
-            if (i) s += ',';
-            s += "{\"naam\":\""; s += _wa_json_escape(String(naam)); s += "\",\"ip\":\""; s += ip; s += "\"}";
+            char boot[28], comp[NET_NAAM_LEN], bid[32], ip[20]; bool master;
+            bkos_comp_info(i, boot, sizeof(boot), comp, sizeof(comp), bid, sizeof(bid), &master, ip, sizeof(ip));
+            if (via == "boot" && strcmp(bid, eigen_bid) != 0) continue;   // alleen computers van deze boot
+            if (k++) s += ',';
+            s += "{\"naam\":\""; s += _wa_json_escape(String(boot));
+            s += "\",\"comp\":\""; s += _wa_json_escape(String(comp));
+            s += "\",\"master\":"; s += master ? "true" : "false";
+            s += ",\"ip\":\""; s += ip; s += "\"}";
         }
         s += "]}";
         _http.send(200, "application/json", s);

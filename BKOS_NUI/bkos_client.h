@@ -36,7 +36,10 @@ void bkos_client_paneel_sturen();
 void bkos_diag_tekst(String& uit);   // /status: mDNS- en websocket-toestand
 int  bkos_boten_aantal();
 int  bkos_client_klanten();   // aantal verbonden webapp-clients (WebSocket) — slaap_loop() blijft dan wakker
-void bkos_boot_info(int i, char* naam, size_t naam_len, char* ip, size_t ip_len);
+// Computer i uit de mDNS-scan: scheepsnaam, computernaam, genormaliseerde scheepsnaam, master?, IP
+void bkos_comp_info(int i, char* boot, size_t boot_len, char* comp, size_t comp_len, char* bid, size_t bid_len,
+                    bool* master, char* ip, size_t ip_len);
+void bkos_eigen_bid(char* uit, size_t n);   // eigen scheepsnaam zoals in <naam>.local
 
 // BLE-client (ble_app.cpp)
 void bkos_ble_verbonden();

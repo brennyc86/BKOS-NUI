@@ -1186,68 +1186,162 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
     }
 }
 
-// Vaste naam voor de voorste boordcomputer: master/standalone meldt zich als "bkos.local" (de
-// eerste die het doet krijgt die naam; een tweede wijkt volgens de mDNS-regels uit en is dan nog
-// altijd via de bootkeuze bereikbaar). Een slave houdt zijn eigen naam, zodat hij bkos.local niet
-// kan inpikken.
+// ─── mDNS: bkos.local + <scheepsnaam>.local (0.2.261129.2) ────────────────────────────────────
+// Elke boordcomputer heeft een eigen, unieke hostnaam (bkos-<laatste 4 hex van het MAC>) en
+// adverteert _bkos._tcp met TXT: comp, boot, bid (genormaliseerde scheepsnaam), modus, id (MAC).
+// Alle computers (ook slaves) zoeken elke 30 s naar elkaar en passen DEZELFDE regel toe, zonder
+// onderling berichten uit te wisselen:
+//   rang = master/standalone vóór slave, daarna laagste id.
+//   - de beste computer van het hele netwerk publiceert "bkos.local" (extra, gedelegeerde hostnaam
+//     naar zijn eigen IP) en toont daar de keuze uit alle computers;
+//   - per scheepsnaam publiceert de beste computer van die boot "<scheepsnaam>.local" (kleine
+//     letters, alleen a-z/0-9) en toont daar de keuze uit de computers van die boot.
+// Opnemen van een naam pas als deze computer twee scans op rij de beste is (behalve bij de eerste
+// scan na het starten), loslaten meteen als er een betere te zien is: zo vechten twee computers die
+// elkaar één scan missen niet om de naam.
+#define BOTEN_MAX 12
+struct BkosComp { char boot[28]; char comp[NET_NAAM_LEN]; char bid[32]; char id[13]; uint8_t modus; uint32_t ip; };
+static BkosComp _boten[BOTEN_MAX];
+static BkosComp _scan[BOTEN_MAX];   // werklijst van de boten-taak (geen struct in een functiesignatuur: Arduino-prototypes)
+static int _scan_n = 0;
+static volatile int _boten_n = 0;
+static volatile bool _boten_bezig = false;
+static unsigned long _boten_ms = 0;
 static int _mdns_modus = -1;
 static uint32_t _mdns_ip = 0;   // STA-IP waarmee mDNS is gestart
+static char _mdns_host[24] = "";
+static char _mdns_bid[32] = "";    // scheepsnaam (genormaliseerd) waarmee mDNS is gestart
+static char _eigen_id[13] = "";
+static char _claim_bid[32] = "";    // scheepsnaam waarvoor nu <bid>.local gepubliceerd is ("" = geen)
+static bool _claim_bkos = false;
+static bool _beste_bkos_vorig = false, _beste_boot_vorig = false;
+static int  _scans_sinds_start = 0;
+
+// Scheepsnaam → mDNS-naam: kleine letters, alleen a-z en 0-9 (geen spaties/leestekens/accenten).
+static void _bkos_norm(const char* in, char* uit, size_t n) {
+    size_t o = 0;
+    for (; in && *in && o + 1 < n; in++) {
+        char c = *in;
+        if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) uit[o++] = c;
+    }
+    uit[o] = 0;
+    if (!strcmp(uit, "bkos")) uit[0] = 0;   // nooit bkos.local inpikken (bkos-xxxx kan niet: geen '-')
+}
+
+static void _eigen_id_maken() {
+    if (_eigen_id[0]) return;
+    uint64_t mac = ESP.getEfuseMac();
+    snprintf(_eigen_id, sizeof(_eigen_id), "%012llx", (unsigned long long)mac);
+}
+
+static bool _is_master(int modus) { return modus == NET_MASTER || modus == NET_STANDALONE; }
+// true als (ma, ida) beter is dan (mb, idb)
+static bool _beter(int ma, const char* ida, int mb, const char* idb) {
+    bool a = _is_master(ma), b = _is_master(mb);
+    if (a != b) return a;
+    return strcmp(ida, idb) < 0;
+}
+
+static bool _delegeer(const char* naam) {
+    mdns_ip_addr_t a; memset(&a, 0, sizeof(a));
+    a.addr.type = ESP_IPADDR_TYPE_V4;
+    a.addr.u_addr.ip4.addr = (uint32_t)WiFi.localIP();
+    a.next = nullptr;
+    return mdns_delegate_hostname_add(naam, &a) == ESP_OK;
+}
+
+static void _txt_rol() {
+    String r = _claim_bkos ? "bkos" : "";
+    if (_claim_bid[0]) { if (r.length()) r += ","; r += _claim_bid; }
+    MDNS.addServiceTxt("bkos", "tcp", "rol", r.length() ? r.c_str() : "-");
+}
+
 static void _mdns_start() {
     if (_mdns_gestart) { MDNS.end(); _mdns_gestart = false; }
-    String hostnaam = String(net_eigen_naam);
-    if (net_modus == NET_MASTER || net_modus == NET_STANDALONE) {
-        hostnaam = "bkos";
-    } else {
-        hostnaam.toLowerCase();
-        for (int i = 0; i < (int)hostnaam.length(); i++) {
-            char c = hostnaam[i];
-            if (!isAlphaNumeric(c) && c != '-') hostnaam[i] = '-';
-        }
-        while (hostnaam.length() > 0 && hostnaam[0] == '-') hostnaam = hostnaam.substring(1);
-        while (hostnaam.length() > 0 && hostnaam[hostnaam.length()-1] == '-')
-            hostnaam = hostnaam.substring(0, hostnaam.length()-1);
-        if (hostnaam.isEmpty()) hostnaam = "bkos-nui";
-    }
-
-    if (!MDNS.begin(hostnaam.c_str())) return;
+    _claim_bkos = false; _claim_bid[0] = 0; _beste_bkos_vorig = _beste_boot_vorig = false; _scans_sinds_start = 0;
+    _boten_ms = 0;   // meteen na het (her)starten een scan, zodat de namen snel beschikbaar zijn
+    _eigen_id_maken();
+    snprintf(_mdns_host, sizeof(_mdns_host), "bkos-%s", _eigen_id + 8);
+    if (!MDNS.begin(_mdns_host)) return;
+    char bid[32]; _bkos_norm(info_boot_naam(), bid, sizeof(bid));
+    strncpy(_mdns_bid, bid, sizeof(_mdns_bid) - 1); _mdns_bid[sizeof(_mdns_bid) - 1] = 0;
     MDNS.addService("bkos", "tcp", BKOS_WS_POORT);
     MDNS.addServiceTxt("bkos", "tcp", "comp", String(net_eigen_naam).c_str());
     MDNS.addServiceTxt("bkos", "tcp", "boot", info_boot_naam());
+    MDNS.addServiceTxt("bkos", "tcp", "bid", bid);
     MDNS.addServiceTxt("bkos", "tcp", "modus", String(net_modus).c_str());
+    MDNS.addServiceTxt("bkos", "tcp", "id", _eigen_id);
+    MDNS.addServiceTxt("bkos", "tcp", "rol", "-");
     MDNS.addService("http", "tcp", 80);   // webapp
     _mdns_gestart = true;
     _mdns_modus = net_modus;
     _mdns_ip = (uint32_t)WiFi.localIP();
 }
 
-// ─── Andere boten in dezelfde haven (bootkeuze in de webapp) ──────────────────────────────────
-// Elke master zoekt met mDNS naar andere masters/standalone-units en houdt de lijst bij. Het zoeken
-// duurt enkele seconden, dus in een eigen kleine taak (nooit in de GUI- of netwerklus).
-#define BOTEN_MAX 8
-static char     _boten_naam[BOTEN_MAX][28];
-static uint32_t _boten_ip[BOTEN_MAX];
-static volatile int _boten_n = 0;
-static volatile bool _boten_bezig = false;
-static unsigned long _boten_ms = 0;
+// Draait in de "boten"-taak (na de scan): bepaalt of deze computer bkos.local / <bid>.local host.
+static void _verkiezing() {
+    const BkosComp* lijst = _scan; int n = _scan_n;
+    char bid[32]; _bkos_norm(info_boot_naam(), bid, sizeof(bid));
+    bool beste_bkos = true, beste_boot = bid[0] != 0;
+    for (int i = 0; i < n; i++) {
+        if (_beter(lijst[i].modus, lijst[i].id, net_modus, _eigen_id)) {
+            beste_bkos = false;
+            if (bid[0] && !strcmp(lijst[i].bid, bid)) beste_boot = false;
+        }
+    }
+    bool eerste = (++_scans_sinds_start == 1);
+    bool gewijzigd = false;
+
+    bool wil_bkos = beste_bkos && (eerste || _beste_bkos_vorig || _claim_bkos);
+    if (wil_bkos && !_claim_bkos) { if (_delegeer("bkos")) { _claim_bkos = true; gewijzigd = true; logboek_log("mDNS: host nu bkos.local"); } }
+    else if (!beste_bkos && _claim_bkos) { mdns_delegate_hostname_remove("bkos"); _claim_bkos = false; gewijzigd = true; logboek_log("mDNS: bkos.local losgelaten (betere computer gezien)"); }
+
+    bool claim_klopt = _claim_bid[0] && !strcmp(_claim_bid, bid);
+    if (_claim_bid[0] && (!beste_boot || !claim_klopt)) {   // losgelaten of scheepsnaam gewijzigd
+        mdns_delegate_hostname_remove(_claim_bid); logboek_log("mDNS: %s.local losgelaten", _claim_bid);
+        _claim_bid[0] = 0; claim_klopt = false; gewijzigd = true;
+    }
+    bool wil_boot = beste_boot && (eerste || _beste_boot_vorig || claim_klopt);
+    if (wil_boot && !claim_klopt) {
+        if (_delegeer(bid)) { strncpy(_claim_bid, bid, sizeof(_claim_bid) - 1); _claim_bid[sizeof(_claim_bid) - 1] = 0; gewijzigd = true; logboek_log("mDNS: host nu %s.local", bid); }
+    }
+    _beste_bkos_vorig = beste_bkos; _beste_boot_vorig = beste_boot;
+    if (gewijzigd) _txt_rol();
+}
 
 static void _boten_taak(void*) {
-    char naam[BOTEN_MAX][28]; uint32_t ip[BOTEN_MAX]; int t = 0;
+    BkosComp* lijst = _scan;
+    int t = 0;
     int n = MDNS.queryService("bkos", "tcp");
     uint32_t eigen = (uint32_t)WiFi.localIP();
     uint32_t eigen_ap = (uint32_t)WiFi.softAPIP();
     for (int i = 0; i < n && t < BOTEN_MAX; i++) {
-        String modus = MDNS.txt(i, "modus");
-        if (modus.toInt() != NET_MASTER && modus.toInt() != NET_STANDALONE) continue;   // slaves tellen niet mee
         uint32_t a = (uint32_t)MDNS.IP(i);
-        if (a == 0 || a == eigen || a == eigen_ap) continue;
-        bool dubbel = false; for (int j = 0; j < t; j++) if (ip[j] == a) dubbel = true;
+        String id = MDNS.txt(i, "id");
+        if (a == 0 || a == eigen || a == eigen_ap || id == _eigen_id) continue;
+        bool dubbel = false; for (int j = 0; j < t; j++) if (lijst[j].ip == a) dubbel = true;
         if (dubbel) continue;
-        String b = MDNS.txt(i, "boot"); if (b.length() == 0) b = MDNS.txt(i, "comp");
-        if (b.length() == 0) b = "BKOS";
-        strncpy(naam[t], b.c_str(), sizeof(naam[t]) - 1); naam[t][sizeof(naam[t]) - 1] = 0;
-        ip[t++] = a;
+        BkosComp& c = lijst[t];
+        memset(&c, 0, sizeof(c));
+        String b = MDNS.txt(i, "boot");
+        String comp = MDNS.txt(i, "comp");
+        strncpy(c.boot, b.length() ? b.c_str() : "BKOS", sizeof(c.boot) - 1);
+        strncpy(c.comp, comp.c_str(), sizeof(c.comp) - 1);
+        String bid = MDNS.txt(i, "bid");
+        if (bid.length()) strncpy(c.bid, bid.c_str(), sizeof(c.bid) - 1);
+        else _bkos_norm(b.c_str(), c.bid, sizeof(c.bid));   // oudere firmware zonder "bid"
+        // Oudere firmware zonder "id": rangschik achteraan binnen zijn rol (geen MAC bekend) —
+        // "~" sorteert na elk hex-cijfer, IP erachter maakt hem uniek.
+        if (id.length()) strncpy(c.id, id.c_str(), sizeof(c.id) - 1);
+        else snprintf(c.id, sizeof(c.id), "~%08lx", (unsigned long)a);
+        c.modus = (uint8_t)MDNS.txt(i, "modus").toInt();
+        c.ip = a;
+        t++;
     }
-    for (int i = 0; i < t; i++) { memcpy(_boten_naam[i], naam[i], sizeof(naam[i])); _boten_ip[i] = ip[i]; }
+    _scan_n = t;
+    _verkiezing();
+    for (int i = 0; i < t; i++) _boten[i] = lijst[i];
     _boten_n = t;
     _boten_bezig = false;
     vTaskDelete(nullptr);
@@ -1263,11 +1357,19 @@ static void _boten_ververs() {
 
 void bkos_diag_tekst(String& uit) {
     uit += "mDNS: "; uit += _mdns_gestart ? "aan" : "UIT";
-    uit += ", host "; uit += (_mdns_modus == NET_MASTER || _mdns_modus == NET_STANDALONE) ? "bkos.local" : "eigen naam";
+    uit += ", eigen naam "; uit += _mdns_host; uit += ".local";
+    uit += ", host ook: "; uit += _claim_bkos ? "bkos.local " : "";
+    if (_claim_bid[0]) { uit += _claim_bid; uit += ".local"; }
+    if (!_claim_bkos && !_claim_bid[0]) uit += "(niets, een andere computer gaat voor)";
     IPAddress mi(_mdns_ip); uit += ", gestart op IP "; uit += mi.toString(); uit += "\n";
     int n = 0; for (int i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX; i++) if (_ws_klanten[i]) n++;
     uit += "websocket: "; uit += _ws_gestart ? "draait" : "UIT"; uit += ", clients "; uit += n; uit += "\n";
-    uit += "andere boten gevonden: "; uit += _boten_n; uit += "\n";
+    uit += "andere computers gevonden: "; uit += _boten_n; uit += "\n";
+    for (int i = 0; i < _boten_n; i++) {
+        IPAddress a(_boten[i].ip);
+        uit += "  - "; uit += _boten[i].boot; uit += " / "; uit += _boten[i].comp;
+        uit += _is_master(_boten[i].modus) ? " (master) " : " (slave) "; uit += a.toString(); uit += "\n";
+    }
 }
 
 int bkos_client_klanten() {
@@ -1276,12 +1378,18 @@ int bkos_client_klanten() {
 }
 
 int bkos_boten_aantal() { return WiFi.status() == WL_CONNECTED ? _boten_n : 0; }
-void bkos_boot_info(int i, char* naam, size_t naam_len, char* ip, size_t ip_len) {
-    if (i < 0 || i >= _boten_n) { if (naam_len) naam[0] = 0; if (ip_len) ip[0] = 0; return; }
-    strncpy(naam, _boten_naam[i], naam_len - 1); naam[naam_len - 1] = 0;
-    IPAddress a(_boten_ip[i]);
+void bkos_comp_info(int i, char* boot, size_t boot_len, char* comp, size_t comp_len, char* bid, size_t bid_len,
+                    bool* master, char* ip, size_t ip_len) {
+    if (i < 0 || i >= _boten_n) { if (boot_len) boot[0] = 0; if (comp_len) comp[0] = 0; if (bid_len) bid[0] = 0; if (ip_len) ip[0] = 0; *master = false; return; }
+    const BkosComp& c = _boten[i];
+    strncpy(boot, c.boot, boot_len - 1); boot[boot_len - 1] = 0;
+    strncpy(comp, c.comp, comp_len - 1); comp[comp_len - 1] = 0;
+    strncpy(bid, c.bid, bid_len - 1); bid[bid_len - 1] = 0;
+    *master = _is_master(c.modus);
+    IPAddress a(c.ip);
     snprintf(ip, ip_len, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
 }
+void bkos_eigen_bid(char* uit, size_t n) { _bkos_norm(info_boot_naam(), uit, n); }
 
 // ─── Setup: gebruik lambda zodat WStype_t NIET in standalone functie-handtekening staat ──
 
@@ -1411,7 +1519,8 @@ void bkos_client_loop() {
         // Hoogstens eens per 3 s en nooit terwijl de bootzoektaak mDNS gebruikt (anders wordt mDNS
         // onder die taak vandaan weggehaald), en een mislukte start wordt niet in elke ronde herhaald.
         static unsigned long mdns_poging_ms = 0;
-        bool mdns_nodig = !_mdns_gestart || _mdns_modus != net_modus ||
+        char bid_nu[32]; _bkos_norm(info_boot_naam(), bid_nu, sizeof(bid_nu));   // scheepsnaam gewijzigd -> TXT + <naam>.local opnieuw
+        bool mdns_nodig = !_mdns_gestart || _mdns_modus != net_modus || strcmp(bid_nu, _mdns_bid) != 0 ||
                           (WiFi.status() == WL_CONNECTED && _mdns_ip != (uint32_t)WiFi.localIP());
         if (mdns_nodig && !_boten_bezig && millis() - mdns_poging_ms > 3000UL) {
             mdns_poging_ms = millis();

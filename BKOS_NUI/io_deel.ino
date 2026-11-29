@@ -242,6 +242,7 @@ static void _lokaal_zet(int idx, uint8_t staat) {
 #define ZET_MAX_POG   8        // ~2 s
 struct ZetWacht { bool actief; uint8_t c, idx, staat, pog; uint32_t volgende; };
 static ZetWacht _zw[ZET_WACHT_N];
+static uint32_t _zet_opgegeven_ms = 0;   // laatste keer dat een schakelopdracht niet bevestigd werd (netwerksymbool oranje)
 
 static bool _is_aan(uint8_t o) { return o == IO_AAN || o == IO_INV_AAN; }
 
@@ -497,7 +498,6 @@ struct MeldComp {
     char     post_titel[MELD_POST_LEN];
 };
 static MeldComp _meld[IO_DEEL_MAX_COMP];
-static uint32_t _zet_opgegeven_ms = 0;   // laatste keer dat een schakelopdracht niet bevestigd werd
 
 #define MELD_LEN (4 + NET_NAAM_LEN + MELD_ALERT_LEN + MELD_POST_LEN)
 static void _meld_bouw(uint8_t* b) {

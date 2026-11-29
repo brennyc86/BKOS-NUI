@@ -40,6 +40,12 @@ struct IoDeelComp {
     char     namen[MAX_IO_KANALEN][IO_NAAM_LEN];
 };
 static IoDeelComp* _comp[IO_DEEL_MAX_COMP] = {nullptr};
+// Diagnose-tellers (per minuut gereset, zie _diag_loop)
+static uint32_t _dz_n = 0, _dz_herh = 0, _dz_ok = 0, _dz_opg = 0, _dz_lat_som = 0, _dz_lat_max = 0;   // eigen opdrachten naar een ander
+static uint32_t _dz_ontv = 0, _dz_eig_som = 0, _dz_eig_max = 0;   // opdrachten van een ander voor een eigen kanaal
+static uint32_t _dz_herbouw = 0, _dz_st_uit = 0, _dz_st_in = 0;
+static uint32_t _eigen_zet_ms = 0;   // eigenaar: tijdstip van de laatste ontvangen opdracht (tot de toestand eruit is)
+
 static volatile bool _herbouw_nodig = false;
 
 // Kopie-gebied: welk kanaal van welke computer staat op io_ext_basis + j
@@ -250,11 +256,6 @@ static void _lokaal_zet(int idx, uint8_t staat) {
 #define ZET_MAX_POG   8        // ~2 s
 struct ZetWacht { bool actief; uint8_t c, idx, staat, pog; uint32_t volgende; uint32_t t0; };
 static ZetWacht _zw[ZET_WACHT_N];
-// Diagnose-tellers (per minuut gereset, zie _diag_loop)
-static uint32_t _dz_n = 0, _dz_herh = 0, _dz_ok = 0, _dz_opg = 0, _dz_lat_som = 0, _dz_lat_max = 0;   // eigen opdrachten naar een ander
-static uint32_t _dz_ontv = 0, _dz_eig_som = 0, _dz_eig_max = 0;   // opdrachten van een ander voor een eigen kanaal
-static uint32_t _dz_herbouw = 0, _dz_st_uit = 0, _dz_st_in = 0;
-static uint32_t _eigen_zet_ms = 0;   // eigenaar: tijdstip van de laatste ontvangen opdracht (tot de toestand eruit is)
 static uint32_t _zet_opgegeven_ms = 0;   // laatste keer dat een schakelopdracht niet bevestigd werd (netwerksymbool oranje)
 
 static bool _is_aan(uint8_t o) { return o == IO_AAN || o == IO_INV_AAN; }

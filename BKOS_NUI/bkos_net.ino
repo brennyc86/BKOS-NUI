@@ -1397,6 +1397,9 @@ void net_app_lijst_sturen() {
 }
 
 // ─── Setup / loop ─────────────────────────────────────────────────────────────
+#if PLATFORM_ESP32
+static TaskHandle_t _net_taak_h = nullptr;
+#endif
 void net_setup() {
     SPIFFS_BEGIN();
     net_laden();
@@ -1406,9 +1409,24 @@ void net_setup() {
     }
     if (net_modus == NET_MASTER) net_app_router_start();
     // ESP-NOW init volgt bij eerste net_loop() aanroep (WiFi radio moet al actief zijn)
+#if PLATFORM_ESP32
+    // 0.2.261129.14: eigen netwerktaak. NETDIAG (slave, .11) liet zien dat de hoofdlus (loopTask, prio 1)
+    // elke minuut 530-690 ms stilstond: de GUI-taak (prio 4, zelfde kern) tekent het hele scherm opnieuw
+    // en verdringt hem zolang — juist na een lampwijziging (scherm_bouwen). ESP-NOW-berichten bleven zo
+    // lang liggen. Deze taak zit op DEZELFDE kern 1 (dus nooit echt gelijktijdig met de GUI, zoals
+    // voorheen) maar net boven de GUI-prioriteit, en geeft na elke ronde 4 ms terug.
+    if (!_net_taak_h)
+        xTaskCreatePinnedToCore([](void*) {
+            for (;;) { net_loop(); vTaskDelay(pdMS_TO_TICKS(4)); }
+        }, "net", 8192, nullptr, 5, &_net_taak_h, 1);
+#endif
 }
 
 void net_loop() {
+#if PLATFORM_ESP32
+    // Alleen vanuit de netwerktaak (hw_loop en het slaapvenster roepen hem ook nog aan: dan niets doen)
+    if (_net_taak_h && xTaskGetCurrentTaskHandle() != _net_taak_h) return;
+#endif
     if (net_modus == NET_STANDALONE) return;
 
 #if PLATFORM_ESP32

@@ -420,7 +420,7 @@ static void _tk_tabel_vullen() {
     static const char* namen[] = { "loopTask", "gui_taak", "logboek", "bewaker", "ipc0", "ipc1", "wifi", "tiT",
                                    "esp_timer", "sys_evt", "io_taak", "arduino_events", "btController",
                                    "nimble_host", "vic_ble", "app_router", "ble_app", "brug_ble",
-                                   "haven_scan", "boten", "auto_stuur" };
+                                   "haven_scan", "boten", "auto_stuur", "net" };
     int n = 0;
     for (int c = 0; c < 2 && n < TK_TAB; c++) {
         _tk_tab_h[n] = (uint32_t)xTaskGetIdleTaskHandleForCPU(c);

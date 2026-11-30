@@ -5,6 +5,7 @@
 #include <Preferences.h>
 #include <esp_heap_caps.h>
 #include "online_ca.h"
+#include "mbedtls/platform.h"   // mbedtls_platform_set_calloc_free
 #include "bkos_client.h"
 #include "bkos_net.h"
 #include "logboek.h"
@@ -15,7 +16,7 @@
 
 #define ONLINE_HOST "bkos-relay.brennycc86.workers.dev"
 #define ONLINE_PAD  "/apparaat/verbind"
-#define ONLINE_RAM_MIN 60000      // intern vrij nodig om een verbinding op te bouwen
+#define ONLINE_RAM_MIN 25000      // intern vrij nodig om een verbinding op te bouwen (TLS-buffers zitten in PSRAM)
 
 bool online_aan = false;
 
@@ -30,6 +31,21 @@ static int   _slot_c[ONLINE_KLANTEN] = {0};          // relay-klantnummer per pl
 static QueueHandle_t _in_q = nullptr, _uit_q = nullptr;
 static uint32_t _weg = 0;                             // uitgaande berichten weggegooid (wachtrij vol)
 static const char* volatile _status = "UIT";   // altijd een vaste tekst (geen String: taak schrijft, GUI leest)
+static char _status_ram[40];
+
+// TLS-geheugen (0.2.261130.3): mbedTLS haalde op deze core alles uit het krappe interne geheugen
+// (CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC); een wss-verbinding kost dan ±40 KB intern en kwam niet tot stand
+// ("TE WEINIG GEHEUGEN"). Grote blokken (recordbuffers 16 KB, certificaten) nu uit PSRAM — hetzelfde als
+// IDF's eigen CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC — kleine blijven intern. Geldt voor alle TLS (ook OTA en
+// meldingen). Vrijgeven met free(): werkt voor beide geheugensoorten, dus omschakelen terwijl er al een
+// verbinding loopt is veilig.
+static void* _tls_calloc(size_t n, size_t grootte) {
+    size_t t = n * grootte;
+    void* p = (t >= 1024) ? heap_caps_calloc(n, grootte, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
+    if (!p) p = heap_caps_calloc(n, grootte, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!p) p = heap_caps_calloc(n, grootte, MALLOC_CAP_8BIT);
+    return p;
+}
 
 static char* _ps_kopie(const char* s, size_t n) {
     char* p = (char*)heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -92,8 +108,10 @@ static void _online_taak(void*) {
             continue;
         }
         if (!gestart) {
-            if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < ONLINE_RAM_MIN) {
-                _status = "TE WEINIG GEHEUGEN"; vTaskDelay(pdMS_TO_TICKS(5000)); continue;
+            size_t vrij = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+            if (vrij < ONLINE_RAM_MIN) {
+                snprintf(_status_ram, sizeof(_status_ram), "TE WEINIG GEHEUGEN: %u KB", (unsigned)(vrij / 1024));
+                _status = _status_ram; vTaskDelay(pdMS_TO_TICKS(5000)); continue;
             }
             char naam[48]; const char* bn = info_boot_naam();
             int k = 0;   // scheepsnaam %-gecodeerd (header mag alleen ASCII)
@@ -125,6 +143,7 @@ static void _online_taak(void*) {
 
 void online_setup() {
     if (_in_q) return;
+    if (psramFound()) mbedtls_platform_set_calloc_free(_tls_calloc, free);
     _laden();
     _in_q  = xQueueCreate(12, sizeof(char*));
     _uit_q = xQueueCreate(24, sizeof(char*));

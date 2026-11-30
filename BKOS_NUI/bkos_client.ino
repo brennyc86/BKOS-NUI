@@ -1250,6 +1250,18 @@ static char _claim_bid[32] = "";    // scheepsnaam waarvoor nu <bid>.local gepub
 static bool _claim_bkos = false;
 static bool _beste_bkos_vorig = false, _beste_boot_vorig = false;
 static int  _scans_sinds_start = 0;
+static int  _niet_beste_bkos = 0, _niet_beste_boot = 0;   // opeenvolgende scans waarin een ander beter is
+
+// 0.2.261130.9: mDNS veilig stoppen. Crashes in de mdns-taak (LoadProhibited, adres 0/3) bij MDNS.end()
+// terwijl er nog gedelegeerde namen (bkos/<boot>.local) actief waren of de bootzoektaak nog liep.
+// Eerst de zoektaak laten afronden (max 3 s), dan de gedelegeerde namen netjes weghalen, dan pas end().
+static void _mdns_stop_veilig() {
+    for (int i = 0; i < 30 && _boten_bezig; i++) delay(100);
+    if (_claim_bkos) { mdns_delegate_hostname_remove("bkos"); _claim_bkos = false; }
+    if (_claim_bid[0]) { mdns_delegate_hostname_remove(_claim_bid); _claim_bid[0] = 0; }
+    MDNS.end();
+    _mdns_gestart = false;
+}
 
 // Scheepsnaam → mDNS-naam: kleine letters, alleen a-z en 0-9 (geen spaties/leestekens/accenten).
 static void _bkos_norm(const char* in, char* uit, size_t n) {
@@ -1292,8 +1304,9 @@ static void _txt_rol() {
 }
 
 static void _mdns_start() {
-    if (_mdns_gestart) { MDNS.end(); _mdns_gestart = false; }
+    if (_mdns_gestart) _mdns_stop_veilig();
     _claim_bkos = false; _claim_bid[0] = 0; _beste_bkos_vorig = _beste_boot_vorig = false; _scans_sinds_start = 0;
+    _niet_beste_bkos = _niet_beste_boot = 0;
     _boten_ms = 0;   // meteen na het (her)starten een scan, zodat de namen snel beschikbaar zijn
     _eigen_id_maken();
     // Eigen naam: <boot>-<plek> (glory-salon.local) zodra beide bekend zijn, anders bkos-<MAC>
@@ -1330,6 +1343,12 @@ static void _verkiezing() {
     }
     bool eerste = (++_scans_sinds_start == 1);
     bool gewijzigd = false;
+    // .9: één gemiste scan (de master even niet gezien) liet de slave de namen pakken en daarna weer
+    // loslaten — elk toevoegen/verwijderen is een risicomoment voor de mdns-taak. Loslaten pas na 2 scans.
+    _niet_beste_bkos = beste_bkos ? 0 : _niet_beste_bkos + 1;
+    _niet_beste_boot = beste_boot ? 0 : _niet_beste_boot + 1;
+    if (!beste_bkos && _claim_bkos && _niet_beste_bkos < 2) beste_bkos = true;
+    if (!beste_boot && _claim_bid[0] && _niet_beste_boot < 2 && bid[0]) beste_boot = true;
 
     bool wil_bkos = beste_bkos && (eerste || _beste_bkos_vorig || _claim_bkos);
     if (wil_bkos && !_claim_bkos) { if (_delegeer("bkos")) { _claim_bkos = true; gewijzigd = true; logboek_log("mDNS: host nu bkos.local"); } }
@@ -1535,7 +1554,7 @@ void bkos_client_setup() {
 void bkos_client_stop() {
     if (!_ws_gestart) return;
     _ws.close();
-    if (_mdns_gestart) { MDNS.end(); _mdns_gestart = false; }
+    if (_mdns_gestart) _mdns_stop_veilig();
     _ws_gestart = false;
 }
 

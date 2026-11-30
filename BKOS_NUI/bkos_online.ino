@@ -148,7 +148,10 @@ static void _online_taak(void*) {
             }
             naam[k] = 0;
             snprintf(_hdr, sizeof(_hdr), "x-boot-id: %s\r\nx-boot-geheim: %s\r\nx-boot-naam: %s", _id, _geheim, naam);
-            ws->beginSslWithCA(ONLINE_HOST, 443, ONLINE_PAD, ONLINE_CA);
+            // .8: NIET beginSslWithCA(): die laat _client_cert/_client_key ongeïnitialiseerd (de constructor ook),
+            // en met "new" is dat heap-rommel → als clientcertificaat gebruikt: crash in de taak "online"
+            // (LoadProhibited, adres 0xa5a5a5a5 e.d.) of "VERBINDEN MISLUKT". Deze variant zet ze expliciet op NULL.
+            ws->beginSslWithClientKey(ONLINE_HOST, 443, ONLINE_PAD, ONLINE_CA, nullptr, nullptr);
             ws->setExtraHeaders(_hdr);
             ws->setReconnectInterval(15000);
             gestart = true;

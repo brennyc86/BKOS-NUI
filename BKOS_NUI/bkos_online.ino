@@ -23,6 +23,7 @@ bool online_aan = false;
 static char  _id[33] = "", _geheim[49] = "";
 static char  _hdr[200];
 static volatile bool _verbonden = false, _code_vraag = false;
+static volatile unsigned long _pong_ms = 0;   // laatste "pong" van de relay (half-dode verbinding herkennen)
 static volatile uint16_t _mislukt = 0;
 static char  _code[8] = "";
 static unsigned long _code_tot = 0;
@@ -93,7 +94,7 @@ static void _online_taak(void*) {
     unsigned long ping_ms = 0;
     ws->onEvent([](WStype_t type, uint8_t* data, size_t len) {
         if (type == WStype_CONNECTED) {
-            _verbonden = true; _mislukt = 0;
+            _verbonden = true; _mislukt = 0; _pong_ms = millis();
             logboek_log("online: verbonden | RAM %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
         } else if (type == WStype_DISCONNECTED) {
             if (_verbonden) logboek_log("online: verbinding weg");
@@ -102,7 +103,7 @@ static void _online_taak(void*) {
             char* p = _ps_kopie("X", 1);                    // alle app-klanten weg
             if (p && xQueueSend(_in_q, &p, 0) != pdTRUE) free(p);
         } else if (type == WStype_TEXT && len > 0 && len < 16000) {
-            if (len == 4 && memcmp(data, "pong", 4) == 0) return;
+            if (len == 4 && memcmp(data, "pong", 4) == 0) { _pong_ms = millis(); return; }
             char* p = _ps_kopie((const char*)data, len);
             if (p && xQueueSend(_in_q, &p, 0) != pdTRUE) free(p);
         }
@@ -162,6 +163,14 @@ static void _online_taak(void*) {
         }
         if (_verbonden && _code_vraag) { _code_vraag = false; ws->sendTXT("k", 1); }
         if (_verbonden && millis() - ping_ms > 30000UL) { ping_ms = millis(); ws->sendTXT("ping", 4); }
+        // .6: na een netwerkwissel kan de oude verbinding "half dood" blijven (relay denkt dat we online zijn,
+        // er komt niets meer aan). Drie pings zonder antwoord → opnieuw verbinden.
+        if (_verbonden && millis() - _pong_ms > 95000UL) {
+            logboek_log("online: geen antwoord van de relay, opnieuw verbinden");
+            ws->disconnect(); _verbonden = false;
+            char* x = _ps_kopie("X", 1);
+            if (x && xQueueSend(_in_q, &x, 0) != pdTRUE) free(x);
+        }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

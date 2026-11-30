@@ -1,5 +1,24 @@
 #include "lettertype.h"   // LETTERTYPE-rij in WEERGAVE & ENERGIE
 #include "bkos_online.h"  // ONLINE TOEGANG in TOEGANG
+#if PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD
+#include "qrcode.h"       // ESP-IDF esp_qrcode (libqrcode zit al in de core): QR-code voor het koppelen
+static int _qr_x, _qr_y, _qr_m;
+// QR-code linksboven op (x, y), m pixels per module, met een witte rand van 2 modules
+static void _qr_teken(const char* tekst, int x, int y, int m) {
+    _qr_x = x; _qr_y = y; _qr_m = m;
+    esp_qrcode_config_t cfg;
+    cfg.max_qrcode_version = 6;
+    cfg.qrcode_ecc_level   = ESP_QRCODE_ECC_LOW;
+    cfg.display_func = [](esp_qrcode_handle_t q) {
+        int n = esp_qrcode_get_size(q), mm = _qr_m;
+        tft.fillRect(_qr_x, _qr_y, (n + 4) * mm, (n + 4) * mm, C_WHITE);
+        for (int yy = 0; yy < n; yy++)
+            for (int xx = 0; xx < n; xx++)
+                if (esp_qrcode_get_module(q, xx, yy)) tft.fillRect(_qr_x + (xx + 2) * mm, _qr_y + (yy + 2) * mm, mm, mm, C_BLACK);
+    };
+    esp_qrcode_generate(&cfg, tekst);
+}
+#endif
 #include "screen_config.h"
 #include "boot_modellen.h"
 #include "nav_bar.h"
@@ -2528,16 +2547,22 @@ static void cfg_toegang_teken() {
         const char* code = online_koppelcode();
         int ty = y0 + 202;
         if (code[0] && ontg) {
-            tft.fillRoundRect(10, ty, TFT_W - 20, 96, 8, C_SURFACE);
+            const int bh = 158;   // QR (versie 4, 33+4 modules x 4 px = 148 px) past erin
+            tft.fillRoundRect(10, ty, TFT_W - 20, bh, 8, C_SURFACE);
             tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
-            tft.setCursor(22, ty + 10); TFT_BASIS(tft.print("KOPPELCODE (open de app, log in met Google en vul deze code in):"));
+            tft.setCursor(22, ty + 12); TFT_BASIS(tft.print("SCAN DE QR-CODE MET JE TELEFOON en log in met Google."));
+            tft.setCursor(22, ty + 26); TFT_BASIS(tft.print("Of open BKOS Brug (brennyc86.github.io/BKOS-NUI/app) en vul deze code in:"));
             tft.setTextSize(4); tft.setTextColor(C_CYAN);
-            tft.setCursor(22, ty + 30); tft.print(code);
+            tft.setCursor(22, ty + 48); tft.print(code);
             tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
-            char r[96]; snprintf(r, sizeof(r), "brennyc86.github.io/BKOS-NUI/app   -   nog %d min geldig   -   %d account(s) gekoppeld",
+            char r[80]; snprintf(r, sizeof(r), "Nog %d min geldig   -   %d account(s) gekoppeld",
                                  (online_code_rest_s() + 59) / 60, online_leden());
-            tft.setCursor(22, ty + 74); tft.print(r);
-            ty += 104;
+            tft.setCursor(22, ty + 96); tft.print(r);
+#if PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD
+            char url[80]; snprintf(url, sizeof(url), "https://brennyc86.github.io/BKOS-NUI/app/?code=%s", code);
+            _qr_teken(url, TFT_W - 20 - 152, ty + 5, 4);
+#endif
+            ty += bh + 8;
         }
         tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
         tft.setCursor(14, ty + 4); tft.print("Gastcodes en berichtlimiet stel je in via de webapp. ONLINE TOEGANG werkt alleen op de master.");

@@ -25,7 +25,7 @@ if oud not in html:
     sys.exit("connect() in webapp_html.h is gewijzigd: pas tools/maak_app.py aan")
 html = html.replace(oud, nieuw, 1)
 
-html = html.replace("<title>BKOS Afstandsbediening</title>", "<title>BKOS</title>", 1)
+html = html.replace("<title>BKOS Afstandsbediening</title>", "<title>BKOS Brug</title>", 1)
 
 # 2. BKOS-weergave zit in de app zelf (geen /bkos_scherm.js van de boordcomputer): via internet gaat er
 #    alleen functionele data over de lijn, de hele GUI staat op github.io. Lettertypen: app/fonts/<nr>.bin
@@ -82,7 +82,7 @@ css = r"""
 overlay = r"""
 <div id="bkosBanner"></div>
 <div id="bkosStart"><div class="kaart">
-  <h1>BKOS</h1>
+  <h1>BKOS Brug</h1>
   <p id="bkosSub">Je boordcomputers. Tik op een tegel om te verbinden.</p>
   <div id="bkosOnline">
     <h2>&#127760; Via internet</h2>
@@ -162,12 +162,19 @@ js = r"""
   // Zelfde gedrag als een WebSocket naar de boordcomputer zelf; relay-statusberichten worden hier afgevangen.
   function RelaySocket(boot){
     var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null;
-    var w=null, dicht=false;
+    var w=null, dicht=false, geopend=false, gegevens=false;
     s.send=function(t){ if(w&&w.readyState===1) w.send(t); };
     s.close=function(){ dicht=true; if(w) try{w.close();}catch(e){} };
-    fbAuth.currentUser.getIdToken().then(function(tok){
+    melding('Verbinden met '+(boot.naam||'de boot')+' via internet…');
+    fbAuth.currentUser.getIdToken(true).then(function(tok){
       if(dicht) return;
       w=new WebSocket(RELAY.replace('https','wss')+'/verbind?boot='+encodeURIComponent(boot.id)+'&token='+encodeURIComponent(tok));
+      w.onopen=function(){ geopend=true; };
+      // Komt er na "online" binnen 15 s niets van de boordcomputer, dan hangt zijn verbinding (bv. net van netwerk gewisseld)
+      setTimeout(function(){ if(!dicht && geopend && !gegevens){
+        BKOS_UI.terug();
+        melding((boot.naam||'De boot')+' reageert niet via internet. Staat ONLINE TOEGANG op de boordcomputer op VERBONDEN? Na een netwerkwissel kan dat tot 2 minuten duren.');
+      } }, 15000);
       w.onmessage=function(ev){
         if(typeof ev.data==='string' && ev.data.indexOf('{"t":"relay"')===0){
           try{ var r=JSON.parse(ev.data);
@@ -176,9 +183,13 @@ js = r"""
           }catch(e){}
           return;
         }
+        if(!gegevens){ gegevens=true; melding(''); }
         if(s.onmessage) s.onmessage(ev);
       };
-      w.onclose=function(){ s.readyState=3; if(s.onclose) s.onclose({}); };
+      w.onclose=function(ev){
+        if(!geopend && !dicht) melding('Geen verbinding met de BKOS-server: '+(navigator.onLine?'geen toegang tot deze boot of inloggen verlopen (log opnieuw in).':'geen internet.'));
+        s.readyState=3; if(s.onclose) s.onclose({});
+      };
       w.onerror=function(e){ if(s.onerror) s.onerror(e); };
     }).catch(function(e){ s.readyState=3; melding('Inloggen verlopen: log opnieuw in.'); if(s.onclose) s.onclose({}); });
   }

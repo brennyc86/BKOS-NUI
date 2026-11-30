@@ -2551,7 +2551,7 @@ static void cfg_toegang_teken() {
             tft.fillRoundRect(10, ty, TFT_W - 20, bh, 8, C_SURFACE);
             tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
             tft.setCursor(22, ty + 12); TFT_BASIS(tft.print("SCAN DE QR-CODE MET JE TELEFOON en log in met Google."));
-            tft.setCursor(22, ty + 26); TFT_BASIS(tft.print("Of open BKOS Brug (brennyc86.github.io/BKOS-NUI/app) en vul deze code in:"));
+            tft.setCursor(22, ty + 26); TFT_BASIS(tft.print("Of open BKOS Brug (brennyc86.github.io/bkos) en vul deze code in:"));
             tft.setTextSize(4); tft.setTextColor(C_CYAN);
             tft.setCursor(22, ty + 48); tft.print(code);
             tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
@@ -2559,7 +2559,7 @@ static void cfg_toegang_teken() {
                                  (online_code_rest_s() + 59) / 60, online_leden());
             tft.setCursor(22, ty + 96); tft.print(r);
 #if PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD
-            char url[80]; snprintf(url, sizeof(url), "https://brennyc86.github.io/BKOS-NUI/app/?code=%s", code);
+            char url[80]; snprintf(url, sizeof(url), "https://brennyc86.github.io/bkos/?code=%s", code);
             _qr_teken(url, TFT_W - 20 - 152, ty + 5, 4);
 #endif
             ty += bh + 8;

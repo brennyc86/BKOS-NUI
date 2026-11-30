@@ -37,22 +37,33 @@ async function sleutels() {
   return _jwk;
 }
 const b64url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+let laatsteReden = '';
 async function gebruiker(token) {
-  if (!token) return null;
+  laatsteReden = '';
+  const weg = (r) => { laatsteReden = r; return null; };
+  if (!token) return weg('geen token');
   const delen = token.split('.');
-  if (delen.length !== 3) return null;
+  if (delen.length !== 3) return weg('token heeft ' + delen.length + ' delen');
   let kop, inh;
   try { kop = JSON.parse(new TextDecoder().decode(b64url(delen[0]))); inh = JSON.parse(new TextDecoder().decode(b64url(delen[1]))); }
-  catch { return null; }
-  if (kop.alg !== 'RS256') return null;
-  const jwk = (await sleutels()).find(k => k.kid === kop.kid);
-  if (!jwk) return null;
+  catch (e) { return weg('token onleesbaar: ' + e.message); }
+  if (kop.alg !== 'RS256') return weg('alg ' + kop.alg);
+  let jwk = (await sleutels()).find(k => k.kid === kop.kid);
+  if (!jwk) { _jwkTot = 0; jwk = (await sleutels()).find(k => k.kid === kop.kid); }   // sleutelwissel bij Google
+  if (!jwk) return weg('onbekende sleutel ' + kop.kid);
   const sleutel = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
   const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', sleutel, b64url(delen[2]), new TextEncoder().encode(delen[0] + '.' + delen[1]));
   const nu = Date.now() / 1000;
-  if (!ok || inh.aud !== FIREBASE_PROJECT || inh.iss !== 'https://securetoken.google.com/' + FIREBASE_PROJECT ||
-      !(inh.exp > nu) || !(inh.iat <= nu + 300) || !inh.sub) return null;
+  if (!ok) return weg('handtekening ongeldig');
+  if (inh.aud !== FIREBASE_PROJECT) return weg('aud ' + inh.aud);
+  if (inh.iss !== 'https://securetoken.google.com/' + FIREBASE_PROJECT) return weg('iss ' + inh.iss);
+  if (!(inh.exp > nu)) return weg('verlopen sinds ' + Math.round(nu - inh.exp) + ' s');
+  if (!(inh.iat <= nu + 300)) return weg('iat in de toekomst');
+  if (!inh.sub) return weg('geen sub');
   return { uid: inh.sub, email: inh.email || '', naam: inh.name || inh.email || '' };
+}
+async function logFout(env, pad, reden, info) {
+  try { await env.DB.prepare('INSERT INTO fouten (t, pad, reden, info) VALUES (?,?,?,?)').bind(Date.now(), pad, String(reden).slice(0, 200), String(info || '').slice(0, 200)).run(); } catch {}
 }
 const bearer = (req) => (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
 
@@ -114,16 +125,19 @@ export default {
     // ── App (Google) ──
     if (pad === '/koppel' && req.method === 'POST') {
       const g = await gebruiker(bearer(req));
-      if (!g) return json({ ok: false, fout: 'niet ingelogd' }, 401);
+      if (!g) { await logFout(env, '/koppel', laatsteReden); return json({ ok: false, fout: 'niet ingelogd (' + laatsteReden + ')' }, 401); }
       const uur = Date.now() - 3600000;
       await env.DB.prepare('DELETE FROM pogingen WHERE t < ?').bind(uur).run();
       const p = await env.DB.prepare('SELECT COUNT(*) AS n FROM pogingen WHERE uid = ?').bind(g.uid).first();
-      if (p && p.n >= 10) return json({ ok: false, fout: 'te veel pogingen, probeer het over een uur opnieuw' }, 429);
-      await env.DB.prepare('INSERT INTO pogingen (uid, t) VALUES (?,?)').bind(g.uid, Date.now()).run();
+      if (p && p.n >= 10) return json({ ok: false, fout: 'te veel foute codes, probeer het over een uur opnieuw' }, 429);
       const b = await req.json().catch(() => ({}));
       const code = String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       const rij = await env.DB.prepare('SELECT boot FROM codes WHERE code = ? AND tot > ?').bind(code, Date.now()).first();
-      if (!rij) return json({ ok: false, fout: 'code onbekend of verlopen' }, 404);
+      if (!rij) {
+        // Al gekoppeld aan een boot en code verlopen (bv. de QR-code nog eens gescand): geen fout, gewoon doorgaan
+        await env.DB.prepare('INSERT INTO pogingen (uid, t) VALUES (?,?)').bind(g.uid, Date.now()).run();   // alleen foute codes tellen
+        return json({ ok: false, fout: 'code onbekend of verlopen' }, 404);
+      }
       await env.DB.prepare('DELETE FROM codes WHERE code = ?').bind(code).run();
       // Eerste koppeling = eigenaar. Later toegevoegde accounts (zelfde boot, nieuwe code) ook eigenaar:
       // alleen wie fysiek aan boord de code op het scherm ziet, kan koppelen.
@@ -134,7 +148,7 @@ export default {
     }
     if (pad === '/boten') {
       const g = await gebruiker(bearer(req));
-      if (!g) return json({ ok: false, fout: 'niet ingelogd' }, 401);
+      if (!g) { await logFout(env, '/boten', laatsteReden); return json({ ok: false, fout: 'niet ingelogd (' + laatsteReden + ')' }, 401); }
       const r = await env.DB.prepare('SELECT b.id, b.naam, b.online, b.gezien, l.niveau FROM leden l JOIN boten b ON b.id = l.boot WHERE l.uid = ? ORDER BY b.naam')
         .bind(g.uid).all();
       return json({ ok: true, gebruiker: { email: g.email, naam: g.naam }, boten: r.results || [] });
@@ -146,13 +160,22 @@ export default {
       await env.DB.prepare('DELETE FROM leden WHERE boot = ? AND uid = ?').bind(String(b.boot || ''), g.uid).run();
       return json({ ok: true });
     }
-    if (pad === '/verbind') {
-      if (req.headers.get('Upgrade') !== 'websocket') return json({ fout: 'websocket verwacht' }, 426);
-      const g = await gebruiker(url.searchParams.get('token'));
-      if (!g) return new Response('niet ingelogd', { status: 401 });
+    if (pad === '/check') {   // app: vóór de WebSocket controleren, met een leesbare reden
+      const g = await gebruiker(bearer(req));
+      if (!g) { await logFout(env, '/check', laatsteReden); return json({ ok: false, fout: 'niet ingelogd (' + laatsteReden + ')' }, 401); }
       const boot = String(url.searchParams.get('boot') || '').toLowerCase();
       const lid = await env.DB.prepare('SELECT niveau FROM leden WHERE boot = ? AND uid = ?').bind(boot, g.uid).first();
-      if (!lid) return new Response('geen toegang', { status: 403 });
+      if (!lid) { await logFout(env, '/check', 'geen lid', g.email + ' ' + boot); return json({ ok: false, fout: 'dit Google-account (' + g.email + ') is niet aan deze boot gekoppeld' }, 403); }
+      const b = await env.DB.prepare('SELECT online FROM boten WHERE id = ?').bind(boot).first();
+      return json({ ok: true, niveau: lid.niveau, online: b ? b.online : 0 });
+    }
+    if (pad === '/verbind') {
+      if ((req.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') { await logFout(env, '/verbind', 'geen upgrade', req.headers.get('Upgrade')); return json({ fout: 'websocket verwacht' }, 426); }
+      const g = await gebruiker(url.searchParams.get('token'));
+      if (!g) { await logFout(env, '/verbind', laatsteReden, (url.searchParams.get('token') || '').length + ' tekens'); return new Response('niet ingelogd', { status: 401 }); }
+      const boot = String(url.searchParams.get('boot') || '').toLowerCase();
+      const lid = await env.DB.prepare('SELECT niveau FROM leden WHERE boot = ? AND uid = ?').bind(boot, g.uid).first();
+      if (!lid) { await logFout(env, '/verbind', 'geen lid', g.email + ' ' + boot); return new Response('geen toegang', { status: 403 }); }
       const stub = env.BOOT.get(env.BOOT.idFromName(boot));
       const h = new Headers(req.headers);
       h.set('x-rol', 'app'); h.set('x-boot', boot); h.set('x-niveau', lid.niveau); h.set('x-naam', encodeURIComponent(g.naam));

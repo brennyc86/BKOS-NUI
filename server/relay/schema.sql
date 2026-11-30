@@ -25,3 +25,6 @@ CREATE TABLE IF NOT EXISTS pogingen (   -- koppelpogingen per account (tegen rad
   t   INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS leden_uid ON leden(uid);
+CREATE TABLE IF NOT EXISTS fouten (   -- geweigerde app-verzoeken met reden (diagnose)
+  t INTEGER NOT NULL, pad TEXT, reden TEXT, info TEXT
+);

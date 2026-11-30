@@ -26,6 +26,7 @@ if oud not in html:
 html = html.replace(oud, nieuw, 1)
 
 html = html.replace("<title>BKOS Afstandsbediening</title>", "<title>BKOS Brug</title>", 1)
+STARTPAGINA = pathlib.Path("/mnt/claude-data/projecten/startpagina")   # repo brennyc86.github.io → /bkos
 
 # 2. BKOS-weergave zit in de app zelf (geen /bkos_scherm.js van de boordcomputer): via internet gaat er
 #    alleen functionele data over de lijn, de hele GUI staat op github.io. Lettertypen: app/fonts/<nr>.bin
@@ -166,8 +167,15 @@ js = r"""
     s.send=function(t){ if(w&&w.readyState===1) w.send(t); };
     s.close=function(){ dicht=true; if(w) try{w.close();}catch(e){} };
     melding('Verbinden met '+(boot.naam||'de boot')+' via internet…');
-    fbAuth.currentUser.getIdToken(true).then(function(tok){
+    var token=null;
+    fbAuth.currentUser.getIdToken().then(function(tok){
+      token=tok;
+      // Eerst controleren (gewone https-aanvraag): bij een weigering zie je de echte reden
+      return fetchEcht(RELAY+'/check?boot='+encodeURIComponent(boot.id),{headers:{'Authorization':'Bearer '+tok}}).then(function(r){ return r.json(); });
+    }).then(function(c){
       if(dicht) return;
+      if(!c||!c.ok){ throw new Error((c&&c.fout)||'controle mislukt'); }
+      var tok=token;
       w=new WebSocket(RELAY.replace('https','wss')+'/verbind?boot='+encodeURIComponent(boot.id)+'&token='+encodeURIComponent(tok));
       w.onopen=function(){ geopend=true; };
       // Komt er na "online" binnen 15 s niets van de boordcomputer, dan hangt zijn verbinding (bv. net van netwerk gewisseld)
@@ -191,7 +199,11 @@ js = r"""
         s.readyState=3; if(s.onclose) s.onclose({});
       };
       w.onerror=function(e){ if(s.onerror) s.onerror(e); };
-    }).catch(function(e){ s.readyState=3; melding('Inloggen verlopen: log opnieuw in.'); if(s.onclose) s.onclose({}); });
+    }).catch(function(e){
+      dicht=true; s.readyState=3;
+      BKOS_UI.terug();
+      melding('Verbinden lukt niet: '+((e&&e.message)||e));
+    });
   }
   function relayVraag(pad,body){
     return fbAuth.currentUser.getIdToken().then(function(tok){
@@ -207,8 +219,20 @@ js = r"""
     });
     $('bkosOnlineTegels').innerHTML=h;
   }
+  var autoGeprobeerd=false;
   function onlineLaad(){
-    relayVraag('/boten').then(function(d){ if(d&&d.ok){ onlineBoten=d.boten||[]; onlineTeken(); } }).catch(function(){});
+    relayVraag('/boten').then(function(d){
+      if(d&&d.ok){
+        onlineBoten=d.boten||[]; onlineTeken();
+        // Eenmaal gekoppeld: bij het openen van de app meteen naar de (laatst gebruikte) boot
+        if(!autoGeprobeerd && !online && !device){
+          autoGeprobeerd=true;
+          var laatste=''; try{ laatste=localStorage.getItem('bkos_app_laatste')||''; }catch(e){}
+          var kies=null; onlineBoten.forEach(function(b){ if(b.online && (b.id===laatste || onlineBoten.length===1)) kies=b; });
+          if(kies) BKOS_UI.openOnline(kies.id);
+        }
+      } else if(d&&d.fout) melding('Server: '+d.fout);
+    }).catch(function(){});
   }
   var fetchEcht=window.fetch.bind(window);
 
@@ -303,6 +327,7 @@ js = r"""
       var b=null; onlineBoten.forEach(function(x){ if(x.id===id) b=x; });
       if(!b) return;
       melding(''); device=null; info=null; online=b; fetchUit(); connect();
+      try{ localStorage.setItem('bkos_app_laatste',b.id); }catch(e){}
     },
     inloggen:function(){
       melding('');
@@ -368,3 +393,14 @@ html = re.sub(r"(<body[^>]*>)", lambda mo: mo.group(1) + overlay, html, count=1)
 (root / "app").mkdir(exist_ok=True)
 (root / "app" / "index.html").write_text(html, encoding="utf-8")
 print("app/index.html geschreven,", len(html), "bytes")
+
+# Zelfde app op brennyc86.github.io/bkos (map in de repo brennyc86.github.io), met de lettertypen erbij.
+# Committen en pushen gebeurt in die repo zelf.
+if STARTPAGINA.is_dir():
+    import shutil
+    doel = STARTPAGINA / "bkos"
+    (doel / "fonts").mkdir(parents=True, exist_ok=True)
+    (doel / "index.html").write_text(html, encoding="utf-8")
+    for f in (root / "app" / "fonts").glob("*.bin"):
+        shutil.copyfile(f, doel / "fonts" / f.name)
+    print("ook naar", doel)

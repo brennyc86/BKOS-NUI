@@ -486,7 +486,7 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
       <div id="instSubToegang" class="tabpane" style="display:none">
         <section>
           <h2>Inloggen met Google (via internet)</h2>
-          <p style="font-size:.78rem;color:var(--text-dim);margin-bottom:8px;">Koppel je Google-account aan deze boot. Daarna bedien je hem overal ter wereld via de BKOS-app (brennyc86.github.io/BKOS-NUI/app). Alleen op de master.</p>
+          <p style="font-size:.78rem;color:var(--text-dim);margin-bottom:8px;">Koppel je Google-account aan deze boot. Daarna bedien je hem overal ter wereld via de BKOS-app (brennyc86.github.io/bkos). Alleen op de master.</p>
           <div id="onlineStatus" style="font-size:.85rem;margin-bottom:8px;">&hellip;</div>
           <div class="grid2">
             <button class="mbtn" id="onlineAanBtn" onclick="onlineZet()">ONLINE TOEGANG</button>
@@ -2317,7 +2317,7 @@ function renderOnline(d){
   if (d.code) {
     c.style.display = 'block';
     document.getElementById('onlineCodeTxt').textContent = d.code;
-    document.getElementById('onlineCodeLink').href = 'https://brennyc86.github.io/BKOS-NUI/app/?code=' + encodeURIComponent(d.code);
+    document.getElementById('onlineCodeLink').href = 'https://brennyc86.github.io/bkos/?code=' + encodeURIComponent(d.code);
     document.getElementById('onlineCodeGeldig').textContent = 'Nog ' + Math.max(1, Math.ceil((d.s || 0) / 60)) + ' min geldig. Je kunt de code ook zelf invullen in de app.';
   } else c.style.display = 'none';
 }

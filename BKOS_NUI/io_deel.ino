@@ -806,9 +806,11 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
 
     case NET_MSG_DEEL_WIFI: {   // slave: onthoud op welk netwerk de master zit
         if (net_modus == NET_MASTER || len < 1) break;
-        char ssid[33]; int n = len < 32 ? len : 32;
-        memcpy(ssid, data, n); ssid[n] = 0;
-        wifi_master_ssid_zet(ssid);
+        char buf[70]; int n = len < (int)sizeof(buf) - 1 ? len : (int)sizeof(buf) - 1;   // "<netwerk>\n<hotspot>"
+        memcpy(buf, data, n); buf[n] = 0;
+        char* ap = strchr(buf, '\n');
+        if (ap) *ap++ = 0;
+        wifi_master_ssid_zet(buf, ap);
         break;
     }
 
@@ -949,7 +951,7 @@ void io_deel_loop() {
         {   // master al 2 min niet gehoord: zit hij op een ander wifi-netwerk dat we kennen? (hoogstens elke 5 min)
             static unsigned long volg_ms = 0;
             if (net_modus == NET_SLAVE && net_master_bekend() && net_master_stil_ms() > 120000UL &&
-                WiFi.status() == WL_CONNECTED && wifi_master_ssid()[0] && WiFi.SSID() != wifi_master_ssid() &&
+                WiFi.status() == WL_CONNECTED && (wifi_master_ssid()[0] || wifi_master_ap()[0]) && WiFi.SSID() != wifi_master_ssid() &&
                 (!volg_ms || nu - volg_ms > 300000UL)) {
                 volg_ms = nu;
                 wifi_naar_master_netwerk();
@@ -978,10 +980,18 @@ void io_deel_loop() {
     // 2 min niet hoort, kijkt (hoogstens elke 5 min) of hij naar dat netwerk kan overstappen.
     {
         static unsigned long wifi_ms = 0;
-        if (master && nu - wifi_ms >= 20000UL && WiFi.status() == WL_CONNECTED) {
+        if (master && nu - wifi_ms >= 20000UL) {
             wifi_ms = nu;
-            String ss = WiFi.SSID();
-            if (ss.length() && ss.length() <= 32) net_deel_naar_alle(NET_MSG_DEEL_WIFI, (const uint8_t*)ss.c_str(), ss.length(), -1);
+            String ss = WiFi.status() == WL_CONNECTED ? WiFi.SSID() : String("");
+            ss += '\n'; ss += wifi_hotspot_naam();
+            if (ss.length() > 1 && ss.length() <= 66) net_deel_naar_alle(NET_MSG_DEEL_WIFI, (const uint8_t*)ss.c_str(), ss.length(), -1);
+        }
+        // Slave op de hotspot van de master (geen internet): elke 10 min kijken of zijn netwerk binnen bereik is
+        static unsigned long terug_ms = 0;
+        if (!master && slave_ok && wifi_master_ap()[0] && WiFi.status() == WL_CONNECTED &&
+            WiFi.SSID() == wifi_master_ap() && wifi_master_ssid()[0] && nu - terug_ms > 600000UL) {
+            terug_ms = nu;
+            wifi_naar_master_netwerk();
         }
     }
     if (master && _upd_herhaal && (int32_t)(nu - _upd_volgende) >= 0) {

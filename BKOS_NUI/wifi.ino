@@ -230,7 +230,7 @@ static void _wifi_kies_sterkste_ap() {
 }
 
 // ─── Netwerkvoorkeur (0.2.261130.11) ─────────────────────────────────────────
-static char _wv_voorkeur[33] = "", _wv_master[33] = "";
+static char _wv_voorkeur[33] = "", _wv_master[33] = "", _wv_master_ap[33] = "";
 static bool _wv_geladen = false;
 static volatile bool _wv_naar_master = false;
 static void _wv_laad() {
@@ -239,18 +239,36 @@ static void _wv_laad() {
     Preferences p; p.begin("bkos_wifi", true);
     strncpy(_wv_voorkeur, p.getString("voorkeur", "").c_str(), sizeof(_wv_voorkeur) - 1);
     strncpy(_wv_master, p.getString("master", "").c_str(), sizeof(_wv_master) - 1);
+    strncpy(_wv_master_ap, p.getString("master_ap", "").c_str(), sizeof(_wv_master_ap) - 1);
     p.end();
 }
 static void _wv_bewaar(const char* sleutel, const char* waarde) {
     Preferences p; p.begin("bkos_wifi", false); p.putString(sleutel, waarde); p.end();
 }
-void wifi_master_ssid_zet(const char* ssid) {
+void wifi_master_ssid_zet(const char* ssid, const char* ap) {
     _wv_laad();
-    if (!ssid || !ssid[0] || !strcmp(ssid, _wv_master)) return;
-    strncpy(_wv_master, ssid, sizeof(_wv_master) - 1); _wv_master[sizeof(_wv_master) - 1] = 0;
-    _wv_bewaar("master", _wv_master);
-    logboek_log("WiFi: master zit op %s", _wv_master);
+    if (ssid && ssid[0] && strcmp(ssid, _wv_master)) {
+        strncpy(_wv_master, ssid, sizeof(_wv_master) - 1); _wv_master[sizeof(_wv_master) - 1] = 0;
+        _wv_bewaar("master", _wv_master);
+        logboek_log("WiFi: master zit op %s", _wv_master);
+    }
+    if (ap && ap[0] && strcmp(ap, _wv_master_ap)) {
+        strncpy(_wv_master_ap, ap, sizeof(_wv_master_ap) - 1); _wv_master_ap[sizeof(_wv_master_ap) - 1] = 0;
+        _wv_bewaar("master_ap", _wv_master_ap);
+        logboek_log("WiFi: hotspot van de master heet %s", _wv_master_ap);
+    }
 }
+// Nog nooit van de master gehoord (bv. meteen al op verschillende netwerken): zijn hotspot heet net als de
+// onze naar de scheepsnaam (wifi_hotspot_starten), dus die naam proberen.
+static const char* _wv_ap() {
+    _wv_laad();
+    if (_wv_master_ap[0]) return _wv_master_ap;
+    static char gok[33];
+    const char* bn = info_boot_naam();
+    snprintf(gok, sizeof(gok), "%s", (net_modus == NET_SLAVE && bn && bn[0]) ? bn : "");
+    return gok;
+}
+const char* wifi_master_ap() { return _wv_ap(); }
 const char* wifi_master_ssid() { _wv_laad(); return _wv_master; }
 void wifi_naar_master_netwerk() { _wv_naar_master = true; wifi_verbind_aanvragen(); }   // maakt de netwerktaak wakker
 
@@ -311,11 +329,26 @@ static void _wifi_verbinden_intern() {
             while (b >= 0 && sterkte[volg[b]] < sterkte[v]) { volg[b + 1] = volg[b]; b--; }
             volg[b + 1] = v;
         }
+        // Slave (0.2.261130.13): de hotspot van de master (open, zelfde kanaal → ESP-NOW werkt) komt na het
+        // zelf gekozen netwerk en het netwerk van de master, maar vóór de overige netwerken (bv. telefoonhotspot).
+        bool ap_zicht = false;
+        if (net_modus == NET_SLAVE && _wv_ap()[0])
+            for (int s = 0; s < n_zicht; s++) if (WiFi.SSID(s) == _wv_ap()) ap_zicht = true;
+        bool ap_gedaan = !ap_zicht;
+        auto ap_proberen = [&]() {
+            ap_gedaan = true;
+            logboek_log("WiFi: hotspot van de master (%s) voor ESP-NOW", _wv_ap());
+            WiFi.begin(_wv_ap());
+            for (int i = 0; i < 45 && WiFi.status() != WL_CONNECTED; i++) vTaskDelay(200 / portTICK_PERIOD_MS);
+        };
         for (int k = 0; k < nv && WiFi.status() != WL_CONNECTED; k++) {
+            if (!ap_gedaan && sterkte[volg[k]] < 1000) { ap_proberen(); if (WiFi.status() == WL_CONNECTED) break; }
+            if (!strcmp(wc[volg[k]].ssid, _wv_ap())) continue;   // al geprobeerd (open, zonder wachtwoord)
             WiFi.begin(wc[volg[k]].ssid, wc[volg[k]].pass);
             for (int i = 0; i < 45 && WiFi.status() != WL_CONNECTED; i++)
                 vTaskDelay(200 / portTICK_PERIOD_MS);
         }
+        if (!ap_gedaan && WiFi.status() != WL_CONNECTED) ap_proberen();
     }
     if (WiFi.status() == WL_CONNECTED) { WiFi.scanDelete(); wifi_verbonden = true; return; }
 
@@ -424,6 +457,7 @@ void wifi_hotspot_info(char* ssid_out, size_t ssid_len, char* wachtwoord_out, si
     if (wachtwoord_out && wachtwoord_len) { strncpy(wachtwoord_out, _hs_wachtwoord, wachtwoord_len - 1); wachtwoord_out[wachtwoord_len - 1] = '\0'; }
 }
 
+const char* wifi_hotspot_naam() { return wifi_hotspot_actief() ? _hs_ssid : ""; }
 void wifi_hotspot_starten() {
     if (_hs_actief) return;
     _hs_creds_genereren();
@@ -489,6 +523,7 @@ void     wifi_hotspot_info(char* ssid_out, size_t ssid_len, char* wachtwoord_out
     if (wachtwoord_out && wachtwoord_len) wachtwoord_out[0] = '\0';
 }
 void wifi_hotspot_starten() {}
+const char* wifi_hotspot_naam() { return ""; }
 void wifi_hotspot_stoppen() {}
 void wifi_hotspot_tick() {}
 bool wifi_mac_voor_ip(IPAddress ip, uint8_t mac_uit[6]) { return false; }
@@ -571,17 +606,21 @@ static void netwerk_taak(void* param) {
         if (_wv_naar_master) {   // slave hoort de master niet: zit die op een ander (bekend, zichtbaar) netwerk?
             _wv_naar_master = false;
             _wv_laad();
-            if (_wv_master[0] && WiFi.status() == WL_CONNECTED && WiFi.SSID() != _wv_master && !wifi_ota_modus) {
+            String nu_ssid = WiFi.SSID();
+            if ((_wv_master[0] || _wv_ap()[0]) && WiFi.status() == WL_CONNECTED && nu_ssid != _wv_master && !wifi_ota_modus) {
                 bool bekend = false; WifiCred wc[WIFI_MAX_CREDS]; int cnt = _wc_laad(wc);
-                for (int i = 0; i < cnt; i++) if (!strcmp(wc[i].ssid, _wv_master)) bekend = true;
-                bool zichtbaar = false;
-                if (bekend) {
-                    int ns = WiFi.scanNetworks(false, false);
-                    for (int s = 0; s < ns; s++) if (WiFi.SSID(s) == _wv_master) zichtbaar = true;
-                    WiFi.scanDelete();
+                for (int i = 0; i < cnt; i++) if (_wv_master[0] && !strcmp(wc[i].ssid, _wv_master)) bekend = true;
+                bool sta_zicht = false, ap_zicht = false;
+                int ns = WiFi.scanNetworks(false, false);
+                for (int s = 0; s < ns; s++) {
+                    if (bekend && WiFi.SSID(s) == _wv_master) sta_zicht = true;
+                    if (_wv_ap()[0] && WiFi.SSID(s) == _wv_ap()) ap_zicht = true;
                 }
-                if (bekend && zichtbaar) {
-                    logboek_log("WiFi: naar het netwerk van de master (%s) voor ESP-NOW", _wv_master);
+                WiFi.scanDelete();
+                bool op_ap = _wv_ap()[0] && nu_ssid == _wv_ap();
+                // Netwerk van de master (met internet) gaat voor; anders zijn hotspot (zonder internet)
+                if (sta_zicht || (ap_zicht && !op_ap)) {
+                    logboek_log("WiFi: naar %s van de master voor ESP-NOW", sta_zicht ? "het netwerk" : "de hotspot");
                     WiFi.disconnect(false); wifi_verbonden = false;
                     vTaskDelay(300 / portTICK_PERIOD_MS);
                     _wifi_verbinden_intern();

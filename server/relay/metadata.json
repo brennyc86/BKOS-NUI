@@ -1,3 +1,1 @@
-{"main_module":"worker.js","compatibility_date":"2025-11-01",
- "bindings":[{"type":"d1","name":"DB","id":"de0d039e-c8a1-4573-928f-8813c4845587"},{"type":"durable_object_namespace","name":"BOOT","class_name":"Boot"}],
- "migrations":{"new_tag":"v1","new_sqlite_classes":["Boot"]}}
+{"main_module": "worker.js", "compatibility_date": "2025-11-01", "bindings": [{"type": "d1", "name": "DB", "id": "de0d039e-c8a1-4573-928f-8813c4845587"}, {"type": "durable_object_namespace", "name": "BOOT", "class_name": "Boot"}]}

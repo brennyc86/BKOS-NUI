@@ -56,3 +56,41 @@ gaat dit standaard aan.
 - De webpagina toont bovenin de boot waarmee je verbonden bent en laat wisselen; via `bkos.local` verschijnt de
   keuze meteen als er meer dan een master is. Pincode en login zijn per boot (ander adres = andere opslag).
 - Foute pincodes: zie `BKOS_NUI/pin_bewaking.h` (3 fout = 5 min, dan verdubbeld; 30 fout = zwarte lijst).
+
+## Fase 3 (30 nov 2026): bediening via internet — Cloudflare-relay + Google-inlog
+
+Keuze Brendan: Cloudflare-relay (gratis, geen eigen server); MQTT later als losse extra (Home Assistant).
+
+### Onderdelen
+- **Worker `bkos-relay`** (Cloudflare, naast `bkos-meldingen`), code in `server/relay/`.
+  - **Durable Object per boot** (`Boot`, sleutel = boot-id): houdt de WebSocket van de boordcomputer en die
+    van de app(s) vast en geeft berichten door. WebSocket-hibernation, dus gratis-abonnement.
+  - **D1 `bkos-relay`**: boten (id, hash van het apparaatgeheim, naam), eigenaren (uid ↔ boot, niveau),
+    koppelcodes (code, boot, geldig tot).
+  - **Google-inlog controleren**: de app stuurt een Firebase-ID-token (project `brennycc86-apps`); de Worker
+    controleert de handtekening (RS256, publieke sleutels van Google), `aud`, `iss` en de vervaltijd. Geen
+    Firebase-server/Cloud Functions nodig.
+- **Firmware `bkos_online.ino`**: één uitgaande `wss`-verbinding (WebSocketsClient, links2004) naar
+  `/apparaat`, met boot-id + apparaatgeheim (eenmalig aangemaakt, NVS). Alleen als ONLINE TOEGANG aan staat.
+  Berichten van de relay: `{"c":<klant>,"m":<bericht>}` → precies als een WebSocket-klant van de lokale
+  webapp afgehandeld (virtueel klantnummer, zoals de BLE-klant); antwoorden/broadcasts gaan terug met `c`.
+  De relay meldt per klant het niveau (`eigenaar`/`gast`) op basis van de koppeling — geen pincode nodig
+  voor de eigenaar.
+- **App `app/index.html`**: knop "Inloggen met Google" (Firebase JS SDK), lijst "Mijn boten" met
+  online-status, kiezen → `RelaySocket` als `BKOS_TRANSPORT` (zelfde rol als `BleSocket`).
+
+### Koppelen ("inloggen op de boordcomputer met Google")
+Op het scherm zelf kan geen Google-inlogvenster (geen browser). Daarom koppelen met een code, zoals bij
+een tv: CONFIG → VERBINDINGEN → ONLINE TOEGANG → KOPPELEN toont een code van 6 tekens (10 min geldig).
+In de app (ingelogd met Google) die code invullen → dit Google-account is eigenaar van deze boot. De
+eigenaar kan later anderen uitnodigen (niveaus zoals lokaal: gast/logé/deler/eigenaar).
+De lokale webapp (op de boot) kan daarna ook "Inloggen met Google" aanbieden als er internet is.
+
+### Risico's
+- **Intern RAM**: TLS (mbedTLS) gebruikt op deze core alleen intern geheugen; een vaste `wss`-verbinding
+  kost ±35–45 KB zolang hij openstaat. Intern vrij is normaal ±70 KB (min. gezien 3,7 KB tijdens een
+  update). Daarom: alleen verbinden als ONLINE TOEGANG aan staat, verbinding los tijdens OTA/app-installatie,
+  en geheugen meten (NETDIAG) vóór dit standaard aan gaat.
+- **Veiligheid**: bediening van de boot via internet. Apparaatgeheim alleen als hash in D1; koppelcode
+  alleen op het scherm aan boord zichtbaar; elke app-verbinding met een geldig Google-token; de
+  boordcomputer vertrouwt alleen zijn eigen relay-verbinding.

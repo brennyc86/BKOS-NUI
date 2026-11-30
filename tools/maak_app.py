@@ -286,10 +286,15 @@ js = r"""
     var o=lsLees(); Object.keys(o).forEach(function(k){ bekend[k]=o[k]; });
     teken(); scanStart();
     setInterval(teken,5000);
+    // Link vanaf de boordcomputer: ...app/?code=XXXXXX → na inloggen met Google vanzelf koppelen
+    var linkCode=(new URLSearchParams(location.search).get('code')||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
+    if(linkCode){ try{ history.replaceState(null,'',location.pathname); }catch(e){} }
     if(window.firebase){
       firebase.initializeApp(FB); fbAuth=firebase.auth();
+      if(linkCode && $('bkosCode')){ $('bkosCode').value=linkCode; melding('Log in met Google om deze boot aan je account te koppelen.'); }
       fbAuth.onAuthStateChanged(function(u){
         $('bkosUit').style.display=u?'none':''; $('bkosIn').style.display=u?'':'none';
+        if(u && linkCode){ var c=linkCode; linkCode=''; $('bkosCode').value=c; BKOS_UI.koppel(); }
         if(u){ $('bkosWie').textContent='Ingelogd als '+(u.email||u.displayName||''); onlineLaad(); }
         else { onlineBoten=[]; onlineTeken(); }
       });

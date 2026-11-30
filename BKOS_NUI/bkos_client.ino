@@ -766,6 +766,21 @@ static String _victron_json() {
 }
 static int _ws_prev_scherm = -1, _ws_prev_cfg = -1;
 
+// ONLINE TOEGANG voor de webapp (alleen eigenaar): status + koppelcode
+static String _online_json() {
+    String s = F("{\"t\":\"online\",\"aan\":"); s += online_aan ? 1 : 0;
+    s += F(",\"st\":\""); s += online_status();
+    s += F("\",\"code\":\""); s += online_koppelcode();
+    s += F("\",\"s\":"); s += online_code_rest_s();
+    s += F(",\"leden\":"); s += online_leden(); s += '}';
+    return s;
+}
+static void _online_naar_eigenaren() {
+    String m = _online_json();
+    for (uint8_t i = 0; i < BKOS_KLANT_N; i++)
+        if (_ws_klanten[i] && _ws_niveau[i] >= NIVEAU_EIGENAAR && (i >= BKOS_BLE_NUM || _ws.clientIsConnected(i))) _tx(i, m);
+}
+
 // _verwerk_cmd: alleen Arduino-types in handtekening → prototype OK
 static void _verwerk_cmd(uint8_t num, const String& t) {
     {   // spoor: "ws:<type>"
@@ -805,6 +820,13 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
             }
             _tx(num, r);
         }
+        return;
+    }
+    if (t.indexOf(F("\"online_")) >= 0) {   // online_get / online_zet / online_koppel
+        if (_ws_niveau[num] < NIVEAU_EIGENAAR) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); return; }
+        if (t.indexOf(F("\"online_zet\"")) >= 0) online_zet(t.indexOf(F("\"aan\":1")) >= 0);
+        else if (t.indexOf(F("\"online_koppel\"")) >= 0) online_koppelcode_vragen();
+        String r = _online_json(); _tx(num, r);
         return;
     }
     if (t.indexOf(F("\"meteo_dag\"")) >= 0) {
@@ -1576,6 +1598,16 @@ void bkos_client_loop() {
         _boten_ververs();
     }
     if (!_ws_gestart && !ble_app_verbonden() && !_online_klanten()) return;
+
+    {   // ONLINE TOEGANG: nieuwe koppelcode of andere status → eigenaren in de webapp
+        static String vorig;
+        static unsigned long o_ms = 0;
+        if (millis() - o_ms >= 1000UL) {
+            o_ms = millis();
+            String nu = String(online_aan ? 1 : 0) + online_status() + online_koppelcode();
+            if (nu != vorig) { vorig = nu; _online_naar_eigenaren(); }
+        }
+    }
 
     int n = io_totaal();
     for (int i = 0; i < n && i < MAX_IO_KANALEN; i++) {

@@ -504,10 +504,15 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
     var o=lsLees(); Object.keys(o).forEach(function(k){ bekend[k]=o[k]; });
     teken(); scanStart();
     setInterval(teken,5000);
+    // Link vanaf de boordcomputer: ...app/?code=XXXXXX → na inloggen met Google vanzelf koppelen
+    var linkCode=(new URLSearchParams(location.search).get('code')||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
+    if(linkCode){ try{ history.replaceState(null,'',location.pathname); }catch(e){} }
     if(window.firebase){
       firebase.initializeApp(FB); fbAuth=firebase.auth();
+      if(linkCode && $('bkosCode')){ $('bkosCode').value=linkCode; melding('Log in met Google om deze boot aan je account te koppelen.'); }
       fbAuth.onAuthStateChanged(function(u){
         $('bkosUit').style.display=u?'none':''; $('bkosIn').style.display=u?'':'none';
+        if(u && linkCode){ var c=linkCode; linkCode=''; $('bkosCode').value=c; BKOS_UI.koppel(); }
         if(u){ $('bkosWie').textContent='Ingelogd als '+(u.email||u.displayName||''); onlineLaad(); }
         else { onlineBoten=[]; onlineTeken(); }
       });
@@ -746,6 +751,22 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
       </div>
 
       <div id="instSubToegang" class="tabpane" style="display:none">
+        <section>
+          <h2>Inloggen met Google (via internet)</h2>
+          <p style="font-size:.78rem;color:var(--text-dim);margin-bottom:8px;">Koppel je Google-account aan deze boot. Daarna bedien je hem overal ter wereld via de BKOS-app (brennyc86.github.io/BKOS-NUI/app). Alleen op de master.</p>
+          <div id="onlineStatus" style="font-size:.85rem;margin-bottom:8px;">&hellip;</div>
+          <div class="grid2">
+            <button class="mbtn" id="onlineAanBtn" onclick="onlineZet()">ONLINE TOEGANG</button>
+            <button class="mbtn" id="onlineKoppelBtn" onclick="send({t:'online_koppel'})">KOPPELEN MET GOOGLE</button>
+          </div>
+          <div id="onlineCode" style="display:none;margin-top:10px;padding:12px;border-radius:10px;background:var(--surface2);text-align:center;">
+            <div style="font-size:.75rem;color:var(--text-dim);">Koppelcode</div>
+            <div id="onlineCodeTxt" style="font-size:2rem;font-weight:700;letter-spacing:6px;color:var(--cyan);margin:4px 0 10px;"></div>
+            <a id="onlineCodeLink" class="mbtn" target="_blank" rel="noopener" style="display:block;text-decoration:none;">OPEN DE APP EN LOG IN MET GOOGLE</a>
+            <div id="onlineCodeGeldig" style="font-size:.72rem;color:var(--text-dim);margin-top:6px;"></div>
+          </div>
+        </section>
+
         <section>
           <h2>Pincode wijzigen</h2>
           <input id="pinOud" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="huidige pincode" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:1rem;padding:10px;margin-bottom:8px;">
@@ -1153,6 +1174,8 @@ function handleMsg(msg){
       renderBerichtlimiet(msg); break;
     case 'blok_lijst':
       renderBlokLijst(msg); break;
+    case 'online':
+      renderOnline(msg); break;
     case 'auth_geblokkeerd':
       if (!autoPinSilent) {
         document.getElementById('pinErr').textContent = msg.zwart
@@ -2549,7 +2572,25 @@ if (location.protocol === 'http:' && !window.BKOS_TRANSPORT) {
 }
 
 // Zwarte lijst / geblokkeerde apparaten (eigenaar): foute pincodes, zie pin_bewaking.h
-function blokLaden(){ send({t:'blok_get'}); }
+function blokLaden(){ send({t:'blok_get'}); send({t:'online_get'}); }
+var onlineAan = 0;
+function onlineZet(){ send({t:'online_zet', aan:(onlineAan ? 0 : 1)}); }
+function renderOnline(d){
+  onlineAan = d.aan ? 1 : 0;
+  var st = document.getElementById('onlineStatus'); if (!st) return;
+  var ok = d.st === 'VERBONDEN';
+  st.innerHTML = 'Status: <b style="color:' + (ok ? 'var(--green)' : (d.aan ? 'var(--amber)' : 'var(--text-dim)')) + '">' + esc(d.st || '') + '</b>'
+               + (d.leden ? ' &middot; ' + d.leden + ' account(s) gekoppeld' : '');
+  document.getElementById('onlineAanBtn').textContent = 'ONLINE TOEGANG: ' + (d.aan ? 'AAN' : 'UIT');
+  var kb = document.getElementById('onlineKoppelBtn'); kb.disabled = !ok; kb.style.opacity = ok ? 1 : .45;
+  var c = document.getElementById('onlineCode');
+  if (d.code) {
+    c.style.display = 'block';
+    document.getElementById('onlineCodeTxt').textContent = d.code;
+    document.getElementById('onlineCodeLink').href = 'https://brennyc86.github.io/BKOS-NUI/app/?code=' + encodeURIComponent(d.code);
+    document.getElementById('onlineCodeGeldig').textContent = 'Nog ' + Math.max(1, Math.ceil((d.s || 0) / 60)) + ' min geldig. Je kunt de code ook zelf invullen in de app.';
+  } else c.style.display = 'none';
+}
 function renderBlokLijst(d){
   var el = document.getElementById('blokLijst'); if (!el) return;
   var items = d.items || [];

@@ -41,7 +41,8 @@ static char _status_ram[40];
 // verbinding loopt is veilig.
 static void* _tls_calloc(size_t n, size_t grootte) {
     size_t t = n * grootte;
-    void* p = (t >= 1024) ? heap_caps_calloc(n, grootte, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
+    // .4: vanaf 256 B (was 1 KB): het inlezen van de certificaten maakt veel blokjes van een paar honderd bytes
+    void* p = (t >= 256) ? heap_caps_calloc(n, grootte, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
     if (!p) p = heap_caps_calloc(n, grootte, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!p) p = heap_caps_calloc(n, grootte, MALLOC_CAP_8BIT);
     return p;
@@ -72,13 +73,20 @@ static void _laden() {
     p.end();
 }
 
+static void _taak_start();
 void online_zet(bool aan) {
     online_aan = aan;
     Preferences p; p.begin("bkos_online", false); p.putBool("aan", aan); p.end();
     logboek_log("online: %s", aan ? "aan" : "uit");
+    if (aan) _taak_start();
 }
 
 // ─── Taak: verbinding + verzenden (kern 0) ────────────────────────────────────
+static volatile TaskHandle_t _taak_h = nullptr;
+static bool _nodig() { return online_aan && net_modus != NET_SLAVE; }
+
+// .4: de taak (10 KB stack, intern geheugen) bestaat alleen zolang ONLINE TOEGANG aan staat op de master;
+// anders stopt hij zichzelf en geeft alles terug (de slave had die stack voor niets).
 static void _online_taak(void*) {
     WebSocketsClient* ws = new WebSocketsClient();
     bool gestart = false;
@@ -99,7 +107,24 @@ static void _online_taak(void*) {
             if (p && xQueueSend(_in_q, &p, 0) != pdTRUE) free(p);
         }
     });
+    unsigned long niet_nodig_sinds = 0;
     for (;;) {
+        if (!_nodig()) {   // uitgezet of slave geworden: na 3 s alles opruimen en stoppen
+            if (!niet_nodig_sinds) niet_nodig_sinds = millis();
+            if (millis() - niet_nodig_sinds > 3000UL) {
+                if (gestart) ws->disconnect();
+                delete ws;
+                _verbonden = false;
+                _status = !online_aan ? "UIT" : "ALLEEN OP DE MASTER";
+                char* p;
+                while (xQueueReceive(_uit_q, &p, 0) == pdTRUE) free(p);
+                p = _ps_kopie("X", 1);
+                if (p && xQueueSend(_in_q, &p, 0) != pdTRUE) free(p);
+                logboek_log("online: taak gestopt");
+                _taak_h = nullptr;
+                vTaskDelete(NULL);
+            }
+        } else niet_nodig_sinds = 0;
         bool mag = online_aan && wifi_verbonden && !wifi_ota_modus && net_modus != NET_SLAVE && _id[0];
         if (!mag) {
             if (gestart) { ws->disconnect(); gestart = false; _verbonden = false; }
@@ -141,13 +166,19 @@ static void _online_taak(void*) {
     }
 }
 
+static void _taak_start() {
+    if (_taak_h || !_in_q || !_nodig()) return;
+    TaskHandle_t h = nullptr;
+    if (xTaskCreatePinnedToCore(_online_taak, "online", 10240, nullptr, 1, &h, 0) == pdPASS) _taak_h = h;
+}
+
 void online_setup() {
     if (_in_q) return;
     if (psramFound()) mbedtls_platform_set_calloc_free(_tls_calloc, free);
     _laden();
     _in_q  = xQueueCreate(12, sizeof(char*));
     _uit_q = xQueueCreate(24, sizeof(char*));
-    xTaskCreatePinnedToCore(_online_taak, "online", 10240, nullptr, 1, nullptr, 0);
+    _taak_start();
 }
 
 // ─── Hoofdlus ─────────────────────────────────────────────────────────────────
@@ -161,6 +192,7 @@ static int _slot_van(int c) { for (int i = 0; i < ONLINE_KLANTEN; i++) if (_slot
 
 void online_verwerk() {
     if (!_in_q) return;
+    { static unsigned long st_ms = 0; if (!_taak_h && _nodig() && millis() - st_ms > 5000UL) { st_ms = millis(); _taak_start(); } }
     {   // status veranderd (verbonden/mislukt): CONFIG → TOEGANG bijwerken
         static const char* vorig = nullptr;
         const char* nu = _status;

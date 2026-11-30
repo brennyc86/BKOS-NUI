@@ -45,6 +45,10 @@ void bkos_eigen_bid(char* uit, size_t n);   // eigen scheepsnaam zoals in <naam>
 void bkos_ble_verbonden();
 void bkos_ble_los();
 void bkos_ble_rx(const String& json);
+// Internet (bkos_online): app-klanten via de relay, plek 0..ONLINE_KLANTEN-1
+void bkos_online_open(int slot, uint8_t niveau);
+void bkos_online_dicht(int slot);
+void bkos_online_rx(int slot, const String& json);
 
 #define BKOS_WS_POORT 8080
 #endif // ESP32

@@ -18,6 +18,7 @@
 #include "screen_config.h"
 #include "screen_kleur.h"
 #include "screen_huisnaam.h"
+#include "bkos_online.h"
 #include "screen_haven.h"
 #include "haven_achtergrond.h"
 #include "screen_bestanden.h"
@@ -508,6 +509,8 @@ static void _hw_achtergrond_init_eenmalig() {
     app_setup();            // app-manifesten laden + Lua runtime initialiseren
     bkos_lus_tik(); logboek_log("init: net_setup");
     net_setup();     // laad netwerk config; ESP-NOW init volgt in net_loop()
+    bkos_lus_tik(); logboek_log("init: online_setup");
+    online_setup();  // bediening via internet (eigen taak; verbindt alleen als ONLINE TOEGANG aan staat)
     bkos_lus_tik(); logboek_log("init: melding_setup");
     melding_setup(); // laad meldingen-config; plant opstartbericht (volgt zodra WiFi op is)
     bkos_lus_tik(); logboek_log("init: gast_laden");

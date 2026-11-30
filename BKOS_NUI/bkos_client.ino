@@ -38,6 +38,7 @@
 #include "hw_io.h"           // bkoss_versie, io_aparaten_cnt — INFO-scherm in de webapp
 
 #include "ble_app.h"          // BLE-tunnel naar de GitHub-Pages-webapp
+#include "bkos_online.h"      // app-klanten via internet (relay)
 #include <WebSocketsServer.h>
 #include <ESPmDNS.h>
 #include <time.h>
@@ -74,17 +75,20 @@ static BkosWsServer _ws(BKOS_WS_POORT);
 // buiten deze arrays, met corruptie van aangrenzend geheugen als gevolg.
 // Extra slot achteraan = de (enige) BLE-client, zie ble_app.cpp.
 #define BKOS_BLE_NUM WEBSOCKETS_SERVER_CLIENT_MAX
-static bool _ws_klanten[WEBSOCKETS_SERVER_CLIENT_MAX + 1]     = {false};
+// Daarna de app-klanten via internet (bkos_online), BKOS_ONLINE_NUM0 .. BKOS_KLANT_N-1.
+#define BKOS_ONLINE_NUM0 (WEBSOCKETS_SERVER_CLIENT_MAX + 1)
+#define BKOS_KLANT_N     (BKOS_ONLINE_NUM0 + ONLINE_KLANTEN)
+static bool _ws_klanten[BKOS_KLANT_N]     = {false};
 // Nieuwe client: de beginberichten (io/state/net/info/paneel/lampen/huispaneel/scherm/ui) worden
 // NIET in de event-callback opgebouwd (diep in WebSocketsServer::loop(), op de 8KB loopTask-stack)
 // maar in de volgende ronde van bkos_client_loop() — zie _ws_init_sturen().
-static bool _ws_init_nodig[WEBSOCKETS_SERVER_CLIENT_MAX + 1] = {false};
+static bool _ws_init_nodig[BKOS_KLANT_N] = {false};
 // Schrijfcommando's vereisen minimaal een geldige code (gast of eigenaar) —
 // status blijft voor iedereen op het lokale netwerk zichtbaar zonder in te
 // loggen, zo blijft "kijken" laagdrempelig en "schakelen" veilig. Een gastcode
 // mag alleen de HUIS/BOOT-achtige commando's (paneel/modus/licht/lamp/
 // interieur); IO-kanalen los blijven eigenaar-only — zie _verwerk_cmd().
-static uint8_t _ws_niveau[WEBSOCKETS_SERVER_CLIENT_MAX + 1] = {NIVEAU_GEEN};
+static uint8_t _ws_niveau[BKOS_KLANT_N] = {NIVEAU_GEEN};
 static byte _ws_prev_output[MAX_IO_KANALEN];
 static bool _ws_prev_input[MAX_IO_KANALEN];
 static byte _ws_prev_modus = 255;
@@ -112,8 +116,13 @@ static void _ws_stuur(uint8_t num, const String& s) {
     _ws_overgeslagen[num] = 0;
     _ws.sendTXT(num, s.c_str(), s.length());
 }
+static bool _online_klanten() {
+    for (int i = 0; i < ONLINE_KLANTEN; i++) if (_ws_klanten[BKOS_ONLINE_NUM0 + i]) return true;
+    return false;
+}
 static void _tx(uint8_t num, const String& s) {
-    if (num == BKOS_BLE_NUM) ble_app_stuur(s);
+    if (num >= BKOS_ONLINE_NUM0) online_stuur(num - BKOS_ONLINE_NUM0, s);
+    else if (num == BKOS_BLE_NUM) ble_app_stuur(s);
     else _ws_stuur(num, s);
 }
 static void _bc(const String& s) {
@@ -121,6 +130,7 @@ static void _bc(const String& s) {
         for (uint8_t i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX; i++)
             if (_ws.clientIsConnected(i)) _ws_stuur(i, s);
     if (ble_app_verbonden()) ble_app_stuur(s);
+    if (_online_klanten()) online_stuur(-1, s);   // één keer naar de relay, die geeft het aan alle app-klanten
 }
 
 // ─── JSON builders (String in handtekening: String = Arduino-type, geen probleem) ──
@@ -771,7 +781,7 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
             char buf[8] = {0};
             t.substring(s2, e2).toCharArray(buf, sizeof(buf));
             uint8_t pid[6];
-            if (num == BKOS_BLE_NUM) pin_bewaking_id_ble(pid); else pin_bewaking_id_voor_ip(_ws.remoteIP(num), pid);
+            if (num >= BKOS_BLE_NUM) pin_bewaking_id_ble(pid); else pin_bewaking_id_voor_ip(_ws.remoteIP(num), pid);   // BLE + internet: geen IP
             PinStatus pst; uint32_t psec;
             int niveau = pin_niveau_bewaakt(pid, buf, &pst, &psec);
             // Alleen bij een geldige pincode wisselen: een foute poging ("inloggen met een andere
@@ -785,7 +795,7 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
                 // browser na gewiste opslag) automatisch weer inlogt — zie
                 // mac_record.h. Alleen zinvol/betrouwbaar via de eigen hotspot.
                 uint8_t mac[6];
-                if (num != BKOS_BLE_NUM && wifi_mac_voor_ip(_ws.remoteIP(num), mac)) mac_record_login_onthoud(mac, buf);
+                if (num < BKOS_BLE_NUM && wifi_mac_voor_ip(_ws.remoteIP(num), mac)) mac_record_login_onthoud(mac, buf);
             } else if (pst == PINSTAT_ZWART) {
                 r = F("{\"t\":\"auth_geblokkeerd\",\"zwart\":true}");
             } else if (pst == PINSTAT_WACHT) {
@@ -1432,11 +1442,31 @@ void bkos_ble_los() {
 }
 void bkos_ble_rx(const String& json) { _verwerk_cmd(BKOS_BLE_NUM, json); }
 
+// ─── App-klanten via internet (bkos_online.ino, vanuit de hoofdlus) ──────────────
+// Het niveau komt van de relay (Google-account gekoppeld aan deze boot), niet van een pincode.
+void bkos_online_open(int slot, uint8_t niveau) {
+    if (slot < 0 || slot >= ONLINE_KLANTEN) return;
+    uint8_t num = BKOS_ONLINE_NUM0 + slot;
+    _prev_reset();
+    _ws_klanten[num] = true;
+    _ws_niveau[num]  = niveau;
+    _ws_init_nodig[num] = true;   // beginberichten volgen in _ws_init_sturen()
+}
+void bkos_online_dicht(int slot) {
+    if (slot < 0 || slot >= ONLINE_KLANTEN) return;
+    uint8_t num = BKOS_ONLINE_NUM0 + slot;
+    _ws_klanten[num] = false; _ws_init_nodig[num] = false; _ws_niveau[num] = NIVEAU_GEEN;
+}
+void bkos_online_rx(int slot, const String& json) {
+    if (slot < 0 || slot >= ONLINE_KLANTEN || !_ws_klanten[BKOS_ONLINE_NUM0 + slot]) return;
+    _verwerk_cmd(BKOS_ONLINE_NUM0 + slot, json);
+}
+
 void bkos_client_setup() {
     if (_ws_gestart) return;
     _prev_reset();
     memset(_ws_klanten, 0, sizeof(_ws_klanten));
-    for (int i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX + 1; i++) _ws_niveau[i] = NIVEAU_GEEN;
+    for (int i = 0; i < BKOS_KLANT_N; i++) _ws_niveau[i] = NIVEAU_GEEN;
     _ws_lamp_scan();
     _ws.begin();
     if (!_ws_handler_klaar) {
@@ -1489,7 +1519,7 @@ void bkos_client_stop() {
 
 // Beginberichten voor een net verbonden client, één client per ronde (houdt elke ronde kort)
 static void _ws_init_sturen() {
-    for (uint8_t num = 0; num < WEBSOCKETS_SERVER_CLIENT_MAX; num++) {
+    for (uint8_t num = 0; num < BKOS_KLANT_N; num++) {
         if (!_ws_init_nodig[num]) continue;
         _ws_init_nodig[num] = false;
         if (!_ws_klanten[num]) continue;
@@ -1509,6 +1539,8 @@ static void _ws_init_sturen() {
 
 void bkos_client_loop() {
     ble_app_loop();
+    online_verwerk();
+    if (!_ws_gestart) _ws_init_sturen();   // internetklanten krijgen hun beginberichten ook zonder lokale server
     if (_ws_gestart) {
         _ws.loop();
         _ws_init_sturen();
@@ -1540,7 +1572,7 @@ void bkos_client_loop() {
         }
         _boten_ververs();
     }
-    if (!_ws_gestart && !ble_app_verbonden()) return;
+    if (!_ws_gestart && !ble_app_verbonden() && !_online_klanten()) return;
 
     int n = io_totaal();
     for (int i = 0; i < n && i < MAX_IO_KANALEN; i++) {
@@ -1575,7 +1607,7 @@ void bkos_client_loop() {
 
     {   // BKOS-weergave: hooguit 1x/s, alleen als er een client is, en alleen sturen als er iets veranderd is
         static unsigned long ui_ms = 0;
-        bool klant = ble_app_verbonden();
+        bool klant = ble_app_verbonden() || _online_klanten();
         for (int i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX && !klant; i++) if (_ws_klanten[i]) klant = true;
         if (!klant) _ui_prev = String();   // geheugen vrijgeven; een nieuwe client krijgt het bij het verbinden
         else if (millis() - ui_ms > 1000UL) {

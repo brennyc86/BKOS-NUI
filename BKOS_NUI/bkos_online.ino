@@ -1,0 +1,216 @@
+#include "bkos_online.h"
+#include "platform.h"
+#if PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD
+#include <WebSocketsClient.h>
+#include <Preferences.h>
+#include <esp_heap_caps.h>
+#include "online_ca.h"
+#include "bkos_client.h"
+#include "bkos_net.h"
+#include "logboek.h"
+#include "screen_info.h"
+#include "gast.h"
+#include "wifi.h"        // wifi_verbonden, wifi_ota_modus
+#include "app_state.h"   // scherm_bouwen
+
+#define ONLINE_HOST "bkos-relay.brennycc86.workers.dev"
+#define ONLINE_PAD  "/apparaat/verbind"
+#define ONLINE_RAM_MIN 60000      // intern vrij nodig om een verbinding op te bouwen
+
+bool online_aan = false;
+
+static char  _id[33] = "", _geheim[49] = "";
+static char  _hdr[200];
+static volatile bool _verbonden = false, _code_vraag = false;
+static volatile uint16_t _mislukt = 0;
+static char  _code[8] = "";
+static unsigned long _code_tot = 0;
+static int   _leden = 0;
+static int   _slot_c[ONLINE_KLANTEN] = {0};          // relay-klantnummer per plek (0 = vrij)
+static QueueHandle_t _in_q = nullptr, _uit_q = nullptr;
+static uint32_t _weg = 0;                             // uitgaande berichten weggegooid (wachtrij vol)
+static const char* volatile _status = "UIT";   // altijd een vaste tekst (geen String: taak schrijft, GUI leest)
+
+static char* _ps_kopie(const char* s, size_t n) {
+    char* p = (char*)heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) return nullptr;
+    memcpy(p, s, n); p[n] = 0;
+    return p;
+}
+
+static void _hex(char* uit, int bytes) {
+    for (int i = 0; i < bytes; i++) { uint8_t b = (uint8_t)esp_random(); sprintf(uit + i * 2, "%02x", b); }
+    uit[bytes * 2] = 0;
+}
+
+static void _laden() {
+    Preferences p; p.begin("bkos_online", false);
+    online_aan = p.getBool("aan", false);
+    String id = p.getString("id", ""), gh = p.getString("geheim", "");
+    if (id.length() != 32 || gh.length() != 48) {   // eerste keer: eigen boot-id + geheim (blijft altijd)
+        _hex(_id, 16); _hex(_geheim, 24);
+        p.putString("id", _id); p.putString("geheim", _geheim);
+    } else {
+        strncpy(_id, id.c_str(), sizeof(_id)); strncpy(_geheim, gh.c_str(), sizeof(_geheim));
+    }
+    p.end();
+}
+
+void online_zet(bool aan) {
+    online_aan = aan;
+    Preferences p; p.begin("bkos_online", false); p.putBool("aan", aan); p.end();
+    logboek_log("online: %s", aan ? "aan" : "uit");
+}
+
+// ─── Taak: verbinding + verzenden (kern 0) ────────────────────────────────────
+static void _online_taak(void*) {
+    WebSocketsClient* ws = new WebSocketsClient();
+    bool gestart = false;
+    unsigned long ping_ms = 0;
+    ws->onEvent([](WStype_t type, uint8_t* data, size_t len) {
+        if (type == WStype_CONNECTED) {
+            _verbonden = true; _mislukt = 0;
+            logboek_log("online: verbonden | RAM %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        } else if (type == WStype_DISCONNECTED) {
+            if (_verbonden) logboek_log("online: verbinding weg");
+            else _mislukt++;
+            _verbonden = false;
+            char* p = _ps_kopie("X", 1);                    // alle app-klanten weg
+            if (p && xQueueSend(_in_q, &p, 0) != pdTRUE) free(p);
+        } else if (type == WStype_TEXT && len > 0 && len < 16000) {
+            if (len == 4 && memcmp(data, "pong", 4) == 0) return;
+            char* p = _ps_kopie((const char*)data, len);
+            if (p && xQueueSend(_in_q, &p, 0) != pdTRUE) free(p);
+        }
+    });
+    for (;;) {
+        bool mag = online_aan && wifi_verbonden && !wifi_ota_modus && net_modus != NET_SLAVE && _id[0];
+        if (!mag) {
+            if (gestart) { ws->disconnect(); gestart = false; _verbonden = false; }
+            _status = !online_aan ? "UIT" : net_modus == NET_SLAVE ? "ALLEEN OP DE MASTER" : !wifi_verbonden ? "GEEN INTERNET" : "WACHT";
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
+        }
+        if (!gestart) {
+            if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < ONLINE_RAM_MIN) {
+                _status = "TE WEINIG GEHEUGEN"; vTaskDelay(pdMS_TO_TICKS(5000)); continue;
+            }
+            char naam[48]; const char* bn = info_boot_naam();
+            int k = 0;   // scheepsnaam %-gecodeerd (header mag alleen ASCII)
+            for (const char* s = bn ? bn : ""; *s && k < (int)sizeof(naam) - 4; s++) {
+                uint8_t c = (uint8_t)*s;
+                if (isalnum(c) || c == '-' || c == '_' || c == '.') naam[k++] = c;
+                else { snprintf(naam + k, 4, "%%%02X", c); k += 3; }
+            }
+            naam[k] = 0;
+            snprintf(_hdr, sizeof(_hdr), "x-boot-id: %s\r\nx-boot-geheim: %s\r\nx-boot-naam: %s", _id, _geheim, naam);
+            ws->beginSslWithCA(ONLINE_HOST, 443, ONLINE_PAD, ONLINE_CA);
+            ws->setExtraHeaders(_hdr);
+            ws->setReconnectInterval(15000);
+            gestart = true;
+            logboek_log("online: verbinden | RAM %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        }
+        ws->loop();
+        _status = _verbonden ? "VERBONDEN" : (_mislukt ? "VERBINDEN MISLUKT" : "VERBINDEN...");
+        char* p;
+        while (xQueueReceive(_uit_q, &p, 0) == pdTRUE) {
+            if (_verbonden) ws->sendTXT(p, strlen(p));
+            free(p);
+        }
+        if (_verbonden && _code_vraag) { _code_vraag = false; ws->sendTXT("k", 1); }
+        if (_verbonden && millis() - ping_ms > 30000UL) { ping_ms = millis(); ws->sendTXT("ping", 4); }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+void online_setup() {
+    if (_in_q) return;
+    _laden();
+    _in_q  = xQueueCreate(12, sizeof(char*));
+    _uit_q = xQueueCreate(24, sizeof(char*));
+    xTaskCreatePinnedToCore(_online_taak, "online", 10240, nullptr, 1, nullptr, 0);
+}
+
+// ─── Hoofdlus ─────────────────────────────────────────────────────────────────
+static uint8_t _niveau(const char* t) {
+    if (!strncmp(t, "eigenaar", 8)) return NIVEAU_EIGENAAR;
+    if (!strncmp(t, "deler", 5))    return NIVEAU_DELER;
+    if (!strncmp(t, "loge", 4))     return NIVEAU_LOGE;
+    return NIVEAU_GAST;
+}
+static int _slot_van(int c) { for (int i = 0; i < ONLINE_KLANTEN; i++) if (_slot_c[i] == c) return i; return -1; }
+
+void online_verwerk() {
+    if (!_in_q) return;
+    {   // status veranderd (verbonden/mislukt): CONFIG → TOEGANG bijwerken
+        static const char* vorig = nullptr;
+        const char* nu = _status;
+        if (nu != vorig) { vorig = nu; if (actief_scherm == SCREEN_CONFIG) scherm_bouwen = true; }
+    }
+    char* p;
+    for (int n = 0; n < 4 && xQueueReceive(_in_q, &p, 0) == pdTRUE; n++) {   // max 4 per ronde
+        char t = p[0];
+        if (t == 'X') {
+            for (int i = 0; i < ONLINE_KLANTEN; i++) if (_slot_c[i]) { _slot_c[i] = 0; bkos_online_dicht(i); }
+        } else if (t == 'o') {                         // o<c>|<niveau>|<naam>
+            int c = atoi(p + 1); const char* a = strchr(p, '|');
+            int s = _slot_van(c);
+            if (s < 0) s = _slot_van(0);
+            if (c > 0 && s >= 0 && a) {
+                _slot_c[s] = c;
+                const char* nm = strchr(a + 1, '|');
+                logboek_log("online: app-klant %d (%s)", c, nm ? nm + 1 : "?");
+                bkos_online_open(s, _niveau(a + 1));
+            }
+        } else if (t == 'd') {
+            int s = _slot_van(atoi(p + 1));
+            if (s >= 0 && _slot_c[s]) { _slot_c[s] = 0; bkos_online_dicht(s); }
+        } else if (t == 'm') {                         // m<c>|<bericht>
+            int s = _slot_van(atoi(p + 1)); const char* a = strchr(p, '|');
+            if (s >= 0 && _slot_c[s] && a) bkos_online_rx(s, String(a + 1));
+        } else if (t == 'k') {                         // k<code>|<seconden>|<leden>
+            const char* a = strchr(p, '|');
+            if (a && a - p - 1 < (int)sizeof(_code)) {
+                memcpy(_code, p + 1, a - p - 1); _code[a - p - 1] = 0;
+                _code_tot = millis() + (unsigned long)atoi(a + 1) * 1000UL;
+                const char* b = strchr(a + 1, '|'); _leden = b ? atoi(b + 1) : 0;
+                scherm_bouwen = true;
+            }
+        }
+        free(p);
+    }
+}
+
+void online_stuur(int slot, const String& s) {
+    if (!_uit_q || !_verbonden) return;
+    int c = 0;
+    if (slot >= 0) { if (slot >= ONLINE_KLANTEN || !_slot_c[slot]) return; c = _slot_c[slot]; }
+    char kop[8]; int kl = snprintf(kop, sizeof(kop), "m%d|", c);
+    char* p = (char*)heap_caps_malloc(kl + s.length() + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) { _weg++; return; }
+    memcpy(p, kop, kl); memcpy(p + kl, s.c_str(), s.length()); p[kl + s.length()] = 0;
+    if (xQueueSend(_uit_q, &p, 0) != pdTRUE) { free(p); _weg++; }
+}
+
+bool        online_verbonden()  { return _verbonden; }
+bool        online_klant(int s) { return s >= 0 && s < ONLINE_KLANTEN && _slot_c[s] != 0; }
+const char* online_status()     { return _status; }
+void        online_koppelcode_vragen() { _code[0] = 0; _code_vraag = true; }
+const char* online_koppelcode() { return (_code[0] && (long)(_code_tot - millis()) > 0) ? _code : ""; }
+int         online_code_rest_s(){ long r = (long)(_code_tot - millis()); return r > 0 ? (int)(r / 1000) : 0; }
+int         online_leden()      { return _leden; }
+
+#else   // andere platforms: geen internetbediening
+bool online_aan = false;
+void online_setup() {}
+void online_zet(bool aan) {}
+bool online_verbonden() { return false; }
+const char* online_status() { return "NIET BESCHIKBAAR"; }
+void online_koppelcode_vragen() {}
+const char* online_koppelcode() { return ""; }
+int online_code_rest_s() { return 0; }
+int online_leden() { return 0; }
+void online_verwerk() {}
+void online_stuur(int slot, const String& s) {}
+bool online_klant(int slot) { return false; }
+#endif

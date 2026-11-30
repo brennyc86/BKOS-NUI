@@ -1,4 +1,5 @@
 #include "lettertype.h"   // LETTERTYPE-rij in WEERGAVE & ENERGIE
+#include "bkos_online.h"  // ONLINE TOEGANG in TOEGANG
 #include "screen_config.h"
 #include "boot_modellen.h"
 #include "nav_bar.h"
@@ -2516,8 +2517,31 @@ static void cfg_toegang_teken() {
                 (zw || gb) ? C_AMBER : C_TEXT_DIM);
     }
 
-    tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
-    tft.setCursor(14, y0 + 112); tft.print("Gastcodes en berichtlimiet stel je in via de webapp.");
+    {   // ONLINE TOEGANG (bediening via internet, Google-account) — 0.2.261130.1
+        char ol[64];
+        snprintf(ol, sizeof(ol), "ONLINE TOEGANG: %s  (%s)", online_aan ? "AAN" : "UIT", online_status());
+        bool ok = online_verbonden();
+        ui_knop(10, y0 + 100 + 4, TFT_W - 20, 38, ol,
+                online_aan ? C_SURFACE2 : C_SURFACE, ok ? C_GREEN : (online_aan ? C_AMBER : C_TEXT_DIM));
+        ui_knop(10, y0 + 150 + 4, TFT_W - 20, 38, "KOPPELEN MET GOOGLE-ACCOUNT  >",
+                (online_aan && ok) ? C_SURFACE2 : C_SURFACE, (online_aan && ok) ? C_CYAN : C_TEXT_DIM);
+        const char* code = online_koppelcode();
+        int ty = y0 + 202;
+        if (code[0] && ontg) {
+            tft.fillRoundRect(10, ty, TFT_W - 20, 96, 8, C_SURFACE);
+            tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+            tft.setCursor(22, ty + 10); TFT_BASIS(tft.print("KOPPELCODE (open de app, log in met Google en vul deze code in):"));
+            tft.setTextSize(4); tft.setTextColor(C_CYAN);
+            tft.setCursor(22, ty + 30); tft.print(code);
+            tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+            char r[96]; snprintf(r, sizeof(r), "brennyc86.github.io/BKOS-NUI/app   -   nog %d min geldig   -   %d account(s) gekoppeld",
+                                 (online_code_rest_s() + 59) / 60, online_leden());
+            tft.setCursor(22, ty + 74); tft.print(r);
+            ty += 104;
+        }
+        tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+        tft.setCursor(14, ty + 4); tft.print("Gastcodes en berichtlimiet stel je in via de webapp. ONLINE TOEGANG werkt alleen op de master.");
+    }
     nav_bar_teken();
 }
 
@@ -2537,6 +2561,20 @@ static void cfg_toegang_run(int x, int y) {
         if (!ontg) { pin_vereist_tonen(); return; }
         pin_bewaking_wis_alles();
         cfg_toegang_teken();
+        return;
+    }
+    if (y >= y0 + 100 && y < y0 + 150) {   // ONLINE TOEGANG aan/uit
+        if (!ontg) { pin_vereist_tonen(); return; }
+        online_zet(!online_aan);
+        cfg_toegang_teken();
+        return;
+    }
+    if (y >= y0 + 150 && y < y0 + 200) {   // KOPPELEN: code opvragen bij de relay
+        if (!ontg) { pin_vereist_tonen(); return; }
+        if (!online_aan || !online_verbonden()) return;
+        online_koppelcode_vragen();
+        cfg_toegang_teken();
+        return;
     }
 }
 

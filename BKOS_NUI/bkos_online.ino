@@ -16,7 +16,7 @@
 
 #define ONLINE_HOST "bkos-relay.brennycc86.workers.dev"
 #define ONLINE_PAD  "/apparaat/verbind"
-#define ONLINE_RAM_MIN 25000      // intern vrij nodig om een verbinding op te bouwen (TLS-buffers zitten in PSRAM)
+#define ONLINE_RAM_MIN 35000      // intern vrij nodig om een verbinding op te bouwen (grote TLS-buffers in PSRAM)
 
 bool online_aan = false;
 
@@ -42,11 +42,16 @@ static char _status_ram[40];
 // verbinding loopt is veilig.
 static void* _tls_calloc(size_t n, size_t grootte) {
     size_t t = n * grootte;
-    // .4: vanaf 256 B (was 1 KB): het inlezen van de certificaten maakt veel blokjes van een paar honderd bytes
-    void* p = (t >= 256) ? heap_caps_calloc(n, grootte, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
-    if (!p) p = heap_caps_calloc(n, grootte, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!p) p = heap_caps_calloc(n, grootte, MALLOC_CAP_8BIT);
-    return p;
+    // .16: ALLEEN grote blokken (recordbuffers ±16 en ±4 KB) naar PSRAM, uitgelijnd op 64 B en afgerond op 64 B.
+    // .3-.15 zette alles vanaf 256 B (eerst 1 KB) ongelijnd in PSRAM. De crypto-hardware van de S3 werkt met DMA;
+    // het cache-onderhoud daarbij gaat per 64 B en raakte dan de randen van naburige blokken → beschadigde
+    // heap: crashes in de taken wifi/netwerk/mdns (StoreProhibited in heap-code, gelezen bewakingswaarde 0xABBA1234).
+    if (t >= 4096) {
+        size_t r = (t + 63) & ~(size_t)63;
+        void* p = heap_caps_aligned_calloc(64, 1, r, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (p) return p;
+    }
+    return heap_caps_calloc(n, grootte, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 
 static char* _ps_kopie(const char* s, size_t n) {

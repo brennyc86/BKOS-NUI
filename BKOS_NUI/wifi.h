@@ -49,6 +49,11 @@ void wifi_loop();
 bool wifi_check();
 void wifi_reset();
 bool wifi_verbind(const char* ssid, const char* wachtwoord);
+// Netwerkkeuze (0.2.261130.11): zelf gekozen netwerk gaat voor, daarna (slave) het netwerk van de master,
+// daarna het sterkste signaal. Zo blijven master en slave op hetzelfde netwerk = zelfde kanaal (ESP-NOW).
+void wifi_master_ssid_zet(const char* ssid);   // slave: netwerk waarop de master zit (via ESP-NOW)
+const char* wifi_master_ssid();
+void wifi_naar_master_netwerk();              // slave hoort de master niet: overstappen als dat netwerk in de buurt is
 bool wifi_creds_opslaan_ok();   // laatste opslag van een netwerk gelukt en teruggelezen?
 void ntp_setup();
 void ntp_loop();

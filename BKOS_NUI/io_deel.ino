@@ -10,6 +10,7 @@
 #include "logboek.h"
 #include "fout_log.h"   // netwerkdiagnose versturen (0.2.261129.9)
 #include "ota.h"        // alle computers updaten
+#include "wifi.h"       // netwerk van de master volgen (ESP-NOW = zelfde kanaal)
 #include "wifi.h"
 
 volatile int  io_ext_cnt      = 0;
@@ -803,6 +804,14 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
         if (net_modus == NET_MASTER) net_deel_naar_alle(NET_MSG_DEEL_MELD, data, len, peer_idx);
         break;
 
+    case NET_MSG_DEEL_WIFI: {   // slave: onthoud op welk netwerk de master zit
+        if (net_modus == NET_MASTER || len < 1) break;
+        char ssid[33]; int n = len < 32 ? len : 32;
+        memcpy(ssid, data, n); ssid[n] = 0;
+        wifi_master_ssid_zet(ssid);
+        break;
+    }
+
     case NET_MSG_DEEL_UPDATE: {
         if (len < 5) break;
         uint16_t id = (uint16_t)(data[3] | (data[4] << 8));
@@ -937,6 +946,15 @@ void io_deel_loop() {
     bool slave_ok = !master && net_modus != NET_STANDALONE && net_gepaard && io_eigen_comp != IO_DEEL_ONBEKEND;
 
     if (!master && !slave_ok) {   // geen netwerk: alle kopieën weg
+        {   // master al 2 min niet gehoord: zit hij op een ander wifi-netwerk dat we kennen? (hoogstens elke 5 min)
+            static unsigned long volg_ms = 0;
+            if (net_modus == NET_SLAVE && net_master_bekend() && net_master_stil_ms() > 120000UL &&
+                WiFi.status() == WL_CONNECTED && wifi_master_ssid()[0] && WiFi.SSID() != wifi_master_ssid() &&
+                (!volg_ms || nu - volg_ms > 300000UL)) {
+                volg_ms = nu;
+                wifi_naar_master_netwerk();
+            }
+        }
         if (io_ext_cnt > 0 || io_ext_begrensd) io_deel_wis();
         _pn_herstel();
         _lamp_van_master = false;
@@ -956,6 +974,16 @@ void io_deel_loop() {
     if (_herbouw_nodig) _herbouw();
     if (master) _pn_loop_master(nu);
     _meld_loop(nu, master);
+    // Netwerk delen (0.2.261130.11): master meldt elke 20 s zijn wifi-netwerk; een slave die de master
+    // 2 min niet hoort, kijkt (hoogstens elke 5 min) of hij naar dat netwerk kan overstappen.
+    {
+        static unsigned long wifi_ms = 0;
+        if (master && nu - wifi_ms >= 20000UL && WiFi.status() == WL_CONNECTED) {
+            wifi_ms = nu;
+            String ss = WiFi.SSID();
+            if (ss.length() && ss.length() <= 32) net_deel_naar_alle(NET_MSG_DEEL_WIFI, (const uint8_t*)ss.c_str(), ss.length(), -1);
+        }
+    }
     if (master && _upd_herhaal && (int32_t)(nu - _upd_volgende) >= 0) {
         _upd_herhaal--; _upd_volgende = nu + 500;
         net_deel_naar_alle(NET_MSG_DEEL_UPDATE, _upd_buf, 5, -1);

@@ -886,6 +886,7 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
     case NET_MSG_DEEL_PANEEL:
     case NET_MSG_DEEL_MELD:
     case NET_MSG_DEEL_UPDATE:
+    case NET_MSG_DEEL_WIFI:
     case NET_MSG_DEEL_WENS: {
         int dlen = _rx_len_huidig - (int)(sizeof(NetPaket) - sizeof(pkt.data));
         if (dlen < 0) dlen = 0;

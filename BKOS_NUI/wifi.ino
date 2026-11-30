@@ -9,6 +9,7 @@
 #include "getijdata.h"
 #include "bkos_net.h"
 #include "screen_info.h"   // info_boot_naam() — hotspotnaam = scheepsnaam
+#include <Preferences.h>
 #include "melding.h"
 #include "bkos_client.h"    // bkos_client_setup/stop() — alleen actief tijdens de tijdelijke hotspot
 #include "webapp.h"         // webapp_setup/stop()
@@ -228,6 +229,31 @@ static void _wifi_kies_sterkste_ap() {
 #endif
 }
 
+// ─── Netwerkvoorkeur (0.2.261130.11) ─────────────────────────────────────────
+static char _wv_voorkeur[33] = "", _wv_master[33] = "";
+static bool _wv_geladen = false;
+static volatile bool _wv_naar_master = false;
+static void _wv_laad() {
+    if (_wv_geladen) return;
+    _wv_geladen = true;
+    Preferences p; p.begin("bkos_wifi", true);
+    strncpy(_wv_voorkeur, p.getString("voorkeur", "").c_str(), sizeof(_wv_voorkeur) - 1);
+    strncpy(_wv_master, p.getString("master", "").c_str(), sizeof(_wv_master) - 1);
+    p.end();
+}
+static void _wv_bewaar(const char* sleutel, const char* waarde) {
+    Preferences p; p.begin("bkos_wifi", false); p.putString(sleutel, waarde); p.end();
+}
+void wifi_master_ssid_zet(const char* ssid) {
+    _wv_laad();
+    if (!ssid || !ssid[0] || !strcmp(ssid, _wv_master)) return;
+    strncpy(_wv_master, ssid, sizeof(_wv_master) - 1); _wv_master[sizeof(_wv_master) - 1] = 0;
+    _wv_bewaar("master", _wv_master);
+    logboek_log("WiFi: master zit op %s", _wv_master);
+}
+const char* wifi_master_ssid() { _wv_laad(); return _wv_master; }
+void wifi_naar_master_netwerk() { _wv_naar_master = true; wifi_verbind_aanvragen(); }   // maakt de netwerktaak wakker
+
 static void _wifi_verbinden_intern() {
     if (WiFi.status() == WL_CONNECTED) { wifi_verbonden = true; return; }
     WiFi.mode(wifi_hotspot_actief() ? WIFI_AP_STA : WIFI_STA);
@@ -246,11 +272,17 @@ static void _wifi_verbinden_intern() {
     // Eenmalige migratie van oude opslag
     _wifi_migreer_oud();
 
-    // 1. Probeer intern gecachte credentials (ESP32 NVS — snel pad)
-    WiFi.begin();
-    for (int i = 0; i < 10 && WiFi.status() != WL_CONNECTED; i++)
-        vTaskDelay(300 / portTICK_PERIOD_MS);
-    if (WiFi.status() == WL_CONNECTED) { wifi_verbonden = true; return; }
+    // 1. Probeer intern gecachte credentials (ESP32 NVS — snel pad). Niet als er een voorkeur bestaat
+    //    (zelf gekozen netwerk of dat van de master): het laatst gebruikte netwerk (bv. de telefoonhotspot)
+    //    zou anders steeds weer winnen van de havenwifi waar de master op zit (ESP-NOW = zelfde kanaal).
+    _wv_laad();
+    bool voorkeur = _wv_voorkeur[0] || (net_modus == NET_SLAVE && _wv_master[0]);
+    if (!voorkeur) {
+        WiFi.begin();
+        for (int i = 0; i < 10 && WiFi.status() != WL_CONNECTED; i++)
+            vTaskDelay(300 / portTICK_PERIOD_MS);
+        if (WiFi.status() == WL_CONNECTED) { wifi_verbonden = true; return; }
+    }
 
     // 2. Eerst één keer scannen, dan alleen de opgeslagen netwerken proberen die er nu echt zijn,
     //    sterkste eerst. Blind alle netwerken af kost per afwezig netwerk ~9 s, op een boot die
@@ -267,7 +299,12 @@ static void _wifi_verbinden_intern() {
             for (int s = 0; s < n_zicht; s++)
                 if (WiFi.SSID(s) == wc[n].ssid && WiFi.RSSI(s) > best) best = WiFi.RSSI(s);
             // scan mislukt of verborgen netwerk in de buurt: dan toch proberen
-            if (best > -999 || n_zicht <= 0 || verborgen) { sterkte[n] = best; volg[nv++] = n; }
+            if (best > -999 || n_zicht <= 0 || verborgen) {
+                // volgorde: zelf gekozen netwerk, dan (slave) dat van de master, dan het sterkste signaal
+                if (_wv_voorkeur[0] && !strcmp(wc[n].ssid, _wv_voorkeur)) best += 2000;
+                else if (net_modus == NET_SLAVE && _wv_master[0] && !strcmp(wc[n].ssid, _wv_master)) best += 1000;
+                sterkte[n] = best; volg[nv++] = n;
+            }
         }
         for (int a = 1; a < nv; a++) {          // sorteren: sterkste signaal eerst
             int v = volg[a], b = a - 1;
@@ -531,6 +568,27 @@ static void netwerk_taak(void* param) {
         if (getij_gevraagd) getijdata_ophalen_aangevraagd    = false;
         if (meer_gevraagd)  getijdata_meer_laden_aangevraagd = false;
 
+        if (_wv_naar_master) {   // slave hoort de master niet: zit die op een ander (bekend, zichtbaar) netwerk?
+            _wv_naar_master = false;
+            _wv_laad();
+            if (_wv_master[0] && WiFi.status() == WL_CONNECTED && WiFi.SSID() != _wv_master && !wifi_ota_modus) {
+                bool bekend = false; WifiCred wc[WIFI_MAX_CREDS]; int cnt = _wc_laad(wc);
+                for (int i = 0; i < cnt; i++) if (!strcmp(wc[i].ssid, _wv_master)) bekend = true;
+                bool zichtbaar = false;
+                if (bekend) {
+                    int ns = WiFi.scanNetworks(false, false);
+                    for (int s = 0; s < ns; s++) if (WiFi.SSID(s) == _wv_master) zichtbaar = true;
+                    WiFi.scanDelete();
+                }
+                if (bekend && zichtbaar) {
+                    logboek_log("WiFi: naar het netwerk van de master (%s) voor ESP-NOW", _wv_master);
+                    WiFi.disconnect(false); wifi_verbonden = false;
+                    vTaskDelay(300 / portTICK_PERIOD_MS);
+                    _wifi_verbinden_intern();
+                }
+            }
+        }
+
         melding_hartslag_check();                  // plant hartslagbericht indien het tijd is
         bool melding_gevraagd = melding_wacht();   // berichten in de wachtrij?
 
@@ -629,6 +687,11 @@ bool wifi_verbind(const char* ssid, const char* wachtwoord) {
     // wachtwoord wordt bij een nieuwe poging voor dezelfde SSID overschreven;
     // de achtergrondtaak probeert opgeslagen netwerken zelf opnieuw.
     wifi_creds_toevoegen(ssid, wachtwoord);
+    _wv_laad();
+    if (ssid && strcmp(ssid, _wv_voorkeur)) {   // zelf gekozen: dit netwerk gaat voortaan voor
+        strncpy(_wv_voorkeur, ssid, sizeof(_wv_voorkeur) - 1); _wv_voorkeur[sizeof(_wv_voorkeur) - 1] = 0;
+        _wv_bewaar("voorkeur", _wv_voorkeur);
+    }
     WiFi.disconnect(true);
     vTaskDelay(200 / portTICK_PERIOD_MS);
     _wifi_kies_sterkste_ap();

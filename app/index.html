@@ -3,6 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
 <title>BKOS</title>
 <style>
 :root{
@@ -15,7 +19,7 @@
 html,body{height:100%;}
 body{
   background:var(--bg);color:var(--text);
-  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+  font-family:var(--fnt-gekozen,-apple-system),-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
   -webkit-user-select:none;user-select:none;
   padding-bottom:env(safe-area-inset-bottom);
 }
@@ -47,6 +51,15 @@ header button.lock{
   border-radius:8px;padding:8px 12px;font-size:1.1rem;line-height:1;flex:none;
 }
 header button.lock.open{color:var(--green);border-color:var(--green);}
+/* Schuifknop BKOS-weergave: aan (groen) = nagebouwd boordcomputerscherm, uit = klassieke webapp */
+header button.schuif{background:none;border:0;color:var(--text-dim);display:flex;align-items:center;gap:7px;padding:4px 6px 4px 0;
+  font-size:.74rem;font-weight:700;letter-spacing:.5px;flex:none;cursor:pointer;margin-right:4px;}
+header button.schuif i{position:relative;width:40px;height:22px;border-radius:11px;background:var(--surface2);border:1px solid var(--border);transition:background .2s,border-color .2s;}
+header button.schuif b{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--text-dim);transition:left .2s,background .2s;}
+header button.schuif.aan{color:var(--green);}
+header button.schuif.aan i{background:var(--green);border-color:var(--green);}
+header button.schuif.aan b{left:20px;background:#fff;}
+header button.schuif.laden{opacity:.5;}
 
 section{margin-top:18px;}
 section h2{
@@ -58,6 +71,10 @@ section h2{
 .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;}
 @media (max-width:400px){ .grid4{grid-template-columns:repeat(2,1fr);} }
 
+button,input,select,textarea{font-family:inherit;}
+/* Basislettertype (ORBITRON) voor veldnamen, kopjes en toelichtingen in de instellingen; wat je kunt
+   veranderen (knoppen, invoer) blijft het gekozen lettertype — zelfde regels als TFT_BASIS op het toestel */
+#tabInstellingen h2,#tabInstellingen label,#tabInstellingen p{font-family:var(--fnt-basis,inherit),-apple-system,system-ui,sans-serif;}
 button.mbtn{
   background:var(--surface);border:1px solid var(--border);color:var(--text-dim);
   border-radius:10px;padding:14px 6px;font-size:.82rem;font-weight:600;letter-spacing:.5px;
@@ -197,31 +214,53 @@ button.pbtn.locked, button.sw:disabled{opacity:.5;}
 #botenOverlay button.boot.hier{background:#0e3a55;color:#7fe3ff;}
 #botenOverlay button.boot small{display:block;font-weight:400;color:var(--text-dim);font-size:.72rem;margin-top:2px;}
 
-/* ─── BKOS-weergave: het scherm van de boordcomputer nagebouwd ─────────────── */
-#bkosBalk{display:none;position:sticky;top:0;z-index:19;background:var(--surface);border-bottom:1px solid var(--surface3);padding:6px 12px;gap:6px;flex-wrap:wrap;align-items:center;font-size:.72rem;color:var(--text-dim);}
-body.bkos #bkosBalk{display:flex;}
-#bkosBalk button{background:var(--surface2);color:var(--text-dim);border:1px solid var(--surface3);border-radius:8px;padding:6px 10px;font-size:.72rem;cursor:pointer;}
-#bkosBalk button.act{background:#0e3a55;color:#7fe3ff;border-color:#1b6a94;}
-#bkosBalk .sp{flex:1;}
-#bkosNav,#bkosToegang{display:none;}
+/* ─── BKOS-weergave: het scherm van de boordcomputer, pixel voor pixel (canvas 800x480) ── */
+#berOverlay{position:fixed;inset:0;background:rgba(4,10,16,.82);z-index:55;display:flex;align-items:center;justify-content:center;padding:20px;}
+#berOverlay.hidden{display:none;}
+#berCard{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px 20px;width:100%;max-width:360px;}
+#berCard h3{color:var(--cyan);font-size:1rem;margin-bottom:6px;}
+#berCard h3.nood{color:var(--amber);}
+#berCard p{color:var(--text-dim);font-size:.8rem;margin-bottom:14px;}
+#berCard input{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:1rem;padding:11px 12px;margin-bottom:10px;-webkit-user-select:text;user-select:text;}
+#berErr{color:var(--red);font-size:.78rem;min-height:1.1em;margin-bottom:10px;}
+#berCard .row{display:flex;gap:8px;}
+#berCard button{flex:1;border-radius:10px;padding:12px;font-size:.9rem;font-weight:600;border:1px solid var(--border);}
+#berCard button.ok{background:var(--cyan);color:#04121c;border-color:var(--cyan);}
+#berCard button.cancel{background:var(--surface2);color:var(--text-dim);}
+#bkosCv,#bkosToegang{display:none;}
 body.bkos #bgFixed{display:none;}
+/* Eén header, daaronder het scherm zo groot als past (5:3) — de pagina zelf scrolt nooit.
+   --bkTop = hoogte van header (+ eventuele bootbalk), gemeten door bkosMaat(). */
+body.bkos{height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column;}
+body.bkos header{display:none;}
+/* Schermvullend (knop, F11 of als app op het beginscherm): zwart, geen rand, scherm zo groot mogelijk en gecentreerd */
+body.bkos.volscherm{background:#000;justify-content:center;}
+body.bkos.volscherm .wrap{margin:0 auto;border:0;border-radius:0;
+  width:min(100vw,calc((100vh - var(--bkTop,0px)) * 5 / 3));width:min(100vw,calc((100dvh - var(--bkTop,0px)) * 5 / 3));}
+#volToast{display:none;position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:70;background:var(--surface2);color:var(--text);
+  border:1px solid var(--border);border-radius:10px;padding:10px 14px;font-size:.82rem;max-width:90vw;text-align:center;}   /* BKOS-weergave: geen eigen header, slotje + sync zitten in de statusbalk van het scherm */
 body.bkos .wrap{
-  position:relative;max-width:none;padding:0;margin:10px auto;overflow:hidden;
-  display:flex;flex-direction:column;background:var(--bg) center/cover no-repeat;
-  border:2px solid var(--border);border-radius:14px;
-  aspect-ratio:5/3;width:min(calc(100vw - 20px),calc((100vh - 130px) * 5 / 3));
-  --navh:56px;
+  position:relative;flex:none;max-width:none;padding:0;margin:8px auto;overflow:hidden;background:#000;
+  border:2px solid var(--border);border-radius:12px;aspect-ratio:5/3;
+  width:min(calc(100vw - 16px),calc((100vh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 5 / 3));
+  width:min(calc(100vw - 16px),calc((100dvh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 5 / 3));
 }
-body.bkos.staand .wrap{aspect-ratio:3/5;width:min(calc(100vw - 20px),calc((100vh - 130px) * 3 / 5));}
+body.bkos #bkosCv{display:block;position:absolute;left:0;top:0;width:100%;height:100%;z-index:1;cursor:pointer;}
 body.bkos .wrap > .tabbar{display:none;}
-body.bkos .wrap > .tabpane{flex:1;min-height:0;overflow-y:auto;padding:0 12px 12px;background:rgba(12,26,38,.55);}
-body.bkos #bkosNav{display:flex;flex:none;height:var(--navh);gap:4px;padding:5px;background:var(--surface);border-top:1px solid var(--border);overflow-x:auto;}
-body.bkos #bkosNav button{flex:1 0 auto;min-width:64px;background:var(--surface2);color:var(--text);border:1px solid var(--surface3);border-radius:8px;font-size:.78rem;font-weight:600;cursor:pointer;}
-body.bkos #bkosNav button.act{background:#0e3a55;color:#7fe3ff;border-color:var(--cyan);}
-body.bkos #bkosNav button.slot{opacity:.55;}
-body.bkos .wrap.geblurd > .tabpane{filter:blur(8px);pointer-events:none;overflow:hidden;}
+body.bkos #tabInstellingen > .tabbar{display:none;}   /* in de BKOS-weergave kies je het onderdeel via de CONFIG-categorieën */
+/* schermen die nog niet nagebouwd zijn: de gewone inhoud staat tussen de echte statusbalk (42px) en navigatiebalk (42px) */
+body.bkos .wrap .tabpane{position:absolute;left:0;right:0;top:8.75%;bottom:8.75%;z-index:2;overflow-y:auto;padding:0 12px 12px;background:var(--bg);}
+body.bkos .wrap.bkVolledig .tabpane{display:none !important;}
+/* onderdelen BINNEN Instellingen (instSub*) gewoon in de stroom van hun ouder, niet nogmaals los over het scherm */
+body.bkos #tabInstellingen .tabpane{position:static;padding:0;background:transparent;overflow:visible;}
+body.bkos .wrap.geblurd .tabpane{filter:blur(8px);pointer-events:none;overflow:hidden;}
 body.bkos .wrap.geblurd #bkosToegang{display:flex;}
-#bkosToegang{position:absolute;left:0;right:0;top:0;bottom:var(--navh);align-items:center;justify-content:center;padding:16px;z-index:5;}
+#bkosNiet{display:none;position:absolute;left:0;right:0;top:8.75%;bottom:8.75%;align-items:center;justify-content:center;padding:16px;z-index:4;background:var(--bg);}
+body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
+#bkosNiet .kaart{background:rgba(21,37,53,.96);border:1px solid var(--border);border-radius:12px;padding:18px 20px;max-width:380px;text-align:center;}
+#bkosNiet b{display:block;color:var(--cyan);font-size:1rem;margin-bottom:6px;}
+#bkosNiet p{font-size:.82rem;color:var(--text);}
+#bkosToegang{position:absolute;left:0;right:0;top:8.75%;bottom:8.75%;align-items:center;justify-content:center;padding:16px;z-index:5;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);}
 #bkosToegang .kaart{background:rgba(21,37,53,.96);border:1px solid var(--amber);border-radius:12px;padding:18px 20px;max-width:340px;text-align:center;}
 #bkosToegang b{display:block;color:var(--amber);font-size:1rem;margin-bottom:6px;}
 #bkosToegang p{font-size:.82rem;color:var(--text);margin-bottom:12px;}
@@ -242,18 +281,27 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
 #bkosStart button.sec,#bkosStart a.sec{background:#0b2233;color:#9ec3d6}
 #bkosStart .melding{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:#2a1a12;color:#ffb27a;font-size:13px;display:none}
 #bkosStart .hint{margin-top:16px;font-size:12px;color:#5f8399}
-#bkosTegels{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:0 0 12px}
-#bkosTegels .tegel{background:#0e3a55;color:#7fe3ff;border-radius:12px;padding:14px;text-align:left;min-height:110px;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;border:0;font:inherit;margin:0;width:auto}
-#bkosTegels .tegel.uit{background:#0b2233;color:#6f93a8}
-#bkosTegels .tegel .ico{font-size:26px}
-#bkosTegels .tegel b{display:block;font-size:16px}
-#bkosTegels .tegel small{display:block;font-size:11px;color:#8fb3c7;margin-top:2px}
-#bkosTegels .tegel .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#555;margin-right:5px}
-#bkosTegels .tegel.in .dot{background:#00dc64}
+#bkosTegels,#bkosOnlineTegels{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:0 0 12px}
+#bkosTegels .tegel,#bkosOnlineTegels .tegel{background:#0e3a55;color:#7fe3ff;border-radius:12px;padding:14px;text-align:left;min-height:110px;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;border:0;font:inherit;margin:0;width:auto}
+#bkosTegels .tegel.uit,#bkosOnlineTegels .tegel.uit{background:#0b2233;color:#6f93a8}
+#bkosTegels .tegel .ico,#bkosOnlineTegels .tegel .ico{font-size:26px}
+#bkosTegels .tegel b,#bkosOnlineTegels .tegel b{display:block;font-size:16px}
+#bkosTegels .tegel small,#bkosOnlineTegels .tegel small{display:block;font-size:11px;color:#8fb3c7;margin-top:2px}
+#bkosTegels .tegel .dot,#bkosOnlineTegels .tegel .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#555;margin-right:5px}
+#bkosTegels .tegel.in .dot,#bkosOnlineTegels .tegel.in .dot{background:#00dc64}
 #bkosTegels a.wifi{font-size:11px;color:#7fe3ff;margin-top:6px;display:inline-block}
 #bkosBanner{display:none;position:sticky;top:0;z-index:50;background:#1b2a35;color:#ffd58a;font-size:12px;padding:6px 10px;text-align:center}
 #bkosBanner a{color:#7fe3ff}
+#bkosOnline{margin:0 0 16px;padding:12px;border-radius:12px;background:#0a1c2a}
+#bkosOnline h2{margin:0 0 8px;font-size:15px;color:#7fe3ff}
+#bkosOnline .wie{font-size:12px;color:#8fb3c7;margin:0 0 10px}
+#bkosOnline .rij{display:flex;gap:8px}
+#bkosOnline .rij input{flex:1;min-width:0;padding:12px;border-radius:10px;border:1px solid #1d4660;background:#06131f;color:#e6f1f7;font-size:17px;letter-spacing:3px;text-transform:uppercase}
+#bkosOnline .rij button{width:auto;margin:0;padding:12px 16px}
+#bkosStart button.klein{display:inline-block;width:auto;padding:6px 10px;font-size:12px;margin:0;background:transparent;color:#8fb3c7}
 </style>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 
 <script>
 (function(){
@@ -263,6 +311,9 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
       INF='b4b05a01-5d3e-4c6b-9a77-0c4b05000004';
   var LS='bkos_app_boten';
   var device=null, info=null, huidigId=null, huidigSocket=null;
+  var RELAY='https://bkos-relay.brennycc86.workers.dev', online=null, onlineBoten=[], fbAuth=null;
+  var FB={apiKey:"AIzaSyAaA8n67JaBUmjMJfOJsxBGBOUS7foOfJA",authDomain:"brennycc86-apps.firebaseapp.com",projectId:"brennycc86-apps",
+          appId:"1:144197829489:web:7ded3fe52355e9f9f92cd0"};
   var bekend={};   // id -> {id,naam,boot,ip,ap,dev,gezien}
   function $(i){return document.getElementById(i);}
   function esc(t){return String(t==null?'':t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
@@ -306,12 +357,56 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
     }).catch(function(e){ if(s.onerror) s.onerror(e); sluit(); });
   }
 
+  // Via internet: echte WebSocket naar de relay, die de berichten met de boordcomputer uitwisselt.
+  // Zelfde gedrag als een WebSocket naar de boordcomputer zelf; relay-statusberichten worden hier afgevangen.
+  function RelaySocket(boot){
+    var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null;
+    var w=null, dicht=false;
+    s.send=function(t){ if(w&&w.readyState===1) w.send(t); };
+    s.close=function(){ dicht=true; if(w) try{w.close();}catch(e){} };
+    fbAuth.currentUser.getIdToken().then(function(tok){
+      if(dicht) return;
+      w=new WebSocket(RELAY.replace('https','wss')+'/verbind?boot='+encodeURIComponent(boot.id)+'&token='+encodeURIComponent(tok));
+      w.onmessage=function(ev){
+        if(typeof ev.data==='string' && ev.data.indexOf('{"t":"relay"')===0){
+          try{ var r=JSON.parse(ev.data);
+            if(r.status==='online'){ melding(''); if(s.readyState!==1){ s.readyState=1; $('bkosStart').style.display='none'; banner(); if(s.onopen) s.onopen({}); } }
+            else if(r.status==='offline'){ melding(esc(boot.naam||'De boot')+' is nu niet online (geen internet aan boord, of ONLINE TOEGANG staat uit).'); }
+          }catch(e){}
+          return;
+        }
+        if(s.onmessage) s.onmessage(ev);
+      };
+      w.onclose=function(){ s.readyState=3; if(s.onclose) s.onclose({}); };
+      w.onerror=function(e){ if(s.onerror) s.onerror(e); };
+    }).catch(function(e){ s.readyState=3; melding('Inloggen verlopen: log opnieuw in.'); if(s.onclose) s.onclose({}); });
+  }
+  function relayVraag(pad,body){
+    return fbAuth.currentUser.getIdToken().then(function(tok){
+      return fetchEcht(RELAY+pad,{method:body?'POST':'GET',headers:{'Authorization':'Bearer '+tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+    }).then(function(r){ return r.json(); });
+  }
+  function onlineTeken(){
+    var h='';
+    onlineBoten.forEach(function(b){
+      h+='<div><button class="tegel '+(b.online?'in':'uit')+'" onclick="BKOS_UI.openOnline(\''+esc(b.id)+'\')">'
+        +'<span class="ico">&#127760;</span><span><b>'+esc(b.naam||'Boot')+'</b>'
+        +'<small><span class="dot"></span>'+(b.online?'online':'offline')+'</small></span></button></div>';
+    });
+    $('bkosOnlineTegels').innerHTML=h;
+  }
+  function onlineLaad(){
+    relayVraag('/boten').then(function(d){ if(d&&d.ok){ onlineBoten=d.boten||[]; onlineTeken(); } }).catch(function(){});
+  }
+  var fetchEcht=window.fetch.bind(window);
+
   function banner(){
     var b=$('botenBalk'); if(!b) return;
     $('botenNaam').textContent=(info&&(info.boot||info.naam))||'BKOS';
     $('botenBtn').style.display=''; $('botenBtn').onclick=function(){ BKOS_UI.terug(); };
     b.style.display='flex';
-    var t='Bluetooth: berichten, bestanden en foto’s werken alleen via WiFi.', adr=info&&(info.ip||info.ap), x=$('bkosBanner');
+    var t=(online?'Via internet':'Bluetooth')+': berichten, bestanden en foto’s werken alleen via WiFi aan boord.', adr=info&&(info.ip||info.ap), x=$('bkosBanner');
+    if(online) $('botenNaam').textContent=online.naam||'Boot';
     if(adr) t+=' <a href="http://'+adr+'/">Open via WiFi ('+adr+')</a>';
     x.innerHTML=t; x.style.display='block';
   }
@@ -319,7 +414,10 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
   // Zonder netwerk-endpoints (alleen WiFi): netjes falen i.p.v. 404's van github.io
   function fetchUit(){ window.fetch=function(){ return Promise.reject(new Error('Alleen via WiFi')); }; }
 
-  window.BKOS_TRANSPORT={ maak:function(){ return device? (huidigSocket=new BleSocket(device)) : null; } };
+  window.BKOS_TRANSPORT={ maak:function(){
+    if(online) return (huidigSocket=new RelaySocket(online));
+    return device? (huidigSocket=new BleSocket(device)) : null;
+  } };
 
   // ── Tegels ──
   function registreer(dev){
@@ -364,9 +462,30 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
         var b=registreer(d); b.gezien=Date.now(); lsBewaar(); teken(); verbind(b);
       }).catch(function(e){ if(e&&e.name!=='NotFoundError') melding('Bluetooth: '+(e.message||e)); else melding('Geen boordcomputer (master) gevonden. Staat Bluetooth-app aan in CONFIG → VERBINDINGEN?'); });
     },
-    open:function(id){ verbind(bekend[id]); },
+    open:function(id){ online=null; verbind(bekend[id]); },
+    openOnline:function(id){
+      var b=null; onlineBoten.forEach(function(x){ if(x.id===id) b=x; });
+      if(!b) return;
+      melding(''); device=null; info=null; online=b; fetchUit(); connect();
+    },
+    inloggen:function(){
+      melding('');
+      fbAuth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(function(e){
+        if(e&&e.code==='auth/popup-blocked') return fbAuth.signInWithRedirect(new firebase.auth.GoogleAuthProvider());
+        if(e&&e.code!=='auth/popup-closed-by-user') melding('Inloggen mislukt: '+(e.message||e));
+      });
+    },
+    uitloggen:function(){ fbAuth.signOut(); },
+    koppel:function(){
+      var c=($('bkosCode').value||'').trim().toUpperCase();
+      if(c.length<6){ melding('Vul de 6 tekens van het scherm van de boordcomputer in.'); return; }
+      relayVraag('/koppel',{code:c}).then(function(d){
+        if(d&&d.ok){ $('bkosCode').value=''; melding(''); onlineLaad(); }
+        else melding('Koppelen lukt niet: '+((d&&d.fout)||'onbekende fout'));
+      }).catch(function(){ melding('Koppelen lukt niet: geen verbinding met de server.'); });
+    },
     terug:function(){
-      var s=huidigSocket; device=null; huidigSocket=null;
+      var s=huidigSocket; device=null; huidigSocket=null; online=null;
       if(s) s.close();
       $('bkosStart').style.display='flex'; $('bkosBanner').style.display='none'; $('botenBalk').style.display='none';
       teken();
@@ -385,6 +504,15 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
     var o=lsLees(); Object.keys(o).forEach(function(k){ bekend[k]=o[k]; });
     teken(); scanStart();
     setInterval(teken,5000);
+    if(window.firebase){
+      firebase.initializeApp(FB); fbAuth=firebase.auth();
+      fbAuth.onAuthStateChanged(function(u){
+        $('bkosUit').style.display=u?'none':''; $('bkosIn').style.display=u?'':'none';
+        if(u){ $('bkosWie').textContent='Ingelogd als '+(u.email||u.displayName||''); onlineLaad(); }
+        else { onlineBoten=[]; onlineTeken(); }
+      });
+      setInterval(function(){ if(fbAuth.currentUser && $('bkosStart').style.display!=='none') onlineLaad(); },20000);
+    } else $('bkosOnline').style.display='none';
     $('bkosHint').textContent = navigator.bluetooth ? 'Bluetooth vindt alleen boordcomputers in master-modus.' : uitleg();
   });
 })();
@@ -395,6 +523,18 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
 <div id="bkosStart"><div class="kaart">
   <h1>BKOS</h1>
   <p id="bkosSub">Je boordcomputers. Tik op een tegel om te verbinden.</p>
+  <div id="bkosOnline">
+    <h2>&#127760; Via internet</h2>
+    <div id="bkosUit"><button onclick="BKOS_UI.inloggen()">Inloggen met Google</button>
+      <div class="wie">Daarna kun je je boot overal ter wereld bedienen. Zet op de boordcomputer CONFIG &rarr; TOEGANG &rarr; ONLINE TOEGANG aan.</div></div>
+    <div id="bkosIn" style="display:none">
+      <div class="wie"><span id="bkosWie"></span> <button class="klein" onclick="BKOS_UI.uitloggen()">uitloggen</button></div>
+      <div id="bkosOnlineTegels" class="bkosRaster"></div>
+      <div class="wie">Boot toevoegen: op de boordcomputer CONFIG &rarr; TOEGANG &rarr; KOPPELEN, en die code hier invullen.</div>
+      <div class="rij"><input id="bkosCode" maxlength="6" placeholder="CODE" autocomplete="off"><button onclick="BKOS_UI.koppel()">Koppelen</button></div>
+    </div>
+  </div>
+  <h2 style="margin:0 0 8px;font-size:15px;color:#7fe3ff">&#128246; Via Bluetooth</h2>
   <div id="bkosTegels"></div>
   <button class="sec" id="bkosBtnZoek" onclick="BKOS_UI.zoek()">+ Boordcomputer zoeken</button>
   <div class="melding" id="bkosMelding"></div>
@@ -402,6 +542,7 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
 </div></div>
 
 
+<script src="/bkos_scherm.js"></script>
 <div id="bgFixed"></div>
 
 <header>
@@ -410,21 +551,12 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
     <b>BKOS</b>
     <span id="hdrSub">verbinden…</span>
   </div>
-  <button class="lock" id="weergBtn" onclick="bkosWissel()" title="Weergave: klassiek of BKOS (nagebouwd boordcomputerscherm)" style="margin-right:6px;font-size:.72rem;font-weight:700;">KLASSIEK</button>
+  <button class="schuif" id="weergBtn" onclick="bkosWissel()" title="BKOS-weergave (nagebouwd boordcomputerscherm) aan of uit"><span>BKOS</span><i><b></b></i></button>
   <button class="lock" id="lockBtn" onclick="lockClick()">&#128274;</button>
 </header>
-<div id="bkosBalk">
-  <span>Scherm:</span>
-  <button id="bkSyncBtn" onclick="bkosSyncWissel()" title="Synchroon: alle apparaten staan op hetzelfde scherm">SYNCHROON</button>
-  <span class="sp"></span>
-  <span>Stand:</span>
-  <button data-st="auto" onclick="bkosStand('auto')">AUTO</button>
-  <button data-st="liggend" onclick="bkosStand('liggend')">LIGGEND</button>
-  <button data-st="staand" onclick="bkosStand('staand')">STAAND</button>
-</div>
 
 <div id="botenBalk"><span>&#9875; <b id="botenNaam"></b></span><button id="botenBtn" onclick="botenKies(false)" style="display:none;">ANDERE BOOT &#9662;</button></div>
-<div id="botenOverlay"><div class="kaart"><h2>Kies je boot</h2><p>Actieve boordcomputers (masters) in dit netwerk.</p><div id="botenLijst"></div><button class="boot" id="botenSluit" onclick="botenSluit()" style="background:transparent;text-align:center;color:var(--text-dim);font-weight:400;">Sluiten</button></div></div>
+<div id="botenOverlay"><div class="kaart"><h2 id="botenTitel">Kies je boot</h2><p id="botenUitleg">Boordcomputers in dit netwerk.</p><div id="botenLijst"></div><button class="boot" id="botenSluit" onclick="botenSluit()" style="background:transparent;text-align:center;color:var(--text-dim);font-weight:400;">Sluiten</button></div></div>
 
 <div class="wrap">
   <div class="tabbar">
@@ -571,6 +703,7 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
     <div id="tabInstellingen" class="tabpane" style="display:none">
       <div class="tabbar" style="margin-top:0;">
         <button class="tabbtn active" data-subtab="boot" onclick="setSubTab('boot')">BOOT</button>
+        <button class="tabbtn" data-subtab="weergave" onclick="setSubTab('weergave')">WEERGAVE</button>
         <button class="tabbtn" data-subtab="verbindingen" onclick="setSubTab('verbindingen')">VERBINDINGEN</button>
         <button class="tabbtn" data-subtab="toegang" onclick="setSubTab('toegang')">TOEGANG</button>
         <button class="tabbtn" data-subtab="backup" onclick="setSubTab('backup')">BACKUP</button>
@@ -586,6 +719,16 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
           <div id="instEig"></div>
           <button class="mbtn" style="margin-top:8px;" onclick="instellingenOpslaan()">OPSLAAN</button>
           <div id="instMelding" style="font-size:.78rem;min-height:1.1em;margin-top:8px;"></div>
+        </section>
+      </div>
+
+      <div id="instSubWeergave" class="tabpane" style="display:none">
+        <section>
+          <h2>Weergave &amp; energie</h2>
+          <p id="weergSyncInfo" style="font-size:.78rem;color:var(--text-dim);margin-bottom:10px;"></p>
+          <div id="weergVelden"><p style="font-size:.85rem;color:var(--text-dim);">Laden&hellip;</p></div>
+          <div id="weergMelding" style="font-size:.78rem;min-height:1.1em;margin-top:8px;"></div>
+          <p style="font-size:.72rem;color:var(--text-dim);margin-top:10px;">Niet gedeeld (hangt van dit ene scherm af): scherm 180&deg; draaien, SCHERM PCLK en dubbele buffering. Die stel je in op de boordcomputer zelf.</p>
         </section>
       </div>
 
@@ -654,10 +797,18 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
           <h2>Instellingen exporteren/importeren</h2>
           <p style="font-size:.78rem;color:var(--text-dim);margin-bottom:8px;">Download alle instellingen (boot &amp; eigenaar, IO-namen/configuratie, PANEEL/LAMPEN, meldingen, gasten pincodes, WiFi, pincode — geen foto's) als één bestand. Handig bij het wisselen van bestandssysteem (SPIFFS/FATFS) of het overzetten naar een nieuwe boordcomputer.</p>
           <button class="mbtn" onclick="instellingenExport()">EXPORTEREN (DOWNLOAD)</button>
+          <button class="mbtn" style="margin-top:8px;" onclick="instellingenExport('io')">ALLEEN IO EXPORTEREN (namen + configuratie)</button>
           <input type="file" id="instImportInput" accept="application/json" style="display:none" onchange="instellingenImportUpload(this)">
           <button class="mbtn" style="margin-top:8px;" onclick="document.getElementById('instImportInput').click()">IMPORTEREN (BESTAND KIEZEN)</button>
-          <p style="font-size:.72rem;color:var(--text-dim);margin-top:8px;">Importeren overschrijft de huidige instellingen en herstart het apparaat automatisch.</p>
+          <p style="font-size:.72rem;color:var(--text-dim);margin-top:8px;">Importeren overschrijft alleen de instellingen die in het gekozen bestand staan (een IO-bestand raakt dus alleen de IO) en herstart het apparaat automatisch.</p>
           <div id="instBackupMelding" style="font-size:.78rem;min-height:1.1em;margin-top:8px;"></div>
+        </section>
+        <section>
+          <h2>Firmware bijwerken</h2>
+          <p style="font-size:.78rem;color:var(--text-dim);margin-bottom:8px;">Start de update op de boordcomputer: die zoekt de nieuwste versie in het ingestelde kanaal (beta of stabiel), downloadt hem en herstart. De voortgang zie je hier en op het scherm. De webapp verbindt na de herstart vanzelf opnieuw.</p>
+          <button class="mbtn" onclick="otaWebStart()">FIRMWARE NU BIJWERKEN</button>
+          <div id="otaWebMelding" style="font-size:.85rem;min-height:1.1em;margin-top:8px;"></div>
+          <div id="otaWebBalk" style="display:none;height:10px;border-radius:5px;background:var(--surface2);margin-top:6px;overflow:hidden;"><div id="otaWebVul" style="height:100%;width:0;background:var(--green);"></div></div>
         </section>
         <section>
           <h2>Firmware-updates zonder pincode</h2>
@@ -686,7 +837,8 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
     </section>
   </div>
   <div id="bkosToegang"><div class="kaart"><b id="bkToegKop">Geen toegang</b><p id="bkToegTekst"></p><button id="bkToegKnop" onclick="openPin()">INLOGGEN</button></div></div>
-  <nav id="bkosNav"></nav>
+  <div id="bkosNiet"><div class="kaart"><b id="bkNietKop"></b><p id="bkNietTekst"></p></div></div>
+  <canvas id="bkosCv" width="800" height="480"></canvas>
 </div>
 
 <div id="overlay" class="hidden">
@@ -698,6 +850,21 @@ body.bkos .wrap.geblurd #bkosToegang{display:flex;}
     <div class="row">
       <button class="cancel" onclick="closePin(false)">ANNULEER</button>
       <button class="ok" onclick="submitPin()">ONTGRENDEL</button>
+    </div>
+  </div>
+</div>
+
+<div id="volToast"></div>
+<div id="berOverlay" class="hidden">
+  <div id="berCard">
+    <h3 id="berKop">Wie stuurt dit bericht?</h3>
+    <p id="berTekst">De eigenaar ziet je naam en telefoonnummer, zodat hij contact met je kan opnemen.</p>
+    <input id="berNaam" type="text" maxlength="19" placeholder="Je naam" autocomplete="name">
+    <input id="berTel" type="tel" maxlength="15" placeholder="Je telefoonnummer" autocomplete="tel">
+    <div id="berErr"></div>
+    <div class="row">
+      <button class="cancel" id="berAnnuleer" onclick="berSluit()">ANNULEER</button>
+      <button class="ok" id="berOk" onclick="berVerstuur()">VERSTUUR</button>
     </div>
   </div>
 </div>
@@ -761,20 +928,35 @@ function wsUrl(){
   return 'ws://' + location.hostname + ':8080/';
 }
 
+// Hartslag: elke 5 s een ping; komt er 15 s niets terug (toestel slaapt, WiFi weg), dan is de
+// verbinding dood — meteen opnieuw verbinden in plaats van te blijven doen alsof alles werkt.
+var wsLaatste = 0;
+setInterval(function(){
+  if (!ws || ws.readyState !== 1) return;
+  if (Date.now() - wsLaatste > 15000) {
+    try { ws.onclose = null; ws.onmessage = null; ws.close(); } catch(e){}
+    ws = null; setConn(false); unlocked = false; setLock(false, 0); connect(); return;
+  }
+  send({t:'ping'});
+}, 5000);
 function connect(){
   try{
     if (window.BKOS_TRANSPORT) { ws = window.BKOS_TRANSPORT.maak(); if (!ws) return; }
     else ws = new WebSocket(wsUrl());
   }catch(e){ setTimeout(connect, 2000); return; }
   ws.onopen = function(){
+    wsLaatste = Date.now();
     setConn(true);
     var saved = localStorage.getItem(PIN_KEY);
     if (saved && !unlocked) { pendingPin = saved; autoPinSilent = true; send({t:'auth', pin:saved}); }
+    if (bkosAan && bkosScherm === 5) send({t:'info_scherm'});   // INFO stond al open vóór de verbinding er was
+    if (bkosAan && bkosScherm === 2) send({t:'meteo_scherm'});
   };
   ws.onclose = function(){ setConn(false); unlocked=false; setLock(false, 0); setTimeout(connect, 2000); };
   ws.onerror = function(){ try{ ws.close(); }catch(e){} };
   ws.onmessage = function(ev){
     var msg;
+    wsLaatste = Date.now();
     try{ msg = JSON.parse(ev.data); }catch(e){ return; }
     handleMsg(msg);
   };
@@ -792,6 +974,7 @@ function setConn(on){
   connected = on;
   document.getElementById('connDot').className = 'dot' + (on ? ' on' : '');
   _hdrSubRender();
+  bkosWebStaat();
 }
 
 function berichtSetOpen(open){
@@ -840,7 +1023,12 @@ function setLock(on, niv){
   // authenticatie) — tot toevallig een latere broadcast een her-render
   // triggerde. Vandaar "staat soms alles op slot, dan ineens niet".
   renderPaneel(); renderHuispaneel(); renderHuis(); renderState();
-  if (bkosAan) bkosToon(bkosScherm);
+  bkosWebStaat();
+  if (bkosAan) {
+    // Net ingelogd en synchroon: meteen naar het scherm waar de boordcomputer op staat
+    if (bkosSyncEff() && bkosBoardScherm >= 0) bkosToon(bkosBoardScherm); else bkosToon(bkosScherm);
+  }
+  if (bkosScherm === 5) send({t:'info_scherm'});   // wat je op INFO mag zien hangt af van je niveau
 }
 
 function setTab(naam){
@@ -851,16 +1039,41 @@ function setTab(naam){
     if (pane) pane.style.display = (t === naam) ? '' : 'none';
   });
   if (naam === 'fotos') { fotosInfo(); fotosLijst(); bfInfo(); bfLijst(); }
-  if (naam === 'instellingen') { instellingenLaden(); gastLaden(); meldingLaden(); berichtlimietLaden(); blokLaden(); setSubTab(subTab); }
+  if (naam === 'instellingen') { instellingenLaden(); gastLaden(); meldingLaden(); weergaveLaden(); berichtlimietLaden(); blokLaden(); setSubTab(subTab); }
   document.querySelectorAll('.tabbar')[0].querySelectorAll('.tabbtn').forEach(function(btn){
     btn.classList.toggle('active', btn.getAttribute('data-tab') === naam);
   });
 }
 
+// ─── Lettertype van de HTML-delen = lettertype van de boordcomputer ──────────────────────────
+// Het toestel heeft alleen bitmapletters (geen TTF: past niet in flash); de HTML-delen halen hetzelfde
+// lettertype bij Google Fonts zodra er internet is (anders blijft het systeemlettertype).
+// Volgorde = LETTERTYPEN in tools/genereer_lettertypen.py (index 1..18; 0 = klassiek).
+var CSS_LETTERTYPEN = [null, ['Lexend Exa',550], ['Russo One',400], ['Texturina',600], ['Atkinson Hyperlegible',400],
+  ['Lexend',600], ['Quicksand',700], ['Comfortaa',700], ['Michroma',400], ['Orbitron',600], ['Zilla Slab',400],
+  ['Dancing Script',700], ['Pacifico',400], ['Great Vibes',400], ['Allura',400], ['Grenze Gotisch',650],
+  ['UnifrakturMaguntia',400], ['Germania One',400], ['Oswald',500]];
+var _cssFnt = -1, _cssGeladen = {};
+function _cssLaad(i){
+  var f = CSS_LETTERTYPEN[i]; if (!f || _cssGeladen[i]) return;
+  _cssGeladen[i] = 1;
+  var l = document.createElement('link'); l.rel = 'stylesheet';
+  l.href = 'https://fonts.googleapis.com/css2?family=' + f[0].replace(/ /g, '+') + ':wght@' + f[1] + '&display=swap';
+  document.head.appendChild(l);
+}
+function zetCssLettertype(i){
+  i = i | 0; if (i === _cssFnt) return; _cssFnt = i;
+  _cssLaad(9); _cssLaad(i);   // 9 = ORBITRON: basislettertype
+  var r = document.documentElement.style;
+  r.setProperty('--fnt-basis', "'Orbitron'");
+  if (CSS_LETTERTYPEN[i]) r.setProperty('--fnt-gekozen', "'" + CSS_LETTERTYPEN[i][0] + "'");
+  else r.setProperty('--fnt-gekozen', "monospace");   // KLASSIEK
+}
+
 var subTab = 'boot';
 function setSubTab(naam){
   subTab = naam;
-  ['boot','verbindingen','toegang','backup'].forEach(function(t){
+  ['boot','weergave','verbindingen','toegang','backup'].forEach(function(t){
     var pane = document.getElementById('instSub' + t.charAt(0).toUpperCase() + t.slice(1));
     if (pane) pane.style.display = (t === naam) ? '' : 'none';
   });
@@ -877,14 +1090,41 @@ function lockClick(){
 }
 
 function handleMsg(msg){
+  if (typeof BKS !== 'undefined') {
+    BKS.zet(msg);
+    if (msg.t === 'ui' && msg.fnt != null) zetCssLettertype(msg.fnt);
+    if (bkosAan && (msg.t === 'ui' || msg.t === 'state' || msg.t === 'paneel' || msg.t === 'huispaneel' || msg.t === 'lampen' || msg.t === 'info' || msg.t === 'info_scherm' || msg.t === 'meteo_scherm' || msg.t === 'meteo_dag' || msg.t === 'meteo_getij' || msg.t === 'getij_stations' || msg.t === 'meteo_stroom' || msg.t === 'victron' || msg.t === 'io_full' || msg.t === 'io_delta')) bkosTeken();
+  }
   switch(msg.t){
     case 'io_full':
       ioData = msg; renderIO(); break;
     case 'io_delta':
       if (msg.ch < ioData.o.length) { ioData.o[msg.ch]=msg.o; ioData.i[msg.ch]=msg.i; renderIO(); }
       break;
+    case 'ota_web':
+      document.getElementById('otaWebMelding').textContent = 'Update gestart: de boordcomputer zoekt de nieuwste versie...';
+      break;
+    case 'ota_st':
+      document.getElementById('otaWebBalk').style.display = 'block';
+      document.getElementById('otaWebVul').style.width = msg.p + '%';
+      document.getElementById('otaWebMelding').textContent = 'Downloaden: ' + msg.p + '%' + (msg.p >= 100 ? ' — klaar, de boordcomputer herstart.' : '');
+      break;
     case 'scherm':
-      bkosBoardScherm = msg.s; if (bkosAan && bkosSync) bkosToon(msg.s); break;
+      bkosBoardScherm = msg.s;
+      if (bkosAan && bkosSyncEff()) {
+        // FOTO'S & BESTANDEN is op de boordcomputer een eigen scherm (21); in de app blijft het een CONFIG-onderdeel
+        if (msg.s === 21 && bkosScherm === 3 && BKS.S.cfgSectie === 'fotos') break;
+        if (msg.s === 6) { BKS.S.cfgSectie = 'backup'; bkosToon(3); break; }   // UPDATE-scherm: in de app = BACKUP & UPDATES (met voortgang)
+        if (msg.s === 3 && msg.c != null) BKS.S.cfgSectie = CFG_IDS[msg.c - 1] || null;
+        if (msg.s === 2 && msg.m != null) {   // METEO-tabblad (+ WEER: dagdetail/dagen) volgt de boordcomputer
+          var _mtVoor = BKS.meteoTabNu(), _md = BKS.zetMeteoTab(msg.m, msg.md, msg.mo);
+          if (_md >= 0) send({t:'meteo_dag', d:_md});
+          if (msg.m === 1 && _mtVoor !== 1) send({t:'meteo_getij'});
+        }
+        if (msg.s === 11 && msg.v != null) BKS.zetVicTab(msg.v);         // VICTRON-tabblad idem
+        bkosToon(msg.s);
+      }
+      break;
     case 'state':
       stateData = msg; renderState(); break;
     case 'net':
@@ -907,6 +1147,8 @@ function handleMsg(msg){
       renderGastBewerkt(msg); break;
     case 'melding':
       meldingData = msg; renderMelding(); break;
+    case 'weergave':
+      weergData = msg; renderWeergave(); break;
     case 'berichtlimiet':
       renderBerichtlimiet(msg); break;
     case 'blok_lijst':
@@ -932,6 +1174,9 @@ function handleMsg(msg){
       autoPinSilent = false; break;
     case 'auth_vereist':
       setLock(false, 0); break;
+    case 'geen_recht':   // ingelogd, maar deze pincode mag dit niet (bv. losse IO-kanalen alleen voor de eigenaar)
+      volToast('Dit mag je niet met deze pincode' + (unlocked ? ' (' + (NIVEAU_NAMEN[niveau] || 'gast') + ')' : '') + '. Log in met de eigenaarspincode om dit te schakelen.');
+      break;
     default: break;
   }
 }
@@ -968,7 +1213,14 @@ function submitPin(){
   var v = document.getElementById('pinInput').value;
   if (v.length !== 4){ document.getElementById('pinErr').textContent = '4 cijfers invoeren'; return; }
   pendingPin = v; autoPinSilent = false;
+  document.getElementById('pinErr').textContent = '';
+  if (!ws || ws.readyState !== 1) { document.getElementById('pinErr').textContent = 'Geen verbinding met de boordcomputer \u2014 even wachten of de pagina vernieuwen.'; return; }
   send({t:'auth', pin:v});
+  var poging = v;
+  setTimeout(function(){
+    if (!unlocked && pendingPin === poging && !document.getElementById('overlay').classList.contains('hidden') && !document.getElementById('pinErr').textContent)
+      document.getElementById('pinErr').textContent = 'Geen antwoord van de boordcomputer.';
+  }, 5000);
 }
 document.getElementById('pinInput').addEventListener('keydown', function(e){
   if (e.key === 'Enter') submitPin();
@@ -1481,7 +1733,7 @@ function stuurBerichtVrij(){
 // Puur cosmetisch, dus altijd toegepast (ook zonder pincode) — het UPLOADEN
 // van een nieuwe foto blijft wel achter de pincode (zie de #gated-sectie).
 function achtergrondToepassen(){
-  var liggend = bkosAan ? bkosLiggend() : window.matchMedia('(orientation: landscape)').matches;
+  var liggend = window.matchMedia('(orientation: landscape)').matches;   // (bkosLiggend() bestaat sinds .6 niet meer — gaf een JS-fout die de hele pagina, incl. inloggen, stillegde)
   var slot = liggend ? 'liggend' : 'staand';
   fetch('/achtergrond/info').then(function(r){ return r.json(); }).then(function(d){
     var aanwezig = liggend ? d.liggend : d.staand;
@@ -1901,17 +2153,18 @@ function instellingenOpslaan(){
   setTimeout(function(){ el.textContent = ''; }, 3000);
 }
 
-function instellingenExport(){
+function instellingenExport(soort){
   if (needAuth()) return;
   var pin = localStorage.getItem(PIN_KEY) || '';
+  var io = soort === 'io';
   var el = document.getElementById('instBackupMelding');
   el.style.color = 'var(--text-dim)'; el.textContent = 'Bezig met voorbereiden...';
-  fetch('/instellingen/export?pin=' + encodeURIComponent(pin))
+  fetch('/instellingen/export?pin=' + encodeURIComponent(pin) + (io ? '&alleen=io' : ''))
     .then(function(r){ if (!r.ok) throw new Error('status ' + r.status); return r.blob(); })
     .then(function(blob){
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
-      a.href = url; a.download = 'bkos_backup.json';
+      a.href = url; a.download = io ? 'bkos_io.json' : 'bkos_backup.json';
       document.body.appendChild(a);
       a.click();
       // Direct verwijderen kan in sommige browsers de download afbreken —
@@ -2080,6 +2333,61 @@ function gastVerwijderen(i){
 // ─── INSTELLINGEN → VERBINDINGEN: Meldingen (CallMeBot Signal/WhatsApp) ────
 // De lange Signal-/WhatsApp-code is vervelend intypen op het scherm van de
 // boordcomputer — vanaf hier gewoon te plakken.
+// ─── WEERGAVE & ENERGIE (instellingen_sync.h op het toestel) ─────────────────
+// Altijd synchroon met de boordcomputer waarmee de webapp verbonden is; die geeft het via
+// ESP-NOW door aan de andere boordcomputers (als daar WEERGAVE SYNCHROON aan staat).
+var weergData = null;
+function weergaveLaden(){ send({t:'weergave_get'}); }
+function weergaveSet(veld, waarde){
+  if (needAuth()) { renderWeergave(); return; }
+  var o = {t:'weergave_set'}; o[veld] = waarde; send(o);
+  var m = document.getElementById('weergMelding'); if (m) { m.style.color = 'var(--text-dim)'; m.textContent = 'Opgeslagen op de boordcomputer'; }
+}
+function _wKeuze(label, veld, opties, huidig){
+  var h = '<label style="font-size:.72rem;color:var(--text-dim);display:block;margin:10px 0 4px;">' + label + '</label>';
+  h += '<div style="display:grid;grid-template-columns:repeat(' + Math.min(opties.length, 4) + ',1fr);gap:6px;">';
+  opties.forEach(function(o){
+    h += '<button class="mbtn' + (o[0] === huidig ? ' active' : '') + '" style="padding:10px 4px;" onclick="weergaveSet(\'' + veld + '\',' + o[0] + ')">' + o[1] + '</button>';
+  });
+  return h + '</div>';
+}
+function _wVink(label, veld, aan){
+  return '<label style="display:flex;align-items:center;gap:8px;margin:10px 0;"><input type="checkbox"' + (aan ? ' checked' : '') +
+         ' onchange="weergaveSet(\'' + veld + '\', this.checked ? 1 : 0)"> ' + label + '</label>';
+}
+function _wSchuif(label, veld, w){
+  return '<label style="font-size:.72rem;color:var(--text-dim);display:flex;justify-content:space-between;margin:10px 0 4px;"><span>' + label +
+         '</span><b id="wv_' + veld + '" style="color:var(--text);">' + w + '%</b></label>' +
+         '<input type="range" min="5" max="100" step="5" value="' + w + '" style="width:100%;" oninput="document.getElementById(\'wv_' + veld +
+         '\').textContent=this.value+\'%\'" onchange="weergaveSet(\'' + veld + '\', parseInt(this.value,10))">';
+}
+function renderWeergave(){
+  var d = weergData, el = document.getElementById('weergVelden'); if (!el || !d) return;
+  var info = document.getElementById('weergSyncInfo');
+  if (info) info.textContent = d.rol === 2
+      ? (d.instSync ? 'Deze boordcomputer volgt de master: een wijziging hier geldt voor alle gekoppelde boordcomputers.' : 'WEERGAVE SYNCHROON staat uit op deze boordcomputer: wijzigingen gelden alleen hier.')
+      : d.rol === 1 ? 'Wijzigingen gelden voor deze master en alle gekoppelde boordcomputers met WEERGAVE SYNCHROON aan.'
+      : 'Wijzigingen gelden voor deze boordcomputer.';
+  var h = '';
+  h += _wKeuze('Lettertype', 'fnt', (d.fntNamen || []).map(function(n, i){ return [i, n]; }), d.fnt);
+  h += _wKeuze('Kleurenschema', 'schema', (d.schemaNamen || []).map(function(n, i){ return [i, n]; }), d.schema);
+  h += _wKeuze('Scherm dimmen na', 'timer', [[15,'15 s'],[30,'30 s'],[60,'1 min'],[120,'2 min'],[0,'NOOIT']], d.timer);
+  h += _wVink('Helderheid automatisch (dag/nacht + varen)', 'heldAuto', d.heldAuto);
+  h += _wSchuif('Overdag', 'heldDag', d.heldDag);
+  h += _wSchuif('Nacht (haven / anker)', 'heldNa', d.heldNa);
+  h += _wSchuif('Nacht (varend)', 'heldNv', d.heldNv);
+  h += _wKeuze('Opstart vaarmodus', 'bootVm', [[0,'HAVEN'],[1,'ZEILEN'],[2,'MOTOR'],[3,'ANKER']], d.bootVm);
+  h += _wVink('Ook automatisch wisselen (automodus)', 'bootAuto', d.bootAuto);
+  h += _wVink('Opstarten in HAVEN/ANKER opent het HAVEN-dashboard', 'bootHaven', d.bootHaven);
+  h += _wKeuze('Opstart verlichting', 'bootLt', [[0,'UIT'],[1,'AAN'],[2,'AUTO']], d.bootLt);
+  h += _wVink('Vaarmodus + verlichting onthouden na herstart', 'onthoud', d.onthoud);
+  h += _wKeuze('Slaap', 'slaapM', [[0,'GEEN'],[1,'LICHT']], d.slaapM);
+  h += _wKeuze('Slaap na', 'slaapT', [[0,'NOOIT'],[30,'30 s'],[60,'1 min'],[300,'5 min'],[600,'10 min']], d.slaapT);
+  h += _wKeuze('IO + netwerk interval', 'slaapI', [[10,'10 s'],[30,'30 s'],[60,'1 min'],[300,'5 min']], d.slaapI);
+  h += _wVink('Automatisch verbinden met open netwerken', 'wifiOpen', d.wifiOpen);
+  h += _wVink('Foutrapportage naar de ontwikkelaar', 'foutrap', d.foutrap);
+  el.innerHTML = h;
+}
 function meldingLaden(){ send({t:'melding_get'}); }
 var MEL_HARTSLAG_LBL = ['UIT', 'DAGELIJKS', 'WEKELIJKS'];
 function renderMelHartslag(){
@@ -2187,11 +2495,16 @@ function berichtlimietOpslaan(){
 // het netwerk (mDNS) en laat kiezen. De pincode is per boot apart (andere host = andere opslag).
 var botenData = null;
 function botenSluit(){ document.getElementById('botenOverlay').style.display = 'none'; try{ sessionStorage.setItem('bkos_gekozen','1'); }catch(e){} }
+function botenRol(m){ return m ? 'master' : 'slave'; }
 function botenKies(auto){
   if (!botenData) return;
-  var h = '<button class="boot hier" onclick="botenSluit()"><span class="ico">&#9875;</span>' + esc(botenData.eigen) + '<small>verbonden &middot; WiFi</small></button>';
-  (botenData.boten || []).forEach(function(b){
-    h += '<button class="boot" onclick="botenGa(\'' + esc(b.ip) + '\')"><span class="ico">&#9875;</span>' + esc(b.naam) + '<small>master &middot; ' + esc(b.ip) + '</small></button>';
+  var d = botenData, perBoot = d.via === 'boot';
+  document.getElementById('botenTitel').textContent = perBoot ? 'Kies een computer' : 'Kies je boot';
+  document.getElementById('botenUitleg').textContent = perBoot ? ('Boordcomputers van ' + d.eigen + ' in dit netwerk.') : 'Boordcomputers in dit netwerk.';
+  function label(boot, comp){ return perBoot ? (comp || boot) : (comp && comp !== boot ? boot + ' \u00b7 ' + comp : boot); }
+  var h = '<button class="boot hier" onclick="botenSluit()"><span class="ico">&#9875;</span>' + esc(label(d.eigen, d.comp)) + '<small>verbonden &middot; ' + botenRol(d.master) + ' &middot; WiFi</small></button>';
+  (d.boten || []).forEach(function(b){
+    h += '<button class="boot" onclick="botenGa(\'' + esc(b.ip) + '\')"><span class="ico">&#9875;</span>' + esc(label(b.naam, b.comp)) + '<small>' + botenRol(b.master) + ' &middot; ' + esc(b.ip) + '</small></button>';
   });
   document.getElementById('botenLijst').innerHTML = h;
   document.getElementById('botenSluit').style.display = auto ? 'none' : '';
@@ -2204,9 +2517,27 @@ function botenRender(autoOpen){
   bar.style.display = 'flex';
   document.getElementById('botenNaam').textContent = botenData.eigen;
   var meer = (botenData.boten || []).length > 0;
-  document.getElementById('botenBtn').style.display = meer ? '' : 'none';
+  var btn = document.getElementById('botenBtn');
+  btn.style.display = meer ? '' : 'none';
+  btn.innerHTML = (botenData.via === 'boot' ? 'ANDERE COMPUTER' : 'ANDERE BOOT') + ' &#9662;';
   var gekozen = false; try{ gekozen = !!sessionStorage.getItem('bkos_gekozen'); }catch(e){}
-  if (autoOpen && meer && !gekozen) botenKies(true);
+  // Automatisch kiezen alleen via bkos.local of <scheepsnaam>.local; wie het IP-adres intypt wil al hierheen.
+  if (!(autoOpen && meer && !gekozen && botenData.via !== 'ip')) return;
+  // Eén boot met precies één master: geen keuze nodig, meteen naar die master. Het keuzescherm
+  // alleen bij meerdere boten in het netwerk (bkos.local) of meerdere masters op één boot.
+  var d = botenData, eigenBid = d.bid || '', alle = [{bid: eigenBid, master: d.master, ip: ''}];
+  (d.boten || []).forEach(function(b){ alle.push({bid: b.bid || '', master: b.master, ip: b.ip}); });
+  var boten = {}; alle.forEach(function(c){ boten[c.bid] = 1; });
+  if (Object.keys(boten).length === 1) {
+    var masters = alle.filter(function(c){ return c.master; });
+    if (masters.length === 1) {
+      try{ sessionStorage.setItem('bkos_gekozen','1'); }catch(e){}
+      if (masters[0].ip) botenGa(masters[0].ip);   // anders zijn we al op de master
+      return;
+    }
+    if (masters.length === 0) return;   // alleen slaves: blijf hier
+  }
+  botenKies(true);
 }
 function botenLaad(eerste){
   fetch('/boten').then(function(r){ return r.json(); }).then(function(d){ botenData = d; botenRender(eerste); }).catch(function(){});
@@ -2237,11 +2568,13 @@ function blokWisAlles(){ if (needAuth()) return; send({t:'blok_wis', alles:1}); 
 
 
 // ─── BKOS-weergave ───────────────────────────────────────────────────────────
-// Bouwt het scherm van de boordcomputer na (liggend 800x480 of staand), met dezelfde navigatiebalk.
-// SYNCHROON: webapp en boordcomputer staan altijd op hetzelfde scherm (wissel je op de een, dan volgt de
-// ander). LOS: elk apparaat kiest zelf. Schermen waar je geen toegang toe hebt (zie min-niveau, gelijk
-// aan _scherm_min_niveau() in bkos_client.ino) worden geblurd met een melding getoond; de server dwingt
-// de toegang sowieso zelf af.
+// Het scherm van de boordcomputer, pixel voor pixel: de canvas wordt getekend door BKS (webapp_scherm.js),
+// een port van de teken-code in de firmware (zelfde 800x480 raster, font, iconen en live palet).
+// HOME en HAVEN zijn volledig nagebouwd; de overige schermen tonen de echte statusbalk en navigatiebalk
+// met de gewone inhoud ertussen. SYNCHROON: webapp en boordcomputer staan altijd op hetzelfde scherm
+// (wissel je op de een, dan volgt de ander). ASYNCHROON: elk apparaat kiest zelf. Schermen waar je geen
+// toegang toe hebt (zie min-niveau, gelijk aan _scherm_min_niveau() in bkos_client.ino) worden geblurd met
+// een melding getoond; de server dwingt de toegang sowieso zelf af.
 var BK_SCHERMEN = {
   0:  {n:'HOME',      tab:'boot',         min:NIVEAU_GAST},
   20: {n:'HAVEN',     tab:'huis',         min:NIVEAU_GAST},
@@ -2251,86 +2584,306 @@ var BK_SCHERMEN = {
   2:  {n:'METEO',     tab:'onbekend',     min:NIVEAU_GAST},
   3:  {n:'CONFIG',    tab:'instellingen', min:NIVEAU_EIGENAAR},
   21: {n:'BESTANDEN', tab:'fotos',        min:NIVEAU_EIGENAAR},
-  5:  {n:'INFO',      tab:'info',         min:NIVEAU_GEEN}
+  11: {n:'VICTRON',   tab:'onbekend',     min:NIVEAU_GAST},
+  5:  {n:'INFO',      tab:'info',         min:NIVEAU_GEEN},
+  16: {n:'BERICHT',   tab:'info',         min:NIVEAU_GEEN}
 };
-var BK_NAV = [[0,'HOME'],[1,'IO'],[2,'METEO'],[15,'PANEEL'],[21,'BESTANDEN'],[3,'CONFIG'],[5,'INFO']];
-var BK_NAAM = {4:'WIFI',7:'IO CFG',8:'APPS',11:'VICTRON',12:'NETWERK',13:'BRUG',14:'MELDINGEN',16:'BERICHT',17:'TIJD',18:'LAMPEN',19:'KLEUR',22:'GASTEN',23:'APPSTORE',25:'POST'};
+var CFG_IDS = ['boot','weergave','verbindingen','toegang','fotos','backup'];   // = CFG_CATS / tegels op de boordcomputer
+var BK_NAAM = {4:'WIFI',6:'UPDATE',7:'IO CFG',8:'APPS',11:'VICTRON',12:'NETWERK',13:'BRUG',14:'MELDINGEN',16:'BERICHT',17:'TIJD',18:'LAMPEN',19:'KLEUR',22:'GASTEN',23:'APPSTORE',25:'POST'};
 function _bkLs(k,d){ try{ var v=localStorage.getItem(k); return v===null?d:v; }catch(e){ return d; } }
 function _bkLsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
-var bkosAan = _bkLs('bkos_weergave','klassiek') === 'bkos';
+var bkosAan = _bkLs('bkos_weergave','klassiek') === 'bkos' && typeof BKS !== 'undefined';
 var bkosSync = _bkLs('bkos_sync','1') !== '0';
-var bkosStandKeuze = _bkLs('bkos_stand','auto');
-var bkosScherm = 5, bkosBoardScherm = -1;
-function bkosLiggend(){
-  if (bkosStandKeuze === 'liggend') return true;
-  if (bkosStandKeuze === 'staand') return false;
-  return window.innerWidth >= window.innerHeight;
-}
+var bkosScherm = 5, bkosBoardScherm = -1, bkosTekenOpen = false;
 function bkosInfoVoor(s){
   var d = BK_SCHERMEN[s];
   if (d) return d;
   return {n: BK_NAAM[s] || ('SCHERM ' + s), tab:'onbekend', min:NIVEAU_EIGENAAR};
 }
-function bkosNavBouw(){
-  var h = BK_NAV.map(function(b){
-    var d = BK_SCHERMEN[b[0]];
-    var act = (bkosScherm === b[0]) || (b[0] === 0 && bkosScherm === 20) || (b[0] === 15 && bkosScherm === 24);
-    var slot = niveau < d.min;
-    return '<button class="' + (act?'act ':'') + (slot?'slot':'') + '" onclick="bkosGa(' + b[0] + ')">' + (slot?'&#128274; ':'') + b[1] + '</button>';
-  }).join('');
-  document.getElementById('bkosNav').innerHTML = h;
+// De canvas hertekenen (hooguit 1x per beeld, ook als er veel berichten achter elkaar komen)
+function bkosTeken(){
+  if (!bkosAan || typeof BKS === 'undefined' || bkosTekenOpen) return;
+  bkosTekenOpen = true;
+  requestAnimationFrame(function(){
+    bkosTekenOpen = false;
+    BKS.teken(bkosScherm, bkosInfoVoor(bkosScherm).n);
+  });
 }
 function bkosToon(s){
+  if (s !== 3) BKS.S.cfgSectie = null;   // CONFIG verlaten: volgende keer weer bij de categorieën
   bkosScherm = s;
-  var d = bkosInfoVoor(s);
-  setTab(d.tab);
-  if (d.tab === 'onbekend') document.getElementById('bkOnbekendKop').textContent = d.n;
-  if (s === 15 || s === 24) { var el = document.getElementById(s === 15 ? 'paneelSection' : 'huisApparatenSection'); if (el && el.scrollIntoView) el.scrollIntoView(); }
+  var d = bkosInfoVoor(s), wrap = document.querySelector('.wrap');
+  var volledig = BKS.volledig(s);
+  wrap.classList.toggle('bkVolledig', volledig);
+  if (!volledig) {
+    if (s === 3 && BKS.S.cfgSectie) {
+      if (BKS.S.cfgSectie === 'fotos') setTab('fotos');
+      else { setTab('instellingen'); setSubTab(BKS.S.cfgSectie); }
+    } else setTab(d.tab);
+    if (d.tab === 'onbekend') document.getElementById('bkOnbekendKop').textContent = d.n;
+    if (s === 15) { var el = document.getElementById('paneelSection'); if (el && el.scrollIntoView) el.scrollIntoView(); }
+  }
+  if (s === 5) send({t:'info_scherm'});
+  if (s === 16) berLaden();
+  if (s === 2) { send({t:'meteo_scherm'}); if (BKS.meteoTabNu() === 3 && niveau >= NIVEAU_GAST) send({t:'meteo_stroom', a:'?'}); }
+  if (s === 11 && niveau >= NIVEAU_GAST) send({t:'victron_vraag'});
   var geen = niveau < d.min;
-  var wrap = document.querySelector('.wrap');
   wrap.classList.toggle('geblurd', geen);
   if (geen) {
-    document.getElementById('bkToegKop').textContent = 'Geen toegang tot ' + d.n;
-    document.getElementById('bkToegTekst').textContent = d.min >= NIVEAU_EIGENAAR
-      ? 'Dit scherm is alleen voor de eigenaar. Log in met de eigenaarspincode om het te bekijken.'
-      : 'Log in met een pincode om dit scherm te bekijken.';
-    document.getElementById('bkToegKnop').style.display = unlocked && niveau >= NIVEAU_GAST && d.min > niveau ? 'none' : '';
+    var metPin = unlocked && niveau >= NIVEAU_GAST;   // ingelogd, maar deze pincode geeft geen toegang
+    document.getElementById('bkToegKop').textContent = metPin ? 'Geen toegang met deze pincode' : 'Geen toegang tot ' + d.n;
+    document.getElementById('bkToegTekst').textContent = metPin
+      ? 'Je bent ingelogd als ' + (NIVEAU_NAMEN[niveau] || 'gast') + '. ' + d.n + ' is alleen voor de eigenaar. Log in met een andere pincode om dit scherm te zien.'
+      : d.min >= NIVEAU_EIGENAAR
+        ? 'Dit scherm is alleen voor de eigenaar. Log in met de eigenaarspincode om het te bekijken.'
+        : 'Log in met een pincode om dit scherm te bekijken.';
+    document.getElementById('bkToegKnop').textContent = metPin ? 'ANDERE PINCODE' : 'INLOGGEN';
+    document.getElementById('bkToegKnop').style.display = '';
   }
-  bkosNavBouw();
+  // Schermen die (nog) niet in de webapp bestaan: duidelijke melding i.p.v. een lege of halve weergave
+  var komt = false, niet = !volledig && d.tab === 'onbekend';
+  wrap.classList.toggle('nietWeb', !geen && niet);
+  if (!geen && niet) {
+    document.getElementById('bkNietKop').textContent = d.n;
+    document.getElementById('bkNietTekst').textContent = komt
+      ? 'Dit scherm wordt nog gemaakt voor de webapp. Bekijk het voorlopig op de boordcomputer zelf.'
+      : 'Dit scherm is niet gemaakt voor de webapp en kan alleen op de boordcomputer zelf worden weergegeven.';
+  }
+  bkosWebStaat();
+  bkosTeken();
 }
-// Gebruiker kiest een scherm in de app
+// Gebruiker kiest een scherm in de app (navigatiebalk of knop op de canvas)
 function bkosGa(s){
   bkosToon(s);
   var d = bkosInfoVoor(s);
-  if (bkosSync && niveau >= d.min && niveau >= NIVEAU_GAST) send({t:'set_scherm', s:s});
+  if (bkosSyncEff() && niveau >= d.min) send({t:'set_scherm', s:s});
 }
+// Synchroon werkt alleen als je ingelogd bent; daarvoor kiest de webapp altijd zelf zijn scherm
+setInterval(function(){ if (bkosAan && bkosScherm === 2) send({t:'meteo_scherm'}); }, 60000);
+setInterval(function(){ if (bkosAan && bkosScherm === 11 && niveau >= NIVEAU_GAST) send({t:'victron_vraag'}); }, 5000);   // VICTRON: verse meetwaarden
+function bkosSyncEff(){ return bkosSync && unlocked && niveau >= NIVEAU_GAST; }
+// Verbindings-/inlogstatus en de sync-keuze doorgeven aan de canvas (slotje + sync-icoon in de statusbalk)
+function bkosWebStaat(){
+  if (typeof BKS === 'undefined') return;
+  var d = (typeof bkosInfoVoor === 'function' && typeof bkosScherm !== 'undefined') ? bkosInfoVoor(bkosScherm) : {min: 0};
+  BKS.S.web = {ing: !!unlocked, verb: !!connected, sync: !!bkosSync, geel: !!unlocked && niveau < d.min, vol: volschermActief()};
+  if (bkosAan) bkosTeken();
+}
+// Aanrakingen op de canvas: schermwissel of een commando naar de boordcomputer
+function bkosActie(a){
+  if (a.vraag) { send(a.vraag); return; }   // gegevens opvragen voor een canvas-scherm (meteo_dag, meteo_getij)
+  if (a.slot) { if (BKS.S.web && BKS.S.web.geel) openPin(); else lockClick(); return; }
+  if (a.sync) { bkosSyncWissel(); return; }
+  if (a.volscherm) { volschermWissel(); return; }
+  if (a.weergave) { bkosWissel(); return; }
+  if (a.meteoTabSync != null) {
+    if (bkosSyncEff()) { var _sm = {t:'set_meteo', m:a.meteoTabSync}; if (a.d != null) { _sm.d = a.d; _sm.o = a.o; } send(_sm); }
+    return;
+  }
+  if (a.vicTabSync != null) { if (bkosSyncEff()) send({t:'set_vic', v:a.vicTabSync}); return; }
+  if (a.cfgSectie != null) {   // CONFIG-onderdeel openen/sluiten — synchroon: de boordcomputer opent hetzelfde onderdeel
+    BKS.S.cfgSectie = a.cfgSectie || null; bkosToon(3);
+    if (bkosSyncEff() && niveau >= NIVEAU_EIGENAAR) send({t:'set_cfg', c: CFG_IDS.indexOf(a.cfgSectie) + 1});
+    return;
+  }
+  if (a.bericht != null) { berKies(a.bericht); return; }
+  if (a.nood != null) { noodKies(a.nood); return; }
+  if (a.gaNaar != null) { bkosGa(a.gaNaar); return; }
+  if (a.stuur) { if (needAuth()) return; send(a.stuur); }
+}
+function bkosAchtergrond(){}
+// Firmware-update starten op de boordcomputer (vanuit BACKUP & UPDATES)
+function otaWebStart(){
+  if (needAuth()) return;
+  if (niveau < NIVEAU_EIGENAAR) { document.getElementById('otaWebMelding').textContent = 'Alleen de eigenaar kan een update starten.'; return; }
+  if (!confirm('Firmware nu bijwerken? De boordcomputer downloadt de nieuwste versie en herstart.')) return;
+  document.getElementById('otaWebMelding').textContent = 'Opdracht verstuurd...';
+  send({t:'ota_start'});
+}
+
+// ─── Schermvullend ───────────────────────────────────────────────────────────
+// Via de knop (Fullscreen-API), via F11 (browser-volledig scherm: geen API-event, dus herkend aan de
+// venstergrootte) of als app vanaf het beginscherm (display-mode). Alle drie krijgen dezelfde weergave.
+function volschermActief(){
+  if (document.fullscreenElement || document.webkitFullscreenElement) return true;
+  if (window.matchMedia && (matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches)) return true;
+  return window.innerHeight >= screen.height - 1 && window.innerWidth >= screen.width - 1;   // F11
+}
+function volschermPas(){
+  document.body.classList.toggle('volscherm', volschermActief());
+  bkosMaat(); bkosWebStaat();
+}
+function volToast(t, ms){
+  var el = document.getElementById('volToast'); el.textContent = t; el.style.display = 'block';
+  el.onclick = function(){ el.style.display = 'none'; };   // tik = sluiten (lange uitleg op de iPhone)
+  clearTimeout(volToast._t); volToast._t = setTimeout(function(){ el.style.display = 'none'; }, ms || 5000);
+}
+function volschermWissel(){
+  var d = document, el = d.documentElement;
+  if (d.fullscreenElement || d.webkitFullscreenElement) { (d.exitFullscreen || d.webkitExitFullscreen).call(d); return; }
+  if (volschermActief()) { volToast('Schermvullend via de browser: verlaat het met F11 (of Esc).'); return; }
+  var req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!req) {
+    // iPhone: Apple staat schermvullend alleen toe voor video (daarom kan YouTube het wel), in ELKE browser —
+    // ook Chrome draait op iOS op Apple's WebKit. Een webpagina kan het alleen als app vanaf het beginscherm.
+    var ua = navigator.userAgent || '';
+    if (/CriOS/.test(ua)) volToast('Op een iPhone laat Apple een webpagina niet schermvullend gaan, ook niet in Chrome (alleen video, zoals bij YouTube). Wel zo: tik in Chrome op het deel-icoon (vierkant met pijl, rechts in de adresbalk) \u2192 "Zet op beginscherm" en open BKOS daarna vanaf je beginscherm: dan zonder adresbalk, schermvullend.', 15000);
+    else if (/iPhone|iPod/.test(ua)) volToast('Op een iPhone laat Apple een webpagina niet schermvullend gaan (alleen video). Wel zo: tik op de deel-knop (vierkant met pijl) \u2192 "Zet op beginscherm" en open BKOS daarna vanaf je beginscherm: dan zonder adresbalk, schermvullend.', 15000);
+    else volToast('Deze browser kan niet schermvullend vanuit de pagina. Zet BKOS op je beginscherm en open het vanaf daar.');
+    return;
+  }
+  try { var p = req.call(el, {navigationUI: 'hide'}); if (p && p.catch) p.catch(function(){ volToast('Schermvullend werd geweigerd door de browser.'); }); } catch(e){}
+}
+document.addEventListener('fullscreenchange', volschermPas);
+document.addEventListener('webkitfullscreenchange', volschermPas);
+window.addEventListener('resize', volschermPas);
+
+// ─── BERICHT-scherm in de BKOS-weergave ──────────────────────────────────────
+// Gewoon bericht: eerst naam + telefoon (verplicht, de eigenaar moet je kunnen terugbellen), dan versturen.
+// Noodbericht: gaat METEEN weg (met je naam/telefoon als die al bekend zijn); daarna vragen we ze
+// alsnog en sturen ze na (/bericht/nood/afzender).
+var berModus = null, berIdx = -1, berNoodVerstuurd = null;
+function berLaden(){
+  Promise.all([
+    fetch('/bericht/lijst').then(function(r){ return r.json(); }),
+    fetch('/bericht/nood/lijst').then(function(r){ return r.json(); })
+  ]).then(function(res){
+    BKS.zet({t:'ber', presets: res[0].presets || [], aan: res[0].aan !== false, nood: res[1].presets || [], anker: !!res[1].anker});
+    bkosTeken();
+  }).catch(function(){});
+}
+function berFlits(txt, kl){
+  BKS.S.berFlits = {txt: txt, kl: kl, tot: Date.now() + 2500};
+  bkosTeken(); setTimeout(bkosTeken, 2600);
+}
+function berAfz(){ return {naam: localStorage.getItem(BERICHT_NAAM_KEY) || '', tel: localStorage.getItem(BERICHT_TEL_KEY) || ''}; }
+function berOpen(modus, kop, tekst, knop){
+  berModus = modus;
+  var a = berAfz();
+  document.getElementById('berNaam').value = a.naam;
+  document.getElementById('berTel').value = a.tel;
+  if (!a.naam || !a.tel) {
+    fetch('/bericht/afzender').then(function(r){ return r.json(); }).then(function(d){
+      var n = document.getElementById('berNaam'), t = document.getElementById('berTel');
+      if (!n.value && d.naam) n.value = d.naam;
+      if (!t.value && d.tel) t.value = d.tel;
+    }).catch(function(){});
+  }
+  var k = document.getElementById('berKop'); k.textContent = kop; k.className = modus === 'nood' ? 'nood' : '';
+  document.getElementById('berTekst').textContent = tekst;
+  document.getElementById('berOk').textContent = knop;
+  document.getElementById('berAnnuleer').textContent = modus === 'nood' ? 'SLUITEN' : 'ANNULEER';
+  document.getElementById('berErr').textContent = '';
+  document.getElementById('berOverlay').classList.remove('hidden');
+  setTimeout(function(){ document.getElementById(a.naam ? 'berTel' : 'berNaam').focus(); }, 50);
+}
+function berSluit(){ document.getElementById('berOverlay').classList.add('hidden'); berModus = null; }
+function berKies(i){
+  var b = BKS.S.ber || {}, t = (b.presets || [])[i] || '';
+  berIdx = i;
+  berOpen('preset', 'Bericht: \u201c' + t + '\u201d', 'Laat even weten wie je bent: de eigenaar ziet je naam en telefoonnummer, zodat hij contact met je kan opnemen.', 'VERSTUUR');
+}
+function noodKies(idx){
+  var a = berAfz(), fd = new URLSearchParams();
+  fd.set('idx', idx); fd.set('naam', a.naam); fd.set('tel', a.tel);
+  fetch('/bericht/nood/verzend', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:fd.toString()})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (!d.ok) { berFlits(d.reden === 'modus' ? 'Dit noodbericht kan alleen in ankermodus' : 'Versturen mislukt', 'fout'); return; }
+      berFlits('Noodbericht verstuurd', 'nood');
+      berIdx = idx; berNoodVerstuurd = a;
+      berOpen('nood', 'Noodbericht is verstuurd',
+        a.naam ? 'De eigenaar heeft je bericht ontvangen, met deze gegevens. Klopt er iets niet? Pas het aan en stuur het na.'
+               : 'De eigenaar heeft je bericht al ontvangen. Laat nu weten wie je bent, dan sturen we dat na zodat hij je kan bellen.',
+        'STUUR NA');
+    })
+    .catch(function(){ berFlits('Versturen mislukt', 'fout'); });
+}
+function berVerstuur(){
+  var naam = document.getElementById('berNaam').value.trim(), tel = document.getElementById('berTel').value.trim();
+  if (!naam || !tel) { document.getElementById('berErr').textContent = 'Vul je naam en telefoonnummer in.'; return; }
+  localStorage.setItem(BERICHT_NAAM_KEY, naam); localStorage.setItem(BERICHT_TEL_KEY, tel);
+  var fd = new URLSearchParams(); fd.set('idx', berIdx); fd.set('naam', naam); fd.set('tel', tel);
+  if (berModus === 'nood') {
+    // Al met precies deze gegevens verstuurd: niets na te sturen
+    if (berNoodVerstuurd && berNoodVerstuurd.naam === naam && berNoodVerstuurd.tel === tel) { berSluit(); return; }
+    fetch('/bericht/nood/afzender', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:fd.toString()})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (d.ok) { berSluit(); berFlits('Je gegevens zijn nagestuurd', 'ok'); }
+        else document.getElementById('berErr').textContent = d.reden === 'verlopen' ? 'Nasturen kan niet meer (te lang geleden).' : 'Nasturen mislukt.';
+      })
+      .catch(function(){ document.getElementById('berErr').textContent = 'Nasturen mislukt.'; });
+    return;
+  }
+  fd.set('pin', localStorage.getItem(PIN_KEY) || '');
+  fetch('/bericht/verzend', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:fd.toString()})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (d.ok) { berSluit(); berFlits('Verstuurd naar eigenaar', 'ok'); return; }
+      document.getElementById('berErr').textContent = d.reden === 'limiet'
+        ? 'Je hebt al veel berichten gestuurd. Probeer het over ' + _berichtLeesbareTijd(d.wachtSec || 0) + ' opnieuw.'
+        : d.reden === 'afzender' ? 'Vul je naam en telefoonnummer in.' : 'Versturen mislukt.';
+    })
+    .catch(function(){ document.getElementById('berErr').textContent = 'Versturen mislukt.'; });
+}
+// Hoogte boven het scherm meten (header + bootbalk), zodat het scherm precies in het venster past
+function bkosMaat(){
+  var h = document.querySelector('header').offsetHeight + document.getElementById('botenBalk').offsetHeight;
+  document.documentElement.style.setProperty('--bkTop', h + 'px');
+}
+window.addEventListener('resize', bkosMaat);
+if (window.ResizeObserver) { var _bkRo = new ResizeObserver(bkosMaat); _bkRo.observe(document.querySelector('header')); _bkRo.observe(document.getElementById('botenBalk')); }   // (oude weergave tekende de pagina-achtergrond zelf; de canvas heeft zijn eigen foto)
 function bkosPas(){
   document.body.classList.toggle('bkos', bkosAan);
-  document.body.classList.toggle('staand', bkosAan && !bkosLiggend());
-  document.getElementById('weergBtn').textContent = bkosAan ? 'BKOS' : 'KLASSIEK';
-  document.getElementById('bkSyncBtn').textContent = bkosSync ? 'SYNCHROON' : 'ASYNCHROON';
-  document.getElementById('bkSyncBtn').className = bkosSync ? 'act' : '';
-  document.querySelectorAll('#bkosBalk [data-st]').forEach(function(b){ b.className = (b.getAttribute('data-st') === bkosStandKeuze) ? 'act' : ''; });
-  if (!bkosAan) { document.querySelector('.wrap').classList.remove('geblurd'); setTab(actieveTab === 'onbekend' ? 'info' : actieveTab); }
-  bkosAchtergrond();
+  document.getElementById('weergBtn').classList.toggle('aan', bkosAan);
+  bkosWebStaat();
+  bkosMaat();
+  if (!bkosAan) { var w = document.querySelector('.wrap'); w.classList.remove('geblurd'); w.classList.remove('bkVolledig'); setTab(actieveTab === 'onbekend' ? 'info' : actieveTab); }
 }
 function bkosWissel(){
+  if (typeof BKS === 'undefined') { bkosScriptLaden(true); return; }
   bkosAan = !bkosAan; _bkLsSet('bkos_weergave', bkosAan ? 'bkos' : 'klassiek');
   bkosPas();
-  if (bkosAan) { bkosToon(bkosSync && bkosBoardScherm >= 0 ? bkosBoardScherm : bkosScherm); achtergrondToepassen(); }
+  if (bkosAan) bkosToon(bkosSyncEff() && bkosBoardScherm >= 0 ? bkosBoardScherm : bkosScherm);
 }
 function bkosSyncWissel(){
   bkosSync = !bkosSync; _bkLsSet('bkos_sync', bkosSync ? '1' : '0'); bkosPas();
-  if (bkosSync && bkosBoardScherm >= 0) bkosToon(bkosBoardScherm);   // de boordcomputer leidt
+  if (bkosSyncEff() && bkosBoardScherm >= 0) bkosToon(bkosBoardScherm);   // de boordcomputer leidt
 }
-function bkosStand(k){ bkosStandKeuze = k; _bkLsSet('bkos_stand', k); bkosPas(); achtergrondToepassen(); }
-// Achtergrondfoto van de pagina ook in het nagebouwde scherm
-function bkosAchtergrond(){
-  var wrap = document.querySelector('.wrap'), bg = document.getElementById('bgFixed');
-  wrap.style.backgroundImage = bkosAan ? bg.style.backgroundImage : '';
+// De BKOS-weergave (/bkos_scherm.js) is groot; komt hij niet (heel) aan, dan opnieuw proberen i.p.v. de weergave
+// stil te laten verdwijnen. Zolang hij ontbreekt staat de schuifknop half doorzichtig; erop tikken probeert het opnieuw.
+var _bkLaadPog = 0;
+function bkosInit(){
+  BKS.init(document.getElementById('bkosCv'), {actie: bkosActie, opnieuw: bkosTeken, lettertype: function(nr){
+    // letterdata van een lettertype (gekozen of basis)
+    // binaire letterdata (/bkos_font.bin, ±35 KB); onvolledig of mislukt → na 4 s opnieuw
+    fetch('/bkos_font.bin?f=' + nr + '&t=' + Date.now(), {cache: 'no-store'})
+      .then(function(r){ if (!r.ok) throw r.status; return r.arrayBuffer(); })
+      .then(function(buf){ if (!BKS.laadBin(nr, buf)) throw 'onvolledig'; })
+      .catch(function(){ setTimeout(function(){ BKS.fontOpnieuw(nr); }, 4000); });
+  }});
+  document.getElementById('weergBtn').classList.remove('laden');
 }
-window.addEventListener('resize', function(){ if (bkosAan) { bkosPas(); } });
+function bkosScriptLaden(enAanzetten){
+  if (typeof BKS !== 'undefined') return;
+  document.getElementById('weergBtn').classList.add('laden');
+  var sc = document.createElement('script');
+  sc.src = '/bkos_scherm.js?p=' + (++_bkLaadPog) + '_' + Date.now();
+  sc.onload = function(){
+    if (typeof BKS === 'undefined') return;
+    bkosInit();
+    bkosAan = enAanzetten || _bkLs('bkos_weergave','klassiek') === 'bkos';
+    if (enAanzetten) _bkLsSet('bkos_weergave', 'bkos');
+    bkosPas(); if (bkosAan) bkosToon(bkosSyncEff() && bkosBoardScherm >= 0 ? bkosBoardScherm : bkosScherm);
+  };
+  sc.onerror = function(){ if (_bkLaadPog < 4) setTimeout(function(){ bkosScriptLaden(enAanzetten); }, 3000); };
+  document.body.appendChild(sc);
+}
+if (typeof BKS !== 'undefined') bkosInit();
+else bkosScriptLaden(false);
 bkosPas();
+volschermPas();
 if (bkosAan) bkosToon(5);
 
 achtergrondToepassen();

@@ -1532,6 +1532,9 @@ static void _ws_init_sturen() {
         bkos_spoor("ws:init huis");   { String m = _huispaneel_json(); _tx(num, m); }
         bkos_spoor("ws:init scherm"); { String m = _scherm_json();     _tx(num, m); }
         bkos_spoor("ws:init ui");     { String m = _ui_json();         _tx(num, m); }
+        if (num >= BKOS_ONLINE_NUM0 && _ws_niveau[num] > NIVEAU_GEEN) {   // internet: niveau komt van het Google-account
+            String m = F("{\"t\":\"auth_ok\",\"niveau\":"); m += _ws_niveau[num]; m += '}'; _tx(num, m);
+        }
         bkos_spoor("ws:init klaar");
         return;
     }

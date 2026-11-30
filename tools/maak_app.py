@@ -37,18 +37,27 @@ css = r"""
 #bkosStart button.sec,#bkosStart a.sec{background:#0b2233;color:#9ec3d6}
 #bkosStart .melding{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:#2a1a12;color:#ffb27a;font-size:13px;display:none}
 #bkosStart .hint{margin-top:16px;font-size:12px;color:#5f8399}
-#bkosTegels{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:0 0 12px}
-#bkosTegels .tegel{background:#0e3a55;color:#7fe3ff;border-radius:12px;padding:14px;text-align:left;min-height:110px;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;border:0;font:inherit;margin:0;width:auto}
-#bkosTegels .tegel.uit{background:#0b2233;color:#6f93a8}
-#bkosTegels .tegel .ico{font-size:26px}
-#bkosTegels .tegel b{display:block;font-size:16px}
-#bkosTegels .tegel small{display:block;font-size:11px;color:#8fb3c7;margin-top:2px}
-#bkosTegels .tegel .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#555;margin-right:5px}
-#bkosTegels .tegel.in .dot{background:#00dc64}
+#bkosTegels,#bkosOnlineTegels{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:0 0 12px}
+#bkosTegels .tegel,#bkosOnlineTegels .tegel{background:#0e3a55;color:#7fe3ff;border-radius:12px;padding:14px;text-align:left;min-height:110px;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;border:0;font:inherit;margin:0;width:auto}
+#bkosTegels .tegel.uit,#bkosOnlineTegels .tegel.uit{background:#0b2233;color:#6f93a8}
+#bkosTegels .tegel .ico,#bkosOnlineTegels .tegel .ico{font-size:26px}
+#bkosTegels .tegel b,#bkosOnlineTegels .tegel b{display:block;font-size:16px}
+#bkosTegels .tegel small,#bkosOnlineTegels .tegel small{display:block;font-size:11px;color:#8fb3c7;margin-top:2px}
+#bkosTegels .tegel .dot,#bkosOnlineTegels .tegel .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#555;margin-right:5px}
+#bkosTegels .tegel.in .dot,#bkosOnlineTegels .tegel.in .dot{background:#00dc64}
 #bkosTegels a.wifi{font-size:11px;color:#7fe3ff;margin-top:6px;display:inline-block}
 #bkosBanner{display:none;position:sticky;top:0;z-index:50;background:#1b2a35;color:#ffd58a;font-size:12px;padding:6px 10px;text-align:center}
 #bkosBanner a{color:#7fe3ff}
+#bkosOnline{margin:0 0 16px;padding:12px;border-radius:12px;background:#0a1c2a}
+#bkosOnline h2{margin:0 0 8px;font-size:15px;color:#7fe3ff}
+#bkosOnline .wie{font-size:12px;color:#8fb3c7;margin:0 0 10px}
+#bkosOnline .rij{display:flex;gap:8px}
+#bkosOnline .rij input{flex:1;min-width:0;padding:12px;border-radius:10px;border:1px solid #1d4660;background:#06131f;color:#e6f1f7;font-size:17px;letter-spacing:3px;text-transform:uppercase}
+#bkosOnline .rij button{width:auto;margin:0;padding:12px 16px}
+#bkosStart button.klein{display:inline-block;width:auto;padding:6px 10px;font-size:12px;margin:0;background:transparent;color:#8fb3c7}
 </style>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 """
 
 overlay = r"""
@@ -56,6 +65,18 @@ overlay = r"""
 <div id="bkosStart"><div class="kaart">
   <h1>BKOS</h1>
   <p id="bkosSub">Je boordcomputers. Tik op een tegel om te verbinden.</p>
+  <div id="bkosOnline">
+    <h2>&#127760; Via internet</h2>
+    <div id="bkosUit"><button onclick="BKOS_UI.inloggen()">Inloggen met Google</button>
+      <div class="wie">Daarna kun je je boot overal ter wereld bedienen. Zet op de boordcomputer CONFIG &rarr; TOEGANG &rarr; ONLINE TOEGANG aan.</div></div>
+    <div id="bkosIn" style="display:none">
+      <div class="wie"><span id="bkosWie"></span> <button class="klein" onclick="BKOS_UI.uitloggen()">uitloggen</button></div>
+      <div id="bkosOnlineTegels" class="bkosRaster"></div>
+      <div class="wie">Boot toevoegen: op de boordcomputer CONFIG &rarr; TOEGANG &rarr; KOPPELEN, en die code hier invullen.</div>
+      <div class="rij"><input id="bkosCode" maxlength="6" placeholder="CODE" autocomplete="off"><button onclick="BKOS_UI.koppel()">Koppelen</button></div>
+    </div>
+  </div>
+  <h2 style="margin:0 0 8px;font-size:15px;color:#7fe3ff">&#128246; Via Bluetooth</h2>
   <div id="bkosTegels"></div>
   <button class="sec" id="bkosBtnZoek" onclick="BKOS_UI.zoek()">+ Boordcomputer zoeken</button>
   <div class="melding" id="bkosMelding"></div>
@@ -72,6 +93,9 @@ js = r"""
       INF='b4b05a01-5d3e-4c6b-9a77-0c4b05000004';
   var LS='bkos_app_boten';
   var device=null, info=null, huidigId=null, huidigSocket=null;
+  var RELAY='https://bkos-relay.brennycc86.workers.dev', online=null, onlineBoten=[], fbAuth=null;
+  var FB={apiKey:"AIzaSyAaA8n67JaBUmjMJfOJsxBGBOUS7foOfJA",authDomain:"brennycc86-apps.firebaseapp.com",projectId:"brennycc86-apps",
+          appId:"1:144197829489:web:7ded3fe52355e9f9f92cd0"};
   var bekend={};   // id -> {id,naam,boot,ip,ap,dev,gezien}
   function $(i){return document.getElementById(i);}
   function esc(t){return String(t==null?'':t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
@@ -115,12 +139,56 @@ js = r"""
     }).catch(function(e){ if(s.onerror) s.onerror(e); sluit(); });
   }
 
+  // Via internet: echte WebSocket naar de relay, die de berichten met de boordcomputer uitwisselt.
+  // Zelfde gedrag als een WebSocket naar de boordcomputer zelf; relay-statusberichten worden hier afgevangen.
+  function RelaySocket(boot){
+    var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null;
+    var w=null, dicht=false;
+    s.send=function(t){ if(w&&w.readyState===1) w.send(t); };
+    s.close=function(){ dicht=true; if(w) try{w.close();}catch(e){} };
+    fbAuth.currentUser.getIdToken().then(function(tok){
+      if(dicht) return;
+      w=new WebSocket(RELAY.replace('https','wss')+'/verbind?boot='+encodeURIComponent(boot.id)+'&token='+encodeURIComponent(tok));
+      w.onmessage=function(ev){
+        if(typeof ev.data==='string' && ev.data.indexOf('{"t":"relay"')===0){
+          try{ var r=JSON.parse(ev.data);
+            if(r.status==='online'){ melding(''); if(s.readyState!==1){ s.readyState=1; $('bkosStart').style.display='none'; banner(); if(s.onopen) s.onopen({}); } }
+            else if(r.status==='offline'){ melding(esc(boot.naam||'De boot')+' is nu niet online (geen internet aan boord, of ONLINE TOEGANG staat uit).'); }
+          }catch(e){}
+          return;
+        }
+        if(s.onmessage) s.onmessage(ev);
+      };
+      w.onclose=function(){ s.readyState=3; if(s.onclose) s.onclose({}); };
+      w.onerror=function(e){ if(s.onerror) s.onerror(e); };
+    }).catch(function(e){ s.readyState=3; melding('Inloggen verlopen: log opnieuw in.'); if(s.onclose) s.onclose({}); });
+  }
+  function relayVraag(pad,body){
+    return fbAuth.currentUser.getIdToken().then(function(tok){
+      return fetchEcht(RELAY+pad,{method:body?'POST':'GET',headers:{'Authorization':'Bearer '+tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+    }).then(function(r){ return r.json(); });
+  }
+  function onlineTeken(){
+    var h='';
+    onlineBoten.forEach(function(b){
+      h+='<div><button class="tegel '+(b.online?'in':'uit')+'" onclick="BKOS_UI.openOnline(\''+esc(b.id)+'\')">'
+        +'<span class="ico">&#127760;</span><span><b>'+esc(b.naam||'Boot')+'</b>'
+        +'<small><span class="dot"></span>'+(b.online?'online':'offline')+'</small></span></button></div>';
+    });
+    $('bkosOnlineTegels').innerHTML=h;
+  }
+  function onlineLaad(){
+    relayVraag('/boten').then(function(d){ if(d&&d.ok){ onlineBoten=d.boten||[]; onlineTeken(); } }).catch(function(){});
+  }
+  var fetchEcht=window.fetch.bind(window);
+
   function banner(){
     var b=$('botenBalk'); if(!b) return;
     $('botenNaam').textContent=(info&&(info.boot||info.naam))||'BKOS';
     $('botenBtn').style.display=''; $('botenBtn').onclick=function(){ BKOS_UI.terug(); };
     b.style.display='flex';
-    var t='Bluetooth: berichten, bestanden en foto’s werken alleen via WiFi.', adr=info&&(info.ip||info.ap), x=$('bkosBanner');
+    var t=(online?'Via internet':'Bluetooth')+': berichten, bestanden en foto’s werken alleen via WiFi aan boord.', adr=info&&(info.ip||info.ap), x=$('bkosBanner');
+    if(online) $('botenNaam').textContent=online.naam||'Boot';
     if(adr) t+=' <a href="http://'+adr+'/">Open via WiFi ('+adr+')</a>';
     x.innerHTML=t; x.style.display='block';
   }
@@ -128,7 +196,10 @@ js = r"""
   // Zonder netwerk-endpoints (alleen WiFi): netjes falen i.p.v. 404's van github.io
   function fetchUit(){ window.fetch=function(){ return Promise.reject(new Error('Alleen via WiFi')); }; }
 
-  window.BKOS_TRANSPORT={ maak:function(){ return device? (huidigSocket=new BleSocket(device)) : null; } };
+  window.BKOS_TRANSPORT={ maak:function(){
+    if(online) return (huidigSocket=new RelaySocket(online));
+    return device? (huidigSocket=new BleSocket(device)) : null;
+  } };
 
   // ── Tegels ──
   function registreer(dev){
@@ -173,9 +244,30 @@ js = r"""
         var b=registreer(d); b.gezien=Date.now(); lsBewaar(); teken(); verbind(b);
       }).catch(function(e){ if(e&&e.name!=='NotFoundError') melding('Bluetooth: '+(e.message||e)); else melding('Geen boordcomputer (master) gevonden. Staat Bluetooth-app aan in CONFIG → VERBINDINGEN?'); });
     },
-    open:function(id){ verbind(bekend[id]); },
+    open:function(id){ online=null; verbind(bekend[id]); },
+    openOnline:function(id){
+      var b=null; onlineBoten.forEach(function(x){ if(x.id===id) b=x; });
+      if(!b) return;
+      melding(''); device=null; info=null; online=b; fetchUit(); connect();
+    },
+    inloggen:function(){
+      melding('');
+      fbAuth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(function(e){
+        if(e&&e.code==='auth/popup-blocked') return fbAuth.signInWithRedirect(new firebase.auth.GoogleAuthProvider());
+        if(e&&e.code!=='auth/popup-closed-by-user') melding('Inloggen mislukt: '+(e.message||e));
+      });
+    },
+    uitloggen:function(){ fbAuth.signOut(); },
+    koppel:function(){
+      var c=($('bkosCode').value||'').trim().toUpperCase();
+      if(c.length<6){ melding('Vul de 6 tekens van het scherm van de boordcomputer in.'); return; }
+      relayVraag('/koppel',{code:c}).then(function(d){
+        if(d&&d.ok){ $('bkosCode').value=''; melding(''); onlineLaad(); }
+        else melding('Koppelen lukt niet: '+((d&&d.fout)||'onbekende fout'));
+      }).catch(function(){ melding('Koppelen lukt niet: geen verbinding met de server.'); });
+    },
     terug:function(){
-      var s=huidigSocket; device=null; huidigSocket=null;
+      var s=huidigSocket; device=null; huidigSocket=null; online=null;
       if(s) s.close();
       $('bkosStart').style.display='flex'; $('bkosBanner').style.display='none'; $('botenBalk').style.display='none';
       teken();
@@ -194,6 +286,15 @@ js = r"""
     var o=lsLees(); Object.keys(o).forEach(function(k){ bekend[k]=o[k]; });
     teken(); scanStart();
     setInterval(teken,5000);
+    if(window.firebase){
+      firebase.initializeApp(FB); fbAuth=firebase.auth();
+      fbAuth.onAuthStateChanged(function(u){
+        $('bkosUit').style.display=u?'none':''; $('bkosIn').style.display=u?'':'none';
+        if(u){ $('bkosWie').textContent='Ingelogd als '+(u.email||u.displayName||''); onlineLaad(); }
+        else { onlineBoten=[]; onlineTeken(); }
+      });
+      setInterval(function(){ if(fbAuth.currentUser && $('bkosStart').style.display!=='none') onlineLaad(); },20000);
+    } else $('bkosOnline').style.display='none';
     $('bkosHint').textContent = navigator.bluetooth ? 'Bluetooth vindt alleen boordcomputers in master-modus.' : uitleg();
   });
 })();

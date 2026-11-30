@@ -841,11 +841,12 @@ var BKS = (function () {
   // (ORBITRON, vast) voor veldnamen/toelichtingen in de instellingen (tekstBasis(), = TFT_BASIS op het toestel)
   // en het GEKOZEN lettertype voor al het andere, ook de navigatiebalk.
   var altNr = 0, altCache = {}, altGevraagd = {}, ALT_SYSTEEM = 9, altBasis = 0;   // 9 = ORBITRON (BK_LETTERTYPE_SYSTEEM)
+  var altForceer = -1;   // >= 0: tijdelijk dit lettertype (lettertype_forceer op het toestel; 0 = klassiek)
   function altLaad(nr) { if (nr && !altCache[nr] && !altGevraagd[nr] && opties.lettertype) { altGevraagd[nr] = 1; opties.lettertype(nr); } }
   // Laden mislukt of onvolledig aangekomen (hotspot): na een pauze opnieuw (anders bleef het klassiek)
   function fontOpnieuw(nr) { if (!altCache[nr]) { altGevraagd[nr] = 0; altLaad(nr); } }
   function altVoor(size) {
-    var nr = altBasis ? ALT_SYSTEEM : altNr;
+    var nr = altForceer >= 0 ? altForceer : (altBasis ? ALT_SYSTEEM : altNr);
     if (!nr || size < 1 || size > 4) return null;
     if (!altCache[nr]) { altLaad(nr); return null; }
     return altCache[nr][size] || null;
@@ -937,7 +938,8 @@ var BKS = (function () {
   }
   var SB_ICON_X0 = 10, SB_ICON_CY = SB_H / 2, SB_ICON_GAP = 12, SB_WIFI_W = 22, SB_HOTSPOT_W = 16,
       SB_HOTSPOT_X = SB_ICON_X0 + SB_WIFI_W + SB_ICON_GAP + 1, SB_UPDATE_W = 18, SB_BEL_W = 16, SB_TITEL_GAP = 18,
-      SB_KLOK_X = W - 68, SB_KLOK_ZWART_X = SB_KLOK_X - 14;
+      SB_KLOK_X = W - 68, SB_STATUS_W = 52, SB_KLOK_ZWART_X = SB_KLOK_X - 14 - SB_STATUS_W,
+      SB_NET_W = 18, SB_MOTOR_W = 14, SB_WAL_W = 16, SB_ALERT_W = 14;
   // Webapp: het zwarte klokvenster loopt door over twee iconen (synchroon/asynchroon + slotje)
   var WEB_ICON_W = 30, WEB_ZWART_X = SB_KLOK_ZWART_X - 3 * WEB_ICON_W;
   // Schermvullend: vier hoekjes naar buiten (aanzetten) of naar binnen (staat aan → verlaten)
@@ -985,6 +987,30 @@ var BKS = (function () {
     fillRoundRect(cx - 7, by, 15, 11, 2, k);
     fillRect(cx, by + 3, 1, 5, C_BLACK); fillRect(cx - 1, by + 3, 3, 2, C_BLACK);
   }
+  // Netwerk aan boord (drie knooppunten), groen/oranje/rood — nav_bar.ino _net_icon
+  function netIcon(x, cy, s, c) {
+    var r = Math.max(2, ico(3, s)), x1 = x + ico(3, s), y1 = cy + ico(5, s), x2 = x + ico(15, s), y2 = y1, x3 = x + ico(9, s), y3 = cy - ico(6, s);
+    drawLine(x1, y1, x2, y2, c); drawLine(x1, y1, x3, y3, c); drawLine(x2, y2, x3, y3, c);
+    fillCircle(x1, y1, r, c); fillCircle(x2, y2, r, c); fillCircle(x3, y3, r, c);
+  }
+  function alertIcon(x, cy, s, c) {
+    var cx = x + ico(7, s), o8 = ico(8, s), o7 = ico(7, s), o5 = ico(5, s), o15 = ico(15, s), o3 = ico(3, s), o6 = ico(6, s), o4 = ico(4, s), o2 = Math.max(1, ico(2, s));
+    drawLine(cx, cy - o8, cx - o7, cy + o5, c); drawLine(cx, cy - o8, cx + o7, cy + o5, c); hl(cx - o7, cy + o5, o15, c);
+    vl(cx, cy - o3, o6, c); fillRect(cx, cy + o4, o2, o2, c);
+  }
+  function walIcon(x, cy, k) {   // stekker
+    fillRect(x + 3, cy - 8, 2, 4, k); fillRect(x + 9, cy - 8, 2, 4, k); fillRoundRect(x + 1, cy - 4, 12, 7, 2, k);
+    fillRect(x + 6, cy + 3, 2, 3, k); drawLine(x + 7, cy + 6, x + 12, cy + 8, k); drawLine(x + 12, cy + 8, x + 15, cy + 8, k);
+  }
+  function dagfaseIcon(cx, cy, f) {
+    if (f === 0) { icoon(I.LICHT_AAN, cx, cy, RGB(255, 210, 40)); return; }
+    if (f === 1) {
+      var k = RGB(255, 140, 40);
+      fillCircle(cx, cy + 3, 5, k); fillRect(cx - 6, cy + 4, 13, 6, C_BLACK); hl(cx - 9, cy + 4, 19, k);
+      drawLine(cx, cy - 7, cx, cy - 4, k); drawLine(cx - 7, cy - 3, cx - 5, cy - 1, k); drawLine(cx + 7, cy - 3, cx + 5, cy - 1, k); return;
+    }
+    fillCircle(cx, cy, 7, RGB(200, 215, 255)); fillCircle(cx + 4, cy - 3, 6, C_BLACK);
+  }
   var sbIconenEindX = SB_HOTSPOT_X + SB_HOTSPOT_W;
   var tintFn = null;   // optioneel: HAVEN tint achtergrond (foto) — zie nbFill
   function nbFill(x, y, w, h, kleur, sterkte) { if (tintFn) tintFn(x, y, w, h, kleur, sterkte == null ? 165 : sterkte); else fillRect(x, y, w, h, kleur); }
@@ -1003,17 +1029,45 @@ var BKS = (function () {
     wifiIcon(SB_ICON_X0, SB_ICON_CY, 1);
     hotspotIcon(SB_HOTSPOT_X, SB_ICON_CY, 1);
     var x = SB_HOTSPOT_X + SB_HOTSPOT_W;
+    if (ui.ng > 0) { x += SB_ICON_GAP; netIcon(x, SB_ICON_CY, 1, ui.ng >= 3 ? C_RED_BRIGHT : ui.ng === 2 ? C_AMBER : C_GREEN); x += SB_NET_W; }
+    if (ui.mo) { x += SB_ICON_GAP; icoon(I.MOTOR, x + 6, SB_ICON_CY, C_MOTOR); x += SB_MOTOR_W; }
+    if (ui.wal) { x += SB_ICON_GAP; walIcon(x, SB_ICON_CY, RGB(255, 205, 40)); x += SB_WAL_W; }
     if (ui.bel) { x += SB_ICON_GAP; belIcon(x, SB_ICON_CY, 1, C_AMBER); x += SB_BEL_W; }
     if (ui.upd) { x += SB_ICON_GAP; updateIcon(x, SB_ICON_CY, 1, C_AMBER); x += SB_UPDATE_W; }
+    if (ui.al) { x += SB_ICON_GAP; alertIcon(x, SB_ICON_CY, 1, C_RED_BRIGHT); x += SB_ALERT_W; }
     sbIconenEindX = x;
+    if (ui.vm != null) {   // vaarmodus + zon/schemer/nacht naast de klok (tik → vaarpaneel)
+      var MI = [I.HAVEN, I.ZEILEN, I.MOTOR, I.ANKER], MK = [C_HAVEN, C_ZEILEN, C_MOTOR, C_ANKER], m = (ui.vm | 0) <= 3 ? (ui.vm | 0) : 0;
+      icoon(MI[m], SB_KLOK_ZWART_X + 14, SB_ICON_CY, MK[m]);
+      dagfaseIcon(SB_KLOK_ZWART_X + 38, SB_ICON_CY, ui.df | 0);
+      zone(SB_KLOK_ZWART_X, 0, SB_STATUS_W, SB_H, function () { return { gaNaar: SC.MAIN }; });
+    }
     tekst(ui.tijd || S.klok, SB_KLOK_X, (SB_H - 16) / 2, 2, C_TEXT);
+  }
+  function huisnaam(tekstRechts) {
+    var hn = (S.ui && S.ui.hn) || [1, 0xFFFF, 0, 0, -1, 0];
+    var nm = (S.bootnaam || '').trim();
+    if (!hn[0] || !nm) return false;
+    var bgL = sbIconenEindX + 12, bgR = WEB_ZWART_X, L = bgL + 10, R = Math.min(tekstRechts, bgR) - 10, maxw = R - L;
+    if (maxw < 12) return true;
+    if (hn[2]) fillRect(bgL, 0, bgR - bgL, SB_H, hn[3]);
+    var len = nm.length, sz = (hn[5] >= 1 && hn[5] <= 4) ? hn[5] : 4;
+    while (sz > 1 && (len * 6 * sz > maxw || 8 * sz > SB_H - 8)) sz--;
+    if (len * 6 * sz > maxw) { len = Math.max(1, Math.trunc(maxw / (6 * sz))); nm = nm.substr(0, len); }
+    var tw = len * 6 * sz, th = 8 * sz, x = (W - tw) >> 1;
+    if (x < L || x + tw > R) x = L + ((maxw - tw) >> 1);
+    altForceer = hn[4] >= 0 ? hn[4] : -1;
+    if (altForceer > 0 && !altCache[altForceer]) altLaad(altForceer);
+    tekst(nm, x, (SB_H - th) >> 1, sz, hn[1]);
+    altForceer = -1;
+    return true;
   }
   function sbSchermTeken(titel, kleur) { sbBasis(); tekst(titel, sbIconenEindX + SB_TITEL_GAP, (SB_H - 16) / 2, 2, kleur); }
   function statusBarMain() {
     sbBasis();
     var naam = S.bootnaam || '';
     if (naam.length > 0) {
-      naam = naam.substr(0, 14); tekst(naam, (W / 2 - naam.length * 6) | 0, (SB_H - 16) / 2, 2, C_TEXT);
+      huisnaam(WEB_ZWART_X);
     } else {
       var v = S.versie || ''; tekst(v, (W / 2 - v.length * 3) | 0, (SB_H - 8) / 2, 1, C_TEXT_DIM);
     }
@@ -1599,7 +1653,7 @@ var BKS = (function () {
     // achtergrondfoto over het hele scherm (de balken tinten er straks overheen)
     for (var i = 0; i < W * H; i++) fb[i] = LUT[foto565 ? foto565[i] : C_BG];
     tintFn = tintHaven;
-    sbSchermTeken('HAVEN', C_CYAN);
+    sbBasis(); huisnaam(HV_BACK_X);   // geen titel "HAVEN": de scheepsnaam (0.2.261129.17)
     // "< TERUG"-knop (ui_knop)
     fillRoundRect(HV_BACK_X, HV_BACK_Y, HV_BACK_W, HV_BACK_H, KNOP_R, C_SURFACE2);
     tekst('< TERUG', HV_BACK_X + ((HV_BACK_W - 7 * 12) >> 1), HV_BACK_Y + ((HV_BACK_H - 16) >> 1), 2, C_TEXT_DIM);

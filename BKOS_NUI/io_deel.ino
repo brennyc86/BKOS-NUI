@@ -642,6 +642,12 @@ int net_gezondheid(char* tekst, size_t n) {
         else if (io_eigen_comp == IO_DEEL_ONBEKEND) { g = 2; snprintf(t, sizeof(t), "Verbonden, wacht op computernummer"); }
         else                           { g = haper ? 2 : 1; snprintf(t, sizeof(t), haper ? "Verbonden met %s, opdracht niet bevestigd" : "Verbonden met %s", lbl); }
     }
+    // 0.2.261130.10: ESP-NOW werkt alleen op hetzelfde wifi-kanaal. Zit de ene computer op een ander
+    // netwerk (bv. master op de havenwifi, slave op de telefoonhotspot), dan zie je dat hier meteen.
+    if (g == 3 || (g == 2 && strstr(t, "bereikbaar"))) {
+        size_t l = strlen(t);
+        if (l < sizeof(t) - 30) snprintf(t + l, sizeof(t) - l, " (zelfde wifi? hier kanaal %d)", (int)WiFi.channel());
+    }
     if (tekst && n) { strncpy(tekst, t, n - 1); tekst[n - 1] = 0; }
     return g;
 }

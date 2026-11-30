@@ -39,6 +39,9 @@
 
 #include "ble_app.h"          // BLE-tunnel naar de GitHub-Pages-webapp
 #include "bkos_online.h"      // app-klanten via internet (relay)
+#include "screen_huisnaam.h"  // scheepsnaam-stijl in de ui-gegevens
+#include "nav_bar.h"          // sb_waarschuwing_actief
+#include "io.h"               // motor/walstroom/dagfase
 #include <WebSocketsServer.h>
 #include <ESPmDNS.h>
 #include <time.h>
@@ -452,7 +455,20 @@ static String _ui_json() {
     s += F("],\"tijd\":\""); _ui_esc(s, klok_tijd.c_str());
     s += F("\",\"wifi\":"); s += wifi_verbonden ? 2 : ((meteo_laatste_update > 0 && (unsigned long)(millis() - meteo_laatste_update) < 1800000UL) ? 1 : 0);
     s += F(",\"hot\":"); s += wifi_hotspot_actief() ? 1 : 0;
-    s += F(",\"bel\":"); s += post_ongelezen_aantal() > 0 ? 1 : 0;
+    s += F(",\"bel\":"); s += (post_ongelezen_aantal() > 0 || io_deel_ergens_post()) ? 1 : 0;
+    // 0.2.261130.10: statusbalk zoals op het toestel (nav_bar.ino) + scheepsnaam-stijl (screen_huisnaam)
+    s += F(",\"ng\":"); s += net_gezondheid(nullptr, 0);
+    s += F(",\"mo\":"); s += io_motor_draait_ergens() ? 1 : 0;
+    s += F(",\"wal\":"); s += io_walstroom_ergens() ? 1 : 0;
+    s += F(",\"al\":"); s += (sb_waarschuwing_actief || io_deel_ergens_alert()) ? 1 : 0;
+    s += F(",\"vm\":"); s += vaar_modus;
+    s += F(",\"df\":"); s += licht_dagfase();
+    s += F(",\"hn\":["); s += huisnaam_aan ? 1 : 0; s += ','; s += huisnaam_kleur; s += ',';
+    s += huisnaam_achter_aan ? 1 : 0; s += ','; s += huisnaam_achter; s += ','; s += huisnaam_fnt; s += ','; s += huisnaam_grootte; s += ']';
+    {   // ESP-NOW: master en slave moeten op hetzelfde wifi-kanaal zitten (zelfde netwerk)
+        char t[64]; int g = net_gezondheid(t, sizeof(t));
+        s += F(",\"nt\":\""); if (g >= 2) _ui_esc(s, t); s += '"';
+    }
     s += F(",\"upd\":"); s += ota_nieuwer_beschikbaar ? 1 : 0;
     s += F(",\"cat\":"); s += boot_cat; s += F(",\"mod\":"); s += boot_model;
     s += F(",\"auto\":"); s += vaarmodus_auto ? 1 : 0;

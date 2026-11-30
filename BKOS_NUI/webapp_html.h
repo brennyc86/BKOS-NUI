@@ -722,10 +722,12 @@ function _hdrSubRender(){
   document.getElementById('hdrSub').textContent = (connected ? 'verbonden' : 'verbinden…') + ' · ' + loginTekst;
 }
 function setConn(on){
+  var was = connected;
   connected = on;
   document.getElementById('connDot').className = 'dot' + (on ? ' on' : '');
   _hdrSubRender();
   bkosWebStaat();
+  if (was !== on && typeof bkosAan !== 'undefined' && bkosAan && typeof bkosToon === 'function') bkosToon(bkosScherm);   // "verbinden" ↔ scherm
 }
 
 function berichtSetOpen(open){
@@ -2347,10 +2349,10 @@ function blokWisAlles(){ if (needAuth()) return; send({t:'blok_wis', alles:1}); 
 // toegang toe hebt (zie min-niveau, gelijk aan _scherm_min_niveau() in bkos_client.ino) worden geblurd met
 // een melding getoond; de server dwingt de toegang sowieso zelf af.
 var BK_SCHERMEN = {
-  0:  {n:'HOME',      tab:'boot',         min:NIVEAU_GAST},
-  20: {n:'HAVEN',     tab:'huis',         min:NIVEAU_GAST},
-  15: {n:'PANEEL',    tab:'boot',         min:NIVEAU_GAST},
-  24: {n:'HUISPANEEL',tab:'huis',         min:NIVEAU_GAST},
+  0:  {n:'PANEEL',    tab:'boot',         min:NIVEAU_GAST},   // vaarpaneel
+  20: {n:'PANEEL',    tab:'huis',         min:NIVEAU_GAST},   // huispaneel (was "HAVEN")
+  15: {n:'VAARPANEEL-KNOPPEN', tab:'boot', min:NIVEAU_GAST},
+  24: {n:'HUISPANEEL-KNOPPEN', tab:'huis', min:NIVEAU_GAST},
   1:  {n:'IO',        tab:'io',           min:NIVEAU_EIGENAAR},
   2:  {n:'METEO',     tab:'onbekend',     min:NIVEAU_GAST},
   3:  {n:'CONFIG',    tab:'instellingen', min:NIVEAU_EIGENAAR},
@@ -2398,9 +2400,15 @@ function bkosToon(s){
   if (s === 16) berLaden();
   if (s === 2) { send({t:'meteo_scherm'}); if (BKS.meteoTabNu() === 3 && niveau >= NIVEAU_GAST) send({t:'meteo_stroom', a:'?'}); }
   if (s === 11 && niveau >= NIVEAU_GAST) send({t:'victron_vraag'});
-  var geen = niveau < d.min;
+  // Nog geen (of even geen) verbinding: dat is geen kwestie van toegang — zeg dan "verbinden" (via internet
+  // kan een herverbinding even duren, en de inlog komt pas na de begingegevens binnen).
+  var geen = !connected || niveau < d.min;
   wrap.classList.toggle('geblurd', geen);
-  if (geen) {
+  if (geen && !connected) {
+    document.getElementById('bkToegKop').textContent = 'Verbinden\u2026';
+    document.getElementById('bkToegTekst').textContent = 'De verbinding met de boordcomputer wordt opgebouwd. Even geduld.';
+    document.getElementById('bkToegKnop').style.display = 'none';
+  } else if (geen) {
     var metPin = unlocked && niveau >= NIVEAU_GAST;   // ingelogd, maar deze pincode geeft geen toegang
     document.getElementById('bkToegKop').textContent = metPin ? 'Geen toegang met deze pincode' : 'Geen toegang tot ' + d.n;
     document.getElementById('bkToegTekst').textContent = metPin

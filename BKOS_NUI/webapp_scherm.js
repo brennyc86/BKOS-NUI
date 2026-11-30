@@ -420,6 +420,7 @@ var BKS = (function () {
     if (ui.upd) { x += SB_ICON_GAP; updateIcon(x, SB_ICON_CY, 1, C_AMBER); x += SB_UPDATE_W; }
     if (ui.al) { x += SB_ICON_GAP; alertIcon(x, SB_ICON_CY, 1, C_RED_BRIGHT); x += SB_ALERT_W; }
     sbIconenEindX = x;
+    zone(SB_ICON_X0 - 4, 0, x - SB_ICON_X0 + 8, SB_H, function () { return { sbPaneel: true }; });   // uitklappaneel (sb_paneel)
     if (ui.vm != null) {   // vaarmodus + zon/schemer/nacht naast de klok (tik → vaarpaneel)
       var MI = [I.HAVEN, I.ZEILEN, I.MOTOR, I.ANKER], MK = [C_HAVEN, C_ZEILEN, C_MOTOR, C_ANKER], m = (ui.vm | 0) <= 3 ? (ui.vm | 0) : 0;
       icoon(MI[m], SB_KLOK_ZWART_X + 14, SB_ICON_CY, MK[m]);
@@ -445,6 +446,43 @@ var BKS = (function () {
     tekst(nm, x, (SB_H - th) >> 1, sz, hn[1]);
     altForceer = -1;
     return true;
+  }
+  // ── Uitklappaneel onder de statusiconen (nav_bar.ino sb_paneel_teken): per icoon een regel ──
+  var sbPaneelOpen = false;
+  function sbPaneelRijen() {
+    var ui = S.ui || {}, r = [];
+    var wf = ui.wifi | 0;
+    r.push({ ic: function (x, cy) { wifiIcon(x, cy, 1); }, t: 'WIFI', d: wf === 2 ? 'verbonden' : wf === 1 ? 'verbonden, geen recente gegevens' : 'geen verbinding', k: wf === 2 ? C_GREEN : C_AMBER });
+    r.push({ ic: function (x, cy) { hotspotIcon(x, cy, 1); }, t: 'HOTSPOT', d: ui.hot ? 'aan (webapp aan boord)' : 'uit', k: ui.hot ? C_GREEN : C_TEXT_DIM });
+    if (ui.ng > 0) {
+      var nk = ui.ng >= 3 ? C_RED_BRIGHT : ui.ng === 2 ? C_AMBER : C_GREEN;
+      r.push({ ic: function (x, cy) { netIcon(x, cy, 1, nk); }, t: 'NETWERK AAN BOORD', d: ui.nt || (ui.ng === 1 ? 'in orde' : 'probleem'), k: nk, ga: 12 });
+    }
+    if (ui.mo) r.push({ ic: function (x, cy) { icoon(I.MOTOR, x + 6, cy, C_MOTOR); }, t: 'MOTOR', d: 'draait (dynamo levert spanning)', k: C_MOTOR });
+    if (ui.wal) r.push({ ic: function (x, cy) { walIcon(x, cy, RGB(255, 205, 40)); }, t: 'WALSTROOM', d: 'aangesloten', k: RGB(255, 205, 40) });
+    if (ui.bel) r.push({ ic: function (x, cy) { belIcon(x, cy, 1, C_AMBER); }, t: 'POST', d: 'ongelezen bericht (lees het op de boordcomputer)', k: C_AMBER });
+    if (ui.upd) r.push({ ic: function (x, cy) { updateIcon(x, cy, 1, C_AMBER); }, t: 'UPDATE', d: 'nieuwe firmware beschikbaar', k: C_AMBER });
+    if (ui.al) r.push({ ic: function (x, cy) { alertIcon(x, cy, 1, C_RED_BRIGHT); }, t: 'WAARSCHUWING', d: ui.alt || 'zie de boordcomputer', k: C_RED_BRIGHT });
+    return r;
+  }
+  function sbPaneelTeken() {
+    if (!sbPaneelOpen) return;
+    var rijen = sbPaneelRijen(), RH = 46, PW = 470, px0 = SB_ICON_X0 - 4, py0 = SB_H, ph = rijen.length * RH + 12;
+    fillRoundRect(px0, py0, PW, ph, 8, C_SURFACE); drawRoundRect(px0, py0, PW, ph, 8, C_CYAN); drawRoundRect(px0 + 1, py0 + 1, PW - 2, ph - 2, 7, C_CYAN);
+    var nieuw = [];
+    rijen.forEach(function (rij, i) {
+      var y = py0 + 6 + i * RH, cy = y + RH / 2;
+      if (i) hl(px0 + 10, y, PW - 20, C_SURFACE2);
+      rij.ic(px0 + 12, cy);
+      tekst(rij.t, px0 + 52, y + 6, 2, rij.k);
+      var d = String(rij.d || ''); if (d.length > 66) d = d.substr(0, 65) + '…';
+      tekst(d, px0 + 52, y + 28, 1, C_TEXT_DIM);
+      if (rij.ga != null) tekst('>', px0 + PW - 24, y + 14, 2, C_TEXT_DIM);
+      var ga = rij.ga;
+      nieuw.push({ x: px0, y: y, w: PW, h: RH, fn: function () { return { sbPaneelDicht: true, ga: ga }; } });
+    });
+    nieuw.push({ x: 0, y: 0, w: W, h: H, fn: function () { return { sbPaneelDicht: true }; } });   // ernaast tikken = sluiten
+    zones = nieuw.concat(zones);
   }
   function sbSchermTeken(titel, kleur) { sbBasis(); tekst(titel, sbIconenEindX + SB_TITEL_GAP, (SB_H - 16) / 2, 2, kleur); }
   function statusBarMain() {
@@ -1864,6 +1902,11 @@ var BKS = (function () {
       var z = zones[i], hit = z.cirkel ? ((x - z.x) * (x - z.x) + (y - z.y) * (y - z.y) <= z.r * z.r) : (x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h);
       if (!hit) continue;
       var a = z.fn(); if (!a) return;
+      if (a.sbPaneel) { sbPaneelOpen = !sbPaneelOpen; teken(); return; }
+      if (a.sbPaneelDicht) {
+        sbPaneelOpen = false;
+        if (a.ga != null) { a = { gaNaar: a.ga }; } else { teken(); return; }
+      }
       if (a.navScroll) { navScroll = Math.max(0, navScroll + a.navScroll); teken(); return; }
       if (a.hvScroll) { hvScroll = Math.max(0, Math.min(hvMaxScroll, hvScroll + a.hvScroll)); teken(); return; }
       if (a.infoTab != null) { infoTab = a.infoTab; teken(); return; }
@@ -1935,6 +1978,7 @@ var BKS = (function () {
     else if (scherm === SC.VICTRON) schermVictron();
     else if (scherm === SC.CONFIG) schermConfig();
     else schermLeeg(titel || 'BKOS', scherm);
+    sbPaneelTeken();
     u32.set(fb); ctx.putImageData(imgData, 0, 0);
   }
   // Tabblad van de boordcomputer overnemen (synchroon): geeft true als er iets veranderde

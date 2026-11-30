@@ -256,7 +256,14 @@ js = r"""
   }; }
   // Eigen achtergrondfoto (HAVEN-scherm) per apparaat, alleen in deze browser; de boordcomputer stuurt geen foto's.
   var FOTO_LS='bkos_app_foto';
-  window.BKOS_FOTO=function(){ try{ return localStorage.getItem(FOTO_LS)||''; }catch(e){ return ''; } };
+  window.BKOS_FOTO=function(){
+    var eigen=''; try{ eigen=localStorage.getItem(FOTO_LS)||''; }catch(e){}
+    if(eigen) return eigen;
+    // Geen eigen foto: dezelfde standaardfoto als op de boordcomputer (fotos/N.jpg in de app zelf);
+    // toont de boot een eigen (geüploade) foto, dan de eerste standaardfoto.
+    var hf=(window.BKS&&BKS.S&&BKS.S.ui&&BKS.S.ui.hf)||'', m=/ingebakken\?i=(\d+)/.exec(hf);
+    return 'fotos/'+(m?(parseInt(m[1],10)+1):1)+'.jpg';
+  };
   function fotoKiezen(){
     var inp=document.createElement('input'); inp.type='file'; inp.accept='image/*';
     inp.onchange=function(){
@@ -391,6 +398,11 @@ html = html.replace("</head>", css + js + "</head>", 1)
 html = re.sub(r"(<body[^>]*>)", lambda mo: mo.group(1) + overlay, html, count=1)
 
 (root / "app").mkdir(exist_ok=True)
+# Standaardfoto's (haven_fotos.h, de ingebakken voorbeelden van de boordcomputer) als app/fotos/N.jpg
+fh = (root / "BKOS_NUI" / "haven_fotos.h").read_text()
+(root / "app" / "fotos").mkdir(exist_ok=True)
+for nr, blok in enumerate(re.findall(r'static const uint8_t haven_foto_\d+\[\] PROGMEM = \{(.*?)\};', fh, re.S), start=1):
+    (root / "app" / "fotos" / f"{nr}.jpg").write_bytes(bytes(int(x, 16) for x in re.findall(r'0x[0-9A-Fa-f]{2}', blok)))
 (root / "app" / "index.html").write_text(html, encoding="utf-8")
 print("app/index.html geschreven,", len(html), "bytes")
 
@@ -403,4 +415,7 @@ if STARTPAGINA.is_dir():
     (doel / "index.html").write_text(html, encoding="utf-8")
     for f in (root / "app" / "fonts").glob("*.bin"):
         shutil.copyfile(f, doel / "fonts" / f.name)
+    (doel / "fotos").mkdir(exist_ok=True)
+    for f in (root / "app" / "fotos").glob("*.jpg"):
+        shutil.copyfile(f, doel / "fotos" / f.name)
     print("ook naar", doel)

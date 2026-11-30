@@ -466,9 +466,10 @@ static String _ui_json() {
     s += F(",\"hn\":["); s += huisnaam_aan ? 1 : 0; s += ','; s += huisnaam_kleur; s += ',';
     s += huisnaam_achter_aan ? 1 : 0; s += ','; s += huisnaam_achter; s += ','; s += huisnaam_fnt; s += ','; s += huisnaam_grootte; s += ']';
     {   // ESP-NOW: master en slave moeten op hetzelfde wifi-kanaal zitten (zelfde netwerk)
-        char t[64]; int g = net_gezondheid(t, sizeof(t));
-        s += F(",\"nt\":\""); if (g >= 2) _ui_esc(s, t); s += '"';
+        char t[96]; int g = net_gezondheid(t, sizeof(t));
+        s += F(",\"nt\":\""); if (g >= 1) _ui_esc(s, t); s += '"';
     }
+    s += F(",\"alt\":\""); _ui_esc(s, sb_waarschuwing_actief ? sb_waarschuwing_tekst : ""); s += '"';
     s += F(",\"upd\":"); s += ota_nieuwer_beschikbaar ? 1 : 0;
     s += F(",\"cat\":"); s += boot_cat; s += F(",\"mod\":"); s += boot_model;
     s += F(",\"auto\":"); s += vaarmodus_auto ? 1 : 0;

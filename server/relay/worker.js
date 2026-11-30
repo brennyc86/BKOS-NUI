@@ -1,0 +1,220 @@
+// bkos-relay — bediening van een BKOS-boordcomputer via internet (docs/BKOS_APP_ONTWERP.md, fase 3)
+//
+// Boordcomputer:  POST /apparaat/registreer  {id, geheim}            (eenmalig)
+//                 POST /apparaat/koppelcode  (x-boot-id, x-boot-geheim) → {code}
+//                 GET  /apparaat/verbind     (WebSocket, zelfde headers)
+// App (Google):   POST /koppel   {code}      (Authorization: Bearer <Firebase-ID-token>)
+//                 GET  /boten                 → [{id, naam, online, niveau}]
+//                 GET  /verbind?boot=<id>&token=<ID-token>   (WebSocket)
+//
+// Berichten boordcomputer ↔ relay: {"c":<klant>,"m":"<bericht van/voor de webapp>"}; c = 0 = aan iedereen.
+// Bij een nieuwe app-klant krijgt de boordcomputer {"c":n,"t":"open","niveau":"eigenaar","naam":"…"},
+// bij weggaan {"c":n,"t":"dicht"}. App ↔ relay: precies de berichten van de lokale webapp.
+
+const FIREBASE_PROJECT = 'brennycc86-apps';
+const CODE_TEKENS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // geen 0/O/1/I
+const CODE_MS = 10 * 60 * 1000;
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+};
+const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', ...CORS } });
+const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+const sha256 = async (t) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
+
+// ─── Google/Firebase-ID-token controleren (RS256) ───────────────────────────────
+let _jwk = null, _jwkTot = 0;
+async function sleutels() {
+  if (_jwk && Date.now() < _jwkTot) return _jwk;
+  const r = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
+  const d = await r.json();
+  const m = /max-age=(\d+)/.exec(r.headers.get('cache-control') || '');
+  _jwk = d.keys; _jwkTot = Date.now() + (m ? +m[1] * 1000 : 3600000);
+  return _jwk;
+}
+const b64url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+async function gebruiker(token) {
+  if (!token) return null;
+  const delen = token.split('.');
+  if (delen.length !== 3) return null;
+  let kop, inh;
+  try { kop = JSON.parse(new TextDecoder().decode(b64url(delen[0]))); inh = JSON.parse(new TextDecoder().decode(b64url(delen[1]))); }
+  catch { return null; }
+  if (kop.alg !== 'RS256') return null;
+  const jwk = (await sleutels()).find(k => k.kid === kop.kid);
+  if (!jwk) return null;
+  const sleutel = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', sleutel, b64url(delen[2]), new TextEncoder().encode(delen[0] + '.' + delen[1]));
+  const nu = Date.now() / 1000;
+  if (!ok || inh.aud !== FIREBASE_PROJECT || inh.iss !== 'https://securetoken.google.com/' + FIREBASE_PROJECT ||
+      !(inh.exp > nu) || !(inh.iat <= nu + 300) || !inh.sub) return null;
+  return { uid: inh.sub, email: inh.email || '', naam: inh.name || inh.email || '' };
+}
+const bearer = (req) => (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+
+async function apparaat(req, env) {
+  const id = (req.headers.get('x-boot-id') || '').toLowerCase(), geheim = req.headers.get('x-boot-geheim') || '';
+  if (!/^[0-9a-f]{32}$/.test(id) || geheim.length < 32) return null;
+  const rij = await env.DB.prepare('SELECT geheim_hash, naam FROM boten WHERE id = ?').bind(id).first();
+  if (!rij || rij.geheim_hash !== await sha256(geheim)) return null;
+  return { id, naam: rij.naam };
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url), pad = url.pathname;
+    if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
+
+    // ── Boordcomputer ──
+    if (pad === '/apparaat/registreer' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      const id = String(b.id || '').toLowerCase(), geheim = String(b.geheim || ''), naam = String(b.naam || '').slice(0, 40);
+      if (!/^[0-9a-f]{32}$/.test(id) || geheim.length < 32) return json({ ok: false, fout: 'ongeldig' }, 400);
+      const h = await sha256(geheim);
+      const rij = await env.DB.prepare('SELECT geheim_hash FROM boten WHERE id = ?').bind(id).first();
+      if (rij && rij.geheim_hash !== h) return json({ ok: false, fout: 'bestaat' }, 403);
+      if (!rij) await env.DB.prepare('INSERT INTO boten (id, geheim_hash, naam, aangemaakt) VALUES (?,?,?,?)').bind(id, h, naam, Date.now()).run();
+      else if (naam) await env.DB.prepare('UPDATE boten SET naam = ? WHERE id = ?').bind(naam, id).run();
+      return json({ ok: true });
+    }
+    if (pad === '/apparaat/koppelcode' && req.method === 'POST') {
+      const a = await apparaat(req, env);
+      if (!a) return json({ ok: false, fout: 'onbekend' }, 403);
+      await env.DB.prepare('DELETE FROM codes WHERE boot = ? OR tot < ?').bind(a.id, Date.now()).run();
+      const r = crypto.getRandomValues(new Uint8Array(6));
+      const code = [...r].map(x => CODE_TEKENS[x % CODE_TEKENS.length]).join('');
+      await env.DB.prepare('INSERT INTO codes (code, boot, tot) VALUES (?,?,?)').bind(code, a.id, Date.now() + CODE_MS).run();
+      const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM leden WHERE boot = ?').bind(a.id).first();
+      return json({ ok: true, code, geldig_s: CODE_MS / 1000, leden: n ? n.n : 0 });
+    }
+    if (pad === '/apparaat/verbind') {
+      if (req.headers.get('Upgrade') !== 'websocket') return json({ fout: 'websocket verwacht' }, 426);
+      const a = await apparaat(req, env);
+      if (!a) return new Response('onbekend', { status: 403 });
+      const stub = env.BOOT.get(env.BOOT.idFromName(a.id));
+      const h = new Headers(req.headers); h.set('x-rol', 'apparaat'); h.set('x-boot', a.id);
+      return stub.fetch(new Request(req.url, { headers: h }));
+    }
+
+    // ── App (Google) ──
+    if (pad === '/koppel' && req.method === 'POST') {
+      const g = await gebruiker(bearer(req));
+      if (!g) return json({ ok: false, fout: 'niet ingelogd' }, 401);
+      const uur = Date.now() - 3600000;
+      await env.DB.prepare('DELETE FROM pogingen WHERE t < ?').bind(uur).run();
+      const p = await env.DB.prepare('SELECT COUNT(*) AS n FROM pogingen WHERE uid = ?').bind(g.uid).first();
+      if (p && p.n >= 10) return json({ ok: false, fout: 'te veel pogingen, probeer het over een uur opnieuw' }, 429);
+      await env.DB.prepare('INSERT INTO pogingen (uid, t) VALUES (?,?)').bind(g.uid, Date.now()).run();
+      const b = await req.json().catch(() => ({}));
+      const code = String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const rij = await env.DB.prepare('SELECT boot FROM codes WHERE code = ? AND tot > ?').bind(code, Date.now()).first();
+      if (!rij) return json({ ok: false, fout: 'code onbekend of verlopen' }, 404);
+      await env.DB.prepare('DELETE FROM codes WHERE code = ?').bind(code).run();
+      // Eerste koppeling = eigenaar. Later toegevoegde accounts (zelfde boot, nieuwe code) ook eigenaar:
+      // alleen wie fysiek aan boord de code op het scherm ziet, kan koppelen.
+      await env.DB.prepare('INSERT OR REPLACE INTO leden (boot, uid, email, niveau, sinds) VALUES (?,?,?,?,?)')
+        .bind(rij.boot, g.uid, g.email, 'eigenaar', Date.now()).run();
+      const boot = await env.DB.prepare('SELECT id, naam, online FROM boten WHERE id = ?').bind(rij.boot).first();
+      return json({ ok: true, boot });
+    }
+    if (pad === '/boten') {
+      const g = await gebruiker(bearer(req));
+      if (!g) return json({ ok: false, fout: 'niet ingelogd' }, 401);
+      const r = await env.DB.prepare('SELECT b.id, b.naam, b.online, b.gezien, l.niveau FROM leden l JOIN boten b ON b.id = l.boot WHERE l.uid = ? ORDER BY b.naam')
+        .bind(g.uid).all();
+      return json({ ok: true, gebruiker: { email: g.email, naam: g.naam }, boten: r.results || [] });
+    }
+    if (pad === '/ontkoppel' && req.method === 'POST') {
+      const g = await gebruiker(bearer(req));
+      if (!g) return json({ ok: false, fout: 'niet ingelogd' }, 401);
+      const b = await req.json().catch(() => ({}));
+      await env.DB.prepare('DELETE FROM leden WHERE boot = ? AND uid = ?').bind(String(b.boot || ''), g.uid).run();
+      return json({ ok: true });
+    }
+    if (pad === '/verbind') {
+      if (req.headers.get('Upgrade') !== 'websocket') return json({ fout: 'websocket verwacht' }, 426);
+      const g = await gebruiker(url.searchParams.get('token'));
+      if (!g) return new Response('niet ingelogd', { status: 401 });
+      const boot = String(url.searchParams.get('boot') || '').toLowerCase();
+      const lid = await env.DB.prepare('SELECT niveau FROM leden WHERE boot = ? AND uid = ?').bind(boot, g.uid).first();
+      if (!lid) return new Response('geen toegang', { status: 403 });
+      const stub = env.BOOT.get(env.BOOT.idFromName(boot));
+      const h = new Headers(req.headers);
+      h.set('x-rol', 'app'); h.set('x-boot', boot); h.set('x-niveau', lid.niveau); h.set('x-naam', encodeURIComponent(g.naam));
+      return stub.fetch(new Request(req.url, { headers: h }));
+    }
+    if (pad === '/') return json({ ok: true, dienst: 'bkos-relay' });
+    return json({ ok: false, fout: 'onbekend pad' }, 404);
+  },
+};
+
+// ─── Eén Durable Object per boot: geeft berichten door ──────────────────────────
+export class Boot {
+  constructor(state, env) {
+    this.state = state; this.env = env;
+    // "ping" van de boordcomputer beantwoorden zonder het object wakker te maken (gratis, houdt NAT open)
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+  apparaatWs() { return this.state.getWebSockets('apparaat')[0] || null; }
+  apps() { return this.state.getWebSockets('app'); }
+
+  async fetch(req) {
+    const rol = req.headers.get('x-rol'), boot = req.headers.get('x-boot');
+    const [klant, server] = Object.values(new WebSocketPair());
+    if (rol === 'apparaat') {
+      for (const oud of this.state.getWebSockets('apparaat')) { try { oud.close(4000, 'vervangen'); } catch {} }
+      this.state.acceptWebSocket(server, ['apparaat']);
+      server.serializeAttachment({ boot });
+      await this.env.DB.prepare('UPDATE boten SET online = 1, gezien = ? WHERE id = ?').bind(Date.now(), boot).run();
+      // Apps die al wachtten opnieuw aanmelden bij de boordcomputer
+      for (const a of this.apps()) {
+        const at = a.deserializeAttachment();
+        server.send(JSON.stringify({ c: at.c, t: 'open', niveau: at.niveau, naam: at.naam }));
+        try { a.send(JSON.stringify({ t: 'relay', status: 'online' })); } catch {}
+      }
+    } else {
+      const c = ((await this.state.storage.get('teller')) || 0) % 250 + 1;
+      await this.state.storage.put('teller', c);
+      const at = { c, boot, niveau: req.headers.get('x-niveau') || 'gast', naam: decodeURIComponent(req.headers.get('x-naam') || '') };
+      this.state.acceptWebSocket(server, ['app']);
+      server.serializeAttachment(at);
+      const ap = this.apparaatWs();
+      if (ap) ap.send(JSON.stringify({ c, t: 'open', niveau: at.niveau, naam: at.naam }));
+      server.send(JSON.stringify({ t: 'relay', status: ap ? 'online' : 'offline' }));
+    }
+    return new Response(null, { status: 101, webSocket: klant });
+  }
+
+  async webSocketMessage(ws, bericht) {
+    if (typeof bericht !== 'string') return;
+    const at = ws.deserializeAttachment() || {};
+    if (this.state.getTags(ws).includes('apparaat')) {
+      let d; try { d = JSON.parse(bericht); } catch { return; }
+      if (!d || typeof d.m !== 'string') return;
+      for (const a of this.apps()) {
+        if (d.c && a.deserializeAttachment().c !== d.c) continue;
+        try { a.send(d.m); } catch {}
+      }
+    } else {
+      const ap = this.apparaatWs();
+      if (!ap) { ws.send(JSON.stringify({ t: 'relay', status: 'offline' })); return; }
+      ap.send(JSON.stringify({ c: at.c, m: bericht }));
+    }
+  }
+
+  async webSocketClose(ws) { await this._weg(ws); }
+  async webSocketError(ws) { await this._weg(ws); }
+  async _weg(ws) {
+    const at = ws.deserializeAttachment() || {};
+    if (this.state.getTags(ws).includes('apparaat')) {
+      if (this.state.getWebSockets('apparaat').filter(x => x !== ws).length) return;   // al vervangen
+      await this.env.DB.prepare('UPDATE boten SET online = 0, gezien = ? WHERE id = ?').bind(Date.now(), at.boot).run();
+      for (const a of this.apps()) { try { a.send(JSON.stringify({ t: 'relay', status: 'offline' })); } catch {} }
+    } else {
+      const ap = this.apparaatWs();
+      if (ap) try { ap.send(JSON.stringify({ c: at.c, t: 'dicht' })); } catch {}
+    }
+  }
+}

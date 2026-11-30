@@ -10,6 +10,7 @@
 
 extern bool online_aan;
 
+void        online_tls_psram();                // mbedTLS-geheugen naar PSRAM (zo vroeg mogelijk in hw_setup)
 void        online_setup();                    // instellingen laden + taak starten (na net_setup)
 void        online_zet(bool aan);              // + opslaan
 bool        online_verbonden();

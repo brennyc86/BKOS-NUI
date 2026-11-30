@@ -27,6 +27,25 @@ html = html.replace(oud, nieuw, 1)
 
 html = html.replace("<title>BKOS Afstandsbediening</title>", "<title>BKOS</title>", 1)
 
+# 2. BKOS-weergave zit in de app zelf (geen /bkos_scherm.js van de boordcomputer): via internet gaat er
+#    alleen functionele data over de lijn, de hele GUI staat op github.io. Lettertypen: app/fonts/<nr>.bin
+#    (tools/maak_app_lettertypen.py). Foto: niet van de boordcomputer; optioneel een eigen foto per apparaat.
+def vervang(oud, nieuw, tel=1):
+    global html
+    if html.count(oud) != tel:
+        sys.exit("webapp_html.h gewijzigd, niet gevonden: " + oud[:60])
+    html = html.replace(oud, nieuw)
+sdata = (root / "BKOS_NUI" / "webapp_scherm_data.js").read_text(encoding="utf-8")
+sjs   = (root / "BKOS_NUI" / "webapp_scherm.js").read_text(encoding="utf-8")
+oudf = "if (S.ui && S.ui.hf) laadFoto(S.ui.hf, function () {"
+if sjs.count(oudf) != 1: sys.exit("webapp_scherm.js: laadFoto-aanroep niet gevonden")
+sjs = sjs.replace(oudf, "var _hf = window.BKOS_FOTO ? window.BKOS_FOTO() : (S.ui && S.ui.hf); if (_hf) laadFoto(_hf, function () {")
+vervang('<script src="/bkos_scherm.js"></script>', "<script>\n" + sdata + "\n" + sjs + "\n</script>")
+vervang("fetch('/bkos_font.bin?f=' + nr + '&t=' + Date.now(), {cache: 'no-store'})", "fetch('fonts/' + nr + '.bin')")
+n = html.count("_bkLs('bkos_weergave','klassiek')")
+if n < 1: sys.exit("bkos_weergave-standaard niet gevonden")
+html = html.replace("_bkLs('bkos_weergave','klassiek')", "_bkLs('bkos_weergave','bkos')")
+
 css = r"""
 <style>
 #bkosStart{position:fixed;inset:0;z-index:9999;background:#06131f;color:#e6f1f7;display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
@@ -190,11 +209,35 @@ js = r"""
     var t=(online?'Via internet':'Bluetooth')+': berichten, bestanden en foto’s werken alleen via WiFi aan boord.', adr=info&&(info.ip||info.ap), x=$('bkosBanner');
     if(online) $('botenNaam').textContent=online.naam||'Boot';
     if(adr) t+=' <a href="http://'+adr+'/">Open via WiFi ('+adr+')</a>';
+    t+=' &middot; <a href="#" onclick="BKOS_UI.foto();return false;">'+(window.BKOS_FOTO()?'andere foto':'eigen foto')+'</a>';
+    if(window.BKOS_FOTO()) t+=' &middot; <a href="#" onclick="BKOS_UI.fotoWeg();return false;">geen foto</a>';
     x.innerHTML=t; x.style.display='block';
   }
 
   // Zonder netwerk-endpoints (alleen WiFi): netjes falen i.p.v. 404's van github.io
-  function fetchUit(){ window.fetch=function(){ return Promise.reject(new Error('Alleen via WiFi')); }; }
+  function fetchUit(){ window.fetch=function(u,o){
+    if(typeof u==='string' && u.indexOf('fonts/')===0) return fetchEcht(u,o);   // lettertypen staan in de app zelf
+    return Promise.reject(new Error('Alleen via WiFi'));
+  }; }
+  // Eigen achtergrondfoto (HAVEN-scherm) per apparaat, alleen in deze browser; de boordcomputer stuurt geen foto's.
+  var FOTO_LS='bkos_app_foto';
+  window.BKOS_FOTO=function(){ try{ return localStorage.getItem(FOTO_LS)||''; }catch(e){ return ''; } };
+  function fotoKiezen(){
+    var inp=document.createElement('input'); inp.type='file'; inp.accept='image/*';
+    inp.onchange=function(){
+      var f=inp.files&&inp.files[0]; if(!f) return;
+      var img=new Image(), url=URL.createObjectURL(f);
+      img.onload=function(){
+        var c=document.createElement('canvas'); c.width=800; c.height=480; var x=c.getContext('2d');
+        var sc=Math.max(800/img.width,480/img.height), w=img.width*sc, h=img.height*sc;
+        x.drawImage(img,(800-w)/2,(480-h)/2,w,h); URL.revokeObjectURL(url);
+        try{ localStorage.setItem(FOTO_LS,c.toDataURL('image/jpeg',0.82)); }catch(e){ alert('Foto te groot om te bewaren.'); return; }
+        if(window.bkosTeken) try{ bkosTeken(); }catch(e){}
+      };
+      img.src=url;
+    };
+    inp.click();
+  }
 
   window.BKOS_TRANSPORT={ maak:function(){
     if(online) return (huidigSocket=new RelaySocket(online));
@@ -258,6 +301,8 @@ js = r"""
       });
     },
     uitloggen:function(){ fbAuth.signOut(); },
+    foto:function(){ fotoKiezen(); },
+    fotoWeg:function(){ try{ localStorage.removeItem(FOTO_LS); }catch(e){} location.reload(); },
     koppel:function(){
       var c=($('bkosCode').value||'').trim().toUpperCase();
       if(c.length<6){ melding('Vul de 6 tekens van het scherm van de boordcomputer in.'); return; }

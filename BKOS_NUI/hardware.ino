@@ -546,6 +546,10 @@ void hw_setup() {
     // gebruikt code (driver/ISR/DMA) gewone malloc() en heeft die intern geheugen nodig. Niet opnieuw zo
     // breed aanzetten; als het RAM-tekort terugkomt: gericht grote buffers met ps_malloc() verplaatsen.
     bool _extmem = false;
+    // 0.2.261130.5: TLS-geheugen (mbedTLS) naar PSRAM, als ALLEREERSTE — vóór de opstart-downloads (weer,
+    // getij, update) die tegelijk een TLS-verbinding openen en het interne RAM rond 35-45 s tot 4 KB leegtrokken
+    // (mDNS-crash → glory.local/bkos.local weg, waakhond). Alleen mbedTLS, niet malloc in het algemeen.
+    online_tls_psram();
 #endif
     logboek_begin();       // RTC-staart van de vorige start veiligstellen (zie logboek.h)
 #if PLATFORM_ESP32 && CONFIG_IDF_TARGET_ESP32S3

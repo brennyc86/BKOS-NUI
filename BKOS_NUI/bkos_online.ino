@@ -172,9 +172,16 @@ static void _taak_start() {
     if (xTaskCreatePinnedToCore(_online_taak, "online", 10240, nullptr, 1, &h, 0) == pdPASS) _taak_h = h;
 }
 
+void online_tls_psram() {
+    static bool gedaan = false;
+    if (gedaan || !psramFound()) return;
+    gedaan = true;
+    mbedtls_platform_set_calloc_free(_tls_calloc, free);
+}
+
 void online_setup() {
     if (_in_q) return;
-    if (psramFound()) mbedtls_platform_set_calloc_free(_tls_calloc, free);
+    online_tls_psram();
     _laden();
     _in_q  = xQueueCreate(12, sizeof(char*));
     _uit_q = xQueueCreate(24, sizeof(char*));
@@ -253,6 +260,7 @@ int         online_leden()      { return _leden; }
 
 #else   // andere platforms: geen internetbediening
 bool online_aan = false;
+void online_tls_psram() {}
 void online_setup() {}
 void online_zet(bool aan) {}
 bool online_verbonden() { return false; }

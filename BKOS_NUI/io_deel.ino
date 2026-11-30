@@ -946,17 +946,20 @@ void io_deel_loop() {
         _lamp_van_master = false; _lamp_laatst_geldig = false;
     }
     bool slave_ok = !master && net_modus != NET_STANDALONE && net_gepaard && io_eigen_comp != IO_DEEL_ONBEKEND;
+    {   // .14: master al 2 min niet gehoord → zijn netwerk of hotspot opzoeken (hoogstens elke 5 min). Staat bewust
+        // NIET alleen in de "niet gekoppeld"-tak: een slave die zijn master kent blijft net_gepaard (oranje).
+        static unsigned long volg_ms = 0;
+        if (net_modus == NET_SLAVE && net_master_bekend() && net_master_stil_ms() > 120000UL &&
+            WiFi.status() == WL_CONNECTED && (wifi_master_ssid()[0] || wifi_master_ap()[0]) &&
+            WiFi.SSID() != wifi_master_ssid() && WiFi.SSID() != wifi_master_ap() &&
+            (!volg_ms || nu - volg_ms > 300000UL)) {
+            volg_ms = nu;
+            logboek_log("IO-deel: master %lu s niet gehoord, netwerk van de master zoeken", (unsigned long)(net_master_stil_ms() / 1000));
+            wifi_naar_master_netwerk();
+        }
+    }
 
     if (!master && !slave_ok) {   // geen netwerk: alle kopieën weg
-        {   // master al 2 min niet gehoord: zit hij op een ander wifi-netwerk dat we kennen? (hoogstens elke 5 min)
-            static unsigned long volg_ms = 0;
-            if (net_modus == NET_SLAVE && net_master_bekend() && net_master_stil_ms() > 120000UL &&
-                WiFi.status() == WL_CONNECTED && (wifi_master_ssid()[0] || wifi_master_ap()[0]) && WiFi.SSID() != wifi_master_ssid() &&
-                (!volg_ms || nu - volg_ms > 300000UL)) {
-                volg_ms = nu;
-                wifi_naar_master_netwerk();
-            }
-        }
         if (io_ext_cnt > 0 || io_ext_begrensd) io_deel_wis();
         _pn_herstel();
         _lamp_van_master = false;

@@ -294,7 +294,9 @@ static void _wifi_verbinden_intern() {
     //    (zelf gekozen netwerk of dat van de master): het laatst gebruikte netwerk (bv. de telefoonhotspot)
     //    zou anders steeds weer winnen van de havenwifi waar de master op zit (ESP-NOW = zelfde kanaal).
     _wv_laad();
-    bool voorkeur = _wv_voorkeur[0] || (net_modus == NET_SLAVE && _wv_master[0]);
+    // .14: ook een slave die de master nog nooit hoorde (hotspot van de master = scheepsnaam) slaat het snelle
+    // pad over — anders won het laatst gebruikte netwerk (telefoonhotspot) altijd.
+    bool voorkeur = _wv_voorkeur[0] || (net_modus == NET_SLAVE && (_wv_master[0] || _wv_ap()[0]));
     if (!voorkeur) {
         WiFi.begin();
         for (int i = 0; i < 10 && WiFi.status() != WL_CONNECTED; i++)

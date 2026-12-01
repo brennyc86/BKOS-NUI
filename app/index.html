@@ -1266,8 +1266,11 @@ var BKS = (function () {
   var I = { HAVEN: 0, ZEILEN: 1, MOTOR: 2, ANKER: 3, LICHT_UIT: 4, LICHT_AAN: 5, LICHT_AUTO: 6, USB: 7, V230: 8, TV: 9, WATER: 10, DEKLICHT: 11, LAMP: 12 };
   function icoon(type, cx, cy, k) {
     switch (type) {
-      case I.HAVEN: case I.ANKER:
-        drawCircle(cx, cy - 7, 3, k); vl(cx, cy - 4, 13, k); hl(cx - 7, cy + 1, 14, k); drawLine(cx - 7, cy + 1, cx - 4, cy + 8, k); drawLine(cx + 7, cy + 1, cx + 4, cy + 8, k); break;
+      case I.HAVEN:   // meerpaal op de kade met meertros
+        fillRoundRect(cx - 5, cy - 7, 11, 4, 1, k); fillRect(cx - 1, cy - 3, 3, 2, k); fillRect(cx - 3, cy - 1, 7, 7, k); fillRect(cx - 9, cy + 6, 19, 3, k); drawLine(cx - 10, cy + 1, cx - 2, cy - 2, k); break;
+      case I.ANKER:   // ring, dwarsstok, schacht, gebogen armen met ankerbladen
+        drawCircle(cx, cy - 7, 2, k); hl(cx - 4, cy - 4, 9, k); vl(cx, cy - 5, 14, k); ellipseDraw(cx, cy + 1, 7, 7, 4 | 8, k);
+        fillTriangle(cx - 7, cy - 1, cx - 9, cy + 3, cx - 5, cy + 3, k); fillTriangle(cx + 7, cy - 1, cx + 9, cy + 3, cx + 5, cy + 3, k); break;
       case I.ZEILEN:
         vl(cx - 1, cy - 9, 18, k); drawLine(cx - 1, cy - 9, cx + 8, cy + 8, k); drawLine(cx + 8, cy + 8, cx - 1, cy + 8, k); drawLine(cx - 1, cy - 4, cx - 7, cy + 8, k); break;
       case I.MOTOR:

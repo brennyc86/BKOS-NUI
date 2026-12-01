@@ -15,12 +15,21 @@
 void teken_icoon(int type, int cx, int cy, uint16_t kleur) {
     switch (type) {
         case I_HAVEN:
+            // Meerpaal (bolder) op de kade, met een meertros: kop, hals, lijf, kade, lijn
+            tft.fillRoundRect(cx-5, cy-7, 11, 4, 1, kleur);
+            tft.fillRect(cx-1, cy-3, 3, 2, kleur);
+            tft.fillRect(cx-3, cy-1, 7, 7, kleur);
+            tft.fillRect(cx-9, cy+6, 19, 3, kleur);
+            tft.drawLine(cx-10, cy+1, cx-2, cy-2, kleur);
+            break;
         case I_ANKER:
-            tft.drawCircle(cx, cy-7, 3, kleur);
-            tft.drawFastVLine(cx, cy-4, 13, kleur);
-            tft.drawFastHLine(cx-7, cy+1, 14, kleur);
-            tft.drawLine(cx-7, cy+1, cx-4, cy+8, kleur);
-            tft.drawLine(cx+7, cy+1, cx+4, cy+8, kleur);
+            // Anker: ring, dwarsstok, schacht, gebogen armen met ankerbladen
+            tft.drawCircle(cx, cy-7, 2, kleur);
+            tft.drawFastHLine(cx-4, cy-4, 9, kleur);
+            tft.drawFastVLine(cx, cy-5, 14, kleur);
+            tft.drawEllipseHelper(cx, cy+1, 7, 7, 4 | 8, kleur);
+            tft.fillTriangle(cx-7, cy-1, cx-9, cy+3, cx-5, cy+3, kleur);
+            tft.fillTriangle(cx+7, cy-1, cx+9, cy+3, cx+5, cy+3, kleur);
             break;
         case I_ZEILEN:
             tft.drawFastVLine(cx-1, cy-9, 18, kleur);

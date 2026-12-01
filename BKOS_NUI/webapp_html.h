@@ -2485,6 +2485,7 @@ function bkosGa(s){
 }
 // Synchroon werkt alleen als je ingelogd bent; daarvoor kiest de webapp altijd zelf zijn scherm
 setInterval(function(){ if (bkosAan && bkosScherm === 2) send({t:'meteo_scherm'}); }, 60000);
+setInterval(function(){ if (bkosAan && bkosScherm === 5 && niveau >= NIVEAU_EIGENAAR) send({t:'info_scherm'}); }, 10000);   // INFO → SYSTEEM: chiptemperatuur live
 setInterval(function(){ if (bkosAan && bkosScherm === 11 && niveau >= NIVEAU_GAST) send({t:'victron_vraag'}); }, 5000);   // VICTRON: verse meetwaarden
 function bkosSyncEff(){ return bkosSync && unlocked && niveau >= NIVEAU_GAST; }
 // Verbindings-/inlogstatus en de sync-keuze doorgeven aan de canvas (slotje + sync-icoon in de statusbalk)

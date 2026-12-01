@@ -214,6 +214,7 @@ var BKS = (function () {
   function setTextColor(c) { T.color = c; }
   function setCursor(x, y) { T.cx = x; T.cy = y; }
   function drawChar(x, y, ch, color, size) {
+    if (ch >= 176) ch++;   // Arduino_GFX zonder cp437(true): klassieke tekenset schuift vanaf 176 één op (\xF7 = graden)
     var f = BK_FONT, base = ch * 5;
     for (var i = 0; i < 5; i++) {
       var line = f[base + i];
@@ -1376,7 +1377,7 @@ var BKS = (function () {
   function sysRijen(rijen, x, w, y0) {
     var y = y0, RH = 32;
     for (var i = 0; i < rijen.length && y + RH < NAV_Y; i++) {
-      var r = rijen[i];
+      var r = rijen[i].slice(); r[1] = String(r[1] || '').replace(/\u00B0/g, DEG);   // graden (chiptemperatuur) → font-teken
       fillRect(x, y, w, RH, (i % 2 === 0) ? C_SURFACE : C_BG);
       if (r[0]) { tekst(r[0], x + 8, y + 12, 1, C_TEXT_DIM); tekst(r[1], x + 8 + r[0].length * 6 + 6, y + 12, 1, SYS_KLEUR(r[2])); }
       else tekst(r[1], x + 8, y + 12, 1, SYS_KLEUR(r[2]));

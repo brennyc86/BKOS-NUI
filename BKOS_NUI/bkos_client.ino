@@ -1,3 +1,4 @@
+#include "chip_temp.h"
 #include "io_deel.h"   // io_totaal(): ook kanalen van andere computers
 // bkos_client.ino — WebSocket server (poort 8080) + mDNS: live status/besturing
 // Gebruikt door de lokale webapp (poort 80, webapp.h/.ino) — hetzelfde protocol
@@ -593,6 +594,10 @@ static String _info_scherm_json(int niveau) {
     if (bkoss_actief) { snprintf(b, sizeof(b), "%s  OK", bkoss_versie); _inf_rij(s, e, "BKOSS:", b, 2); }
     else _inf_rij(s, e, "BKOSS:", "niet gevonden", 4);
     _inf_rij(s, e, "WiFi:", wifi_verbonden ? "verbonden" : "geen verbinding", wifi_verbonden ? 2 : 3);
+    {   // chiptemperatuur: groen < 65, oranje < 75, rood daarboven (kleurcodes als SYS_KLEUR in de webapp)
+        float ct = chip_temp_nu(); chip_temp_tekst(b, sizeof(b), "\xC2\xB0");
+        _inf_rij(s, e, "Chip:", b, isnan(ct) ? 5 : ct >= 75 ? 4 : ct >= 65 ? 3 : 2);
+    }
     snprintf(b, sizeof(b), "%d mod / %d kn", io_aparaten_cnt, io_kanalen_cnt); _inf_rij(s, e, "IO:", b, 0);
     for (int m = 0; m < io_aparaten_cnt && m < 4; m++) {
         int ch = (io_aparaten[m] == MODULE_LOGICA16 || io_aparaten[m] == MODULE_SCHAKEL16) ? 16 : 8;

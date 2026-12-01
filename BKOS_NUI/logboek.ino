@@ -1,3 +1,4 @@
+#include "chip_temp.h"
 #include "logboek.h"
 #include "platform_fs.h"
 #include "slaap.h"
@@ -145,7 +146,7 @@ void logboek_log(const char* fmt, ...) {
 #if PLATFORM_ESP32
 // Schrijftaak op kern 0: elke 2 s een statusregel + wachtende regels aan het bestand toevoegen.
 // Op een andere kern dan scherm en hoofdlus, zodat het logboek doorloopt als die vastlopen.
-#define LB_STATUS_FMT "st wifi %d verb %d | hotspot %d | ws %d | scherm %s | RAM %u (min %u) | lus %.23s | gui %.23s"
+#define LB_STATUS_FMT "st wifi %d verb %d | hotspot %d | ws %d | scherm %s | RAM %u (min %u) | chip %.0fC | lus %.23s | gui %.23s"
 TaskHandle_t logboek_taak_handle = nullptr;   // 0.2.261113.9: voor de hoofdlus-bewaker (slaap.ino)
 static void _lb_schrijftaak(void*) {
     size_t geschreven = 0;
@@ -157,6 +158,7 @@ static void _lb_schrijftaak(void*) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(millis() < 120000UL ? 500 : 2000));   // eerste 2 min vaker wegschrijven
         unsigned long nu = millis();
+        chip_temp_meten();   // chiptemperatuur (INFO-scherm), hooguit elke 5 s
         unsigned long interval = (nu < 300000UL) ? 2000UL : 30000UL;
         // 0.2.261113.5: ná 5 min staat er nog maar elke 30 s een regel in het BESTAND, maar elke 2 s één in de
         // RTC-staart, zodat de laatste ±25 s vóór een vastloper/herstart altijd te zien zijn (de .4-vastloper
@@ -169,8 +171,9 @@ static void _lb_schrijftaak(void*) {
             int a1_ = (int)WiFi.status(), a2_ = wifi_verbonden ? 1 : 0, a3_ = wifi_hotspot_actief() ? 1 : 0, a4_ = bkos_client_klanten();
             const char* a5_ = tft_actief ? "aan" : "uit";
             unsigned a6_ = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), a7_ = (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
-            if (naar_bestand) logboek_log(LB_STATUS_FMT, a1_, a2_, a3_, a4_, a5_, a6_, a7_, bkos_spoor_nu(), bkos_gui_spoor_nu());
-            else              _lb_log_rtc(LB_STATUS_FMT, a1_, a2_, a3_, a4_, a5_, a6_, a7_, bkos_spoor_nu(), bkos_gui_spoor_nu());
+            double a8_ = isnan(chip_temp_nu()) ? 0.0 : (double)chip_temp_nu();
+            if (naar_bestand) logboek_log(LB_STATUS_FMT, a1_, a2_, a3_, a4_, a5_, a6_, a7_, a8_, bkos_spoor_nu(), bkos_gui_spoor_nu());
+            else              _lb_log_rtc(LB_STATUS_FMT, a1_, a2_, a3_, a4_, a5_, a6_, a7_, a8_, bkos_spoor_nu(), bkos_gui_spoor_nu());
         }
         // RTC-waakhond voeden zolang het scherm leeft (of een OTA bezig is). Staat alles stil — ook als
         // beide kernen vastzitten — dan herstart de RTC-waakhond na 30 s; RTC-geheugen (logboek-staart)

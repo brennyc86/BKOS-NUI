@@ -5,6 +5,7 @@
 #include "bkos_net.h"
 #include "ota.h"
 #include "slaap.h"
+#include "chip_temp.h"  // chiptemperatuur in SYSTEEM
 #include "boot_log.h"  // OPSTARTLOG-knop in SYSTEEM — zie hardware.ino hw_setup()
 
 #define INFO_BESTAND "/bkos_info.csv"
@@ -42,6 +43,7 @@ static bool info_geladen   = false;
 static bool info_bewerkbaar = false;
 static bool info_pin_wacht  = false;
 static bool info_bootlog_actief = false;  // OPSTARTLOG-overlay (SYSTEEM tab)
+static int  info_chip_y = -1;              // y van de chiprij (SYSTEEM, liggend) — elke 5 s ververst
 
 const char* info_boot_naam() {
     if (!info_geladen) info_laden();
@@ -292,6 +294,16 @@ static void info_veld_teken(int idx, int y, const char* label, const char* waard
     }
 }
 
+static void _info_chip_rij(int x, int y, int w, int h) {
+    char b[48]; chip_temp_tekst(b, sizeof(b), "\xF7");
+    float t = chip_temp_nu();
+    tft.fillRect(x, y, w, h, C_BG);
+    tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+    tft.setCursor(x + 8, y + (h - 8) / 2); tft.print("Chip:");
+    tft.setTextColor(isnan(t) ? C_TEXT_DIM : t >= 75 ? C_RED_BRIGHT : t >= 65 ? C_AMBER : C_GREEN);
+    tft.setCursor(x + 48, y + (h - 8) / 2); tft.print(b);
+}
+
 static void systeem_rij(int y, const char* label, const char* waarde, uint16_t kleur, int idx) {
     tft.fillRect(10, y, TFT_W - 20, VELD_H - 2, (idx % 2 == 0) ? C_SURFACE : C_BG);
     tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
@@ -418,9 +430,13 @@ static void info_velden_teken() {
             tft.print(wifi_verbonden ? "verbonden" : "geen verbinding");
             ry += RH + 2;
         }
+        // Chiptemperatuur (ingebouwde sensor; meet de chip, niet de lucht)
+        info_chip_y = ry;
+        _info_chip_rij(LX, ry, LW, RH);
+        ry += RH + 2;
         // IO lokaal
         {
-            tft.fillRect(LX, ry, LW, RH, C_BG);
+            tft.fillRect(LX, ry, LW, RH, C_SURFACE);
             tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
             tft.setCursor(LX + 8, ry + (RH - 8) / 2); tft.print("IO:");
             char io_buf[32];
@@ -693,7 +709,17 @@ static void _info_bootlog_teken() {
 }
 
 void screen_info_run(int x, int y, bool aanraking) {
-    if (!aanraking) return;
+    if (!aanraking) {
+#if !SCREEN_SMALL
+        static unsigned long chip_ms = 0;
+        if (info_tab == 2 && info_chip_y > 0 && !info_bootlog_actief && !info_kb_actief && !info_naam_kb_actief &&
+            millis() - chip_ms > 5000UL) {
+            chip_ms = millis();
+            _info_chip_rij(10, info_chip_y, 370, 32);
+        }
+#endif
+        return;
+    }
     if (millis() - info_kb_sloot < 400) return;
 
     if (info_bootlog_actief) {

@@ -68,6 +68,7 @@ css = r"""
 #bkosTegels a.wifi{font-size:11px;color:#7fe3ff;margin-top:6px;display:inline-block}
 #bkosBanner{display:none;position:sticky;top:0;z-index:50;background:#1b2a35;color:#ffd58a;font-size:12px;padding:6px 10px;text-align:center}
 #bkosBanner a{color:#7fe3ff}
+body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weergave: beeldvullend; verlaten/foto zitten onder CONFIG (tandwiel) */
 #bkosOnline{margin:0 0 16px;padding:12px;border-radius:12px;background:#0a1c2a}
 #bkosOnline h2{margin:0 0 8px;font-size:15px;color:#7fe3ff}
 #bkosOnline .wie{font-size:12px;color:#8fb3c7;margin:0 0 10px}

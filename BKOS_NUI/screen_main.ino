@@ -1073,7 +1073,9 @@ static void pico_status_bar_teken() {
     sb_teken_basis();
     const char* naam = info_boot_naam();
     tft.setTextSize(1);
-    if (strlen(naam) > 0) {
+    if (huisnaam_aan && strlen(naam) > 0) {
+        huisnaam_teken(0, SB_KLOK_ZWART_X);   // zelfde kleur/achtergrond/lettertype als liggend
+    } else if (strlen(naam) > 0) {
         tft.setTextColor(C_TEXT);
         int tw = strlen(naam) * 6;
         tft.setCursor((TFT_W - tw) / 2, (SB_H - 8) / 2);

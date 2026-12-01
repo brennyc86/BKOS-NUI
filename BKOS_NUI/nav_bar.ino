@@ -295,6 +295,7 @@ void sb_teken_basis() {
     tft.fillRect(SB_KLOK_ZWART_X, 0, TFT_W - SB_KLOK_ZWART_X, SB_H, C_BLACK);
     uint16_t wkl = wifi_verbonden ? C_GREEN : RGB565(80, 90, 100);
     tft.fillCircle(8, SB_H / 2, 3, wkl);
+    sb_iconen_eind_x = 4;   // huisnaam_teken(): de naam (en zijn achtergrond) begint na het wifi-stipje
     tft.setTextSize(1); tft.setTextColor(C_TEXT);
     tft.setCursor(SB_KLOK_X, (SB_H - 8) / 2);
     tft.print(klok_tijd.c_str());

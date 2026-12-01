@@ -19,10 +19,13 @@ BKS.zet({ t:'info', boot:'NYMBUS', ver:'0.2.261108.5' });
 BKS.zet({ t:'paneel', items:[{naam:'USB',lb:'USB',ic:7,staat:2},{naam:'230V',lb:'230V',ic:8,staat:0},{naam:'TV',lb:'TV',ic:9,staat:1},{naam:'WATER',lb:'WATER',ic:10,staat:0},{naam:'DEK',lb:'DEK',ic:11,staat:2}] });
 const sc = parseInt(process.argv[3] || '0');
 if (sc === 20) {
-  const raw = fs.readFileSync(process.argv[4]); BKS._zetFoto(new Uint16Array(raw.buffer, raw.byteOffset, raw.length / 2));
+  if (process.argv[4]) { const raw = fs.readFileSync(process.argv[4]); BKS._zetFoto(new Uint16Array(raw.buffer, raw.byteOffset, raw.length / 2)); }
+  else { const f = new Uint16Array(800 * 480); for (let y = 0; y < 480; y++) for (let x = 0; x < 800; x++) f[y * 800 + x] = (((x >> 5) & 31) << 11) | (((y >> 3) & 63) << 5) | 12; BKS._zetFoto(f); }
   BKS.zet({ t:'lampen', hoofdAanwezig:true, hoofdAan:true, kleur:0, overrule:-1, items:[{nr:1,naam:'SALON',aan:true},{nr:2,naam:'KEUKEN',aan:false},{nr:3,naam:'SLAAP',aan:false}] });
   BKS.zet({ t:'huispaneel', items:[{naam:'USB',lb:'USB',ic:7,staat:2,licht:false},{naam:'230V',lb:'230V',ic:8,staat:0,licht:false},{naam:'TV',lb:'TV',ic:9,staat:0,licht:false},{naam:'WATER',lb:'WATER',ic:10,staat:2,licht:false},{naam:'E_DEK',lb:'E_DEK',ic:11,staat:0,licht:true}] });
 }
+if (process.env.STAAND) BKS.zetStaand(true);
 BKS.teken(sc, 'TEST');
+console.log('formaat', BKS.staand() ? '320x480' : '800x480');
 fs.writeFileSync(process.argv[2] || 'uit.rgba', Buffer.from(fake.img.data.buffer));
 console.log('ok');

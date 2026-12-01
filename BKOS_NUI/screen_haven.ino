@@ -14,7 +14,11 @@
 extern int hw_touch_drag_dy;  // y-delta van swipe, ingesteld door hardware.ino vóór screen_X_run
 
 #define HV_GAP        8
-#define HV_TILE_H     UI_SCY(72)
+#if SCREEN_SMALL
+  #define HV_TILE_H   UI_SCY(44)   // staand: één kolom die scrolt, lagere lamptegels (2 naast elkaar)
+#else
+  #define HV_TILE_H   UI_SCY(72)
+#endif
 #define HV_SECTIE_H   18   // hoogte van een kolomtitel ("VERLICHTING"/"APPARATEN")
 
 // ALGEMEEN-rij: 4 vierkante symboolknoppen (WIT, ROOD, ALLES AAN, ALLES UIT)
@@ -32,7 +36,7 @@ extern int hw_touch_drag_dy;  // y-delta van swipe, ingesteld door hardware.ino 
 #if SCREEN_SMALL
   #define HV_BACK_W  52
   #define HV_BACK_H  18
-  #define HV_BACK_X  (TFT_W - HV_BACK_W)
+  #define HV_BACK_X  (SB_KLOK_ZWART_X - HV_BACK_W - 4)   // naast het klokvenster, niet eroverheen
   #define HV_BACK_LBL "<TERUG"
 #else
   #define HV_BACK_W  112
@@ -40,7 +44,11 @@ extern int hw_touch_drag_dy;  // y-delta van swipe, ingesteld door hardware.ino 
   #define HV_BACK_X  (SB_KLOK_ZWART_X - HV_BACK_W - HV_BACK_GAP)
   #define HV_BACK_LBL "< TERUG"
 #endif
-#define HV_BACK_Y  HV_BACK_GAP
+#if SCREEN_SMALL
+  #define HV_BACK_Y  ((SB_H - HV_BACK_H) / 2)   // statusbalk is hier maar 24 px hoog
+#else
+  #define HV_BACK_Y  HV_BACK_GAP
+#endif
 
 #define HV_START_Y   CONTENT_Y
 #define HV_LIST_BOT  (NAV_Y - 8)
@@ -669,7 +677,7 @@ static void _hv_redraw_verlicht_grid(int x0, int w, int y_top, int cols, int til
 static int _hv_verlichting_teken(int x0, int w, int y_top, int cols, int tile_w) {
     if (y_top + HV_SECTIE_H > HV_START_Y && y_top < HV_LIST_BOT) {
         tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
-        tft.setCursor(x0, y_top + 4); tft.print("VERLICHTING — ALGEMEEN");
+        tft.setCursor(x0, y_top + 4); tft.print("VERLICHTING - ALGEMEEN");   // geen "—": het font kent alleen ASCII
     }
 
     _hv_redraw_algemeen(x0, w, y_top);
@@ -720,8 +728,60 @@ void haven_terug_knop_teken(int y0) {
     ui_knop(HV_BACK_X, y0 + HV_BACK_Y, HV_BACK_W, HV_BACK_H, HV_BACK_LBL, C_SURFACE2, C_TEXT_DIM);
 }
 
+#if SCREEN_SMALL
+// ─── Staand (320×480 / 240×320): één kolom die als geheel scrolt ────────────
+// VERLICHTING (algemeen-rij + lamptegels, 2 naast elkaar) en daaronder APPARATEN (3 naast elkaar, vierkant).
+// Zelfde indeling in de webapp (webapp_scherm.js, schermHavenStaand).
+#define HVS_X0  6
+#define HVS_W   (TFT_W - UI_SB_W - 12)
+struct _HvsLay { int grid_top, lamp_w, apps_lbl_y, app_grid_top, app_sq, hoogte; };
+static void _hvs_layout(int y0, _HvsLay& L) {
+    L.grid_top = HV_VERLICHT_GRID_TOP(y0, HVS_W);
+    L.lamp_w   = (HVS_W - HV_GAP) / 2;
+    int rijen  = (_hv_verlicht_totaal() + 1) / 2;
+    int na     = L.grid_top + rijen * (HV_TILE_H + HV_GAP);
+    L.apps_lbl_y   = na + 4;
+    L.app_grid_top = L.apps_lbl_y + HV_SECTIE_H;
+    L.app_sq       = (HVS_W - 2 * HV_GAP) / 3;
+    int ra = (hv_paneel_cnt + 2) / 3;
+    L.hoogte = (hv_paneel_cnt > 0 ? L.app_grid_top + ra * (L.app_sq + HV_GAP) : na) - y0;
+}
+static void _hvs_app_rect(const _HvsLay& L, int i, int* tx, int* ty) {
+    *tx = HVS_X0 + (i % 3) * (L.app_sq + HV_GAP);
+    *ty = L.app_grid_top + (i / 3) * (L.app_sq + HV_GAP);
+}
+#endif
+
 void screen_haven_teken() {
     _hv_scan();
+#if SCREEN_SMALL
+    {
+        haven_achtergrond_teken();
+        int y0 = HV_START_Y - hv_scroll_y;
+        _HvsLay L; _hvs_layout(y0, L);
+        hv_max_scroll = max(0, (HV_START_Y + L.hoogte + 8) - HV_LIST_BOT);
+        if (hv_scroll_y > hv_max_scroll) { hv_scroll_y = hv_max_scroll; y0 = HV_START_Y - hv_scroll_y; _hvs_layout(y0, L); }
+        _hv_verlichting_teken(HVS_X0, HVS_W, y0, 2, L.lamp_w);
+        if (hv_paneel_cnt > 0) {
+            if (L.apps_lbl_y + HV_SECTIE_H > HV_START_Y && L.apps_lbl_y < HV_LIST_BOT) {
+                tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+                tft.setCursor(HVS_X0, L.apps_lbl_y + 4); tft.print("APPARATEN");
+            }
+            for (int i = 0; i < hv_paneel_cnt; i++) {
+                int tx, ty; _hvs_app_rect(L, i, &tx, &ty);
+                if (ty + L.app_sq <= HV_START_Y || ty >= HV_LIST_BOT) continue;
+                _hv_paneel_teken(hv_paneel_idx[i], tx, ty, L.app_sq, L.app_sq);
+            }
+        }
+        ui_scrollbar(TFT_W - UI_SB_W, HV_START_Y, HV_LIST_BOT - HV_START_Y, hv_scroll_y, hv_max_scroll);
+        // Balken als laatste: tegels die half buiten beeld vallen lopen er niet overheen
+        sb_teken_basis();
+        huisnaam_teken(0, HV_BACK_X);
+        haven_terug_knop_teken(0);
+        nav_bar_teken();
+        return;
+    }
+#endif
 
     int col_w   = (TFT_W - UI_SB_W - 24) / 2;   // 8px marge + 8px tussenruimte + 8px marge
     int right_x = 8 + col_w + HV_GAP;
@@ -788,7 +848,7 @@ void screen_haven_run(int x, int y, bool aanraking) {
     }
 
     // Terugknopje in de statusbalk
-    if (y < SB_H && x >= HV_BACK_X) {
+    if (y < SB_H && x >= HV_BACK_X && x < HV_BACK_X + HV_BACK_W + HV_BACK_GAP) {
         actief_scherm = SCREEN_MAIN;
         scherm_bouwen = true;
         return;
@@ -796,10 +856,15 @@ void screen_haven_run(int x, int y, bool aanraking) {
 
     if (y < HV_START_Y || y >= HV_LIST_BOT) return;
 
+#if SCREEN_SMALL
+    const int x0 = HVS_X0, col_w = HVS_W, cols_l = 2, tw_l = (HVS_W - HV_GAP) / 2;
+#else
+    const int x0 = 8;
     int col_w   = (TFT_W - UI_SB_W - 24) / 2;
     int right_x = 8 + col_w + HV_GAP;
     int cols_l, tw_l;
     _hv_layout(col_w, &cols_l, &tw_l);
+#endif
 
     int y0 = HV_START_Y - hv_scroll_y;
 
@@ -810,7 +875,7 @@ void screen_haven_run(int x, int y, bool aanraking) {
     // haven_achtergrond_pixel()), dus alleen wat daadwerkelijk kan zijn
     // veranderd wordt opnieuw getekend.
     int sq, row_y, bx[4];
-    _hv_alg_layout(8, col_w, y0, &sq, &row_y, bx);
+    _hv_alg_layout(x0, col_w, y0, &sq, &row_y, bx);
     if (y >= row_y && y < row_y + sq) {
         if (x >= bx[0] && x < bx[0] + sq) {
             // Blijft altijd INTERIEUR_AUTO (zie interieur_kleur_overrulen) — het
@@ -820,34 +885,34 @@ void screen_haven_run(int x, int y, bool aanraking) {
             io_verlichting_update(); net_app_staat_sturen(); state_save();
             // Kleurmodus beïnvloedt ook de tint van elke "aan" lamptegel — dus
             // ALGEMEEN + het hele lampgrid opnieuw, niet alleen deze knop.
-            _hv_redraw_algemeen(8, col_w, y0);
-            _hv_redraw_verlicht_grid(8, col_w, y0, cols_l, tw_l);
+            _hv_redraw_algemeen(x0, col_w, y0);
+            _hv_redraw_verlicht_grid(x0, col_w, y0, cols_l, tw_l);
             return;
         }
         if (x >= bx[1] && x < bx[1] + sq) {
             interieur_kleur_overrulen(true);
             io_verlichting_update(); net_app_staat_sturen(); state_save();
-            _hv_redraw_algemeen(8, col_w, y0);
-            _hv_redraw_verlicht_grid(8, col_w, y0, cols_l, tw_l);
+            _hv_redraw_algemeen(x0, col_w, y0);
+            _hv_redraw_verlicht_grid(x0, col_w, y0, cols_l, tw_l);
             return;
         }
         if (x >= bx[2] && x < bx[2] + sq) {
             _hv_alles_aan();
-            _hv_redraw_verlicht_grid(8, col_w, y0, cols_l, tw_l);
+            _hv_redraw_verlicht_grid(x0, col_w, y0, cols_l, tw_l);
             return;
         }
         if (x >= bx[3] && x < bx[3] + sq) {
             _hv_alles_uit();
-            _hv_redraw_verlicht_grid(8, col_w, y0, cols_l, tw_l);
+            _hv_redraw_verlicht_grid(x0, col_w, y0, cols_l, tw_l);
             return;
         }
     }
 
     // ── VERLICHTING: lampgroep-tegels + 'dek'-achtige lichten + OVERIGE LAMPEN ──
     int verlicht_grid_top = HV_VERLICHT_GRID_TOP(y0, col_w);
-    int vi = _hv_grid_hit(x, y, 8, verlicht_grid_top, _hv_verlicht_totaal(), cols_l, tw_l);
+    int vi = _hv_grid_hit(x, y, x0, verlicht_grid_top, _hv_verlicht_totaal(), cols_l, tw_l);
     if (vi >= 0) {
-        int tx, ty; _hv_tegel_rect(8, verlicht_grid_top, vi, cols_l, tw_l, &tx, &ty);
+        int tx, ty; _hv_tegel_rect(x0, verlicht_grid_top, vi, cols_l, tw_l, &tx, &ty);
         if (vi < hv_lamp_cnt) {
             _hv_lamp_toggle(hv_lamp_nrs[vi]);
             _hv_lamp_teken(hv_lamp_nrs[vi], tx, ty, tw_l, HV_TILE_H);
@@ -863,6 +928,21 @@ void screen_haven_run(int x, int y, bool aanraking) {
         return;
     }
 
+#if SCREEN_SMALL
+    // ── APPARATEN (staand: scrollt mee, 3 naast elkaar) ──
+    {
+        _HvsLay L; _hvs_layout(y0, L);
+        for (int i = 0; i < hv_paneel_cnt; i++) {
+            int tx, ty; _hvs_app_rect(L, i, &tx, &ty);
+            if (x >= tx && x < tx + L.app_sq && y >= ty && y < ty + L.app_sq) {
+                int pidx = hv_paneel_idx[i];
+                _hv_paneel_toggle(pidx);
+                _hv_paneel_teken(pidx, tx, ty, L.app_sq, L.app_sq);
+                return;
+            }
+        }
+    }
+#else
     // ── APPARATEN (vast 3x3-raster, geen scroll-offset in de y-berekening) ──
     int app_sq, app_grid_top;
     _hv_app_layout(right_x, col_w, &app_sq, &app_grid_top);
@@ -883,4 +963,5 @@ void screen_haven_run(int x, int y, bool aanraking) {
             }
         }
     }
+#endif
 }

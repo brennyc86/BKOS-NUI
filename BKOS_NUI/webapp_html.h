@@ -251,7 +251,13 @@ body.bkos .wrap{
   width:min(calc(100vw - 16px),calc((100vh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 5 / 3));
   width:min(calc(100vw - 16px),calc((100dvh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 5 / 3));
 }
-body.bkos #bkosCv{display:block;position:absolute;left:0;top:0;width:100%;height:100%;z-index:1;cursor:pointer;}
+/* Staand venster (hoger dan breed): staande BKOS-weergave 320x480 (2:3) voor schermen die er een hebben */
+body.bkos .wrap.staand{aspect-ratio:2/3;
+  width:min(calc(100vw - 16px),calc((100vh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 2 / 3));
+  width:min(calc(100vw - 16px),calc((100dvh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 2 / 3));}
+body.bkos.volscherm .wrap.staand{width:min(100vw,calc((100vh - var(--bkTop,0px)) * 2 / 3));width:min(100vw,calc((100dvh - var(--bkTop,0px)) * 2 / 3));}
+body.bkos .wrap.staand .tabpane,body.bkos .wrap.staand #bkosNiet,body.bkos .wrap.staand #bkosToegang{top:5%;bottom:7.5%;}   /* balken 24 + 36 px van 480 */
+body.bkos #bkosCv{display:block;position:absolute;left:0;top:0;width:100%;height:100%;z-index:1;cursor:pointer;touch-action:none;}
 body.bkos .wrap > .tabbar{display:none;}
 body.bkos #tabInstellingen > .tabbar{display:none;}   /* in de BKOS-weergave kies je het onderdeel via de CONFIG-categorieën */
 /* schermen die nog niet nagebouwd zijn: de gewone inhoud staat tussen de echte statusbalk (42px) en navigatiebalk (42px) */
@@ -2400,9 +2406,27 @@ function bkosTeken(){
   bkosTekenOpen = true;
   requestAnimationFrame(function(){
     bkosTekenOpen = false;
+    BKS.S.appTegels = bkosAppTegels();
     BKS.teken(bkosScherm, bkosInfoVoor(bkosScherm).n);
   });
 }
+// In de app (BKOS Brug): extra tegels onder CONFIG (tandwiel) — eigen foto en de boordcomputer verlaten
+function bkosAppTegels(){
+  if (!window.BKOS_UI) return [];
+  var t = [{id:'foto', t:'EIGEN FOTO', s:'Achtergrond van het huispaneel in deze app'}];
+  if (window.BKOS_FOTO && localStorage.getItem('bkos_app_foto')) t.push({id:'fotoWeg', t:'STANDAARDFOTO', s:'Eigen foto weghalen'});
+  t.push({id:'verlaten', t:'VERLATEN', s:'Terug naar het kiezen van een boordcomputer'});
+  return t;
+}
+// Staand of liggend: volgt het venster (computer: venster smaller maken; telefoon/tablet: draaien)
+function bkosRichting(){
+  if (typeof BKS === 'undefined' || !BKS.zetStaand) return;
+  var st = window.innerHeight > window.innerWidth;
+  BKS.zetStaand(st);
+  if (bkosAan) bkosToon(bkosScherm);
+}
+window.addEventListener('resize', function(){ clearTimeout(bkosRichting._t); bkosRichting._t = setTimeout(bkosRichting, 120); });
+window.addEventListener('orientationchange', function(){ setTimeout(bkosRichting, 200); });
 function bkosToon(s){
   if (s !== 3) BKS.S.cfgSectie = null;   // CONFIG verlaten: volgende keer weer bij de categorieën
   bkosScherm = s;
@@ -2423,7 +2447,8 @@ function bkosToon(s){
   if (s === 11 && niveau >= NIVEAU_GAST) send({t:'victron_vraag'});
   // Nog geen (of even geen) verbinding: dat is geen kwestie van toegang — zeg dan "verbinden" (via internet
   // kan een herverbinding even duren, en de inlog komt pas na de begingegevens binnen).
-  var geen = !connected || niveau < d.min;
+  var dmin = (s === 3 && !BKS.S.cfgSectie && window.BKOS_UI) ? NIVEAU_GAST : d.min;
+  var geen = !connected || niveau < dmin;
   wrap.classList.toggle('geblurd', geen);
   if (geen && !connected) {
     document.getElementById('bkToegKop').textContent = 'Verbinden\u2026';
@@ -2481,6 +2506,12 @@ function bkosActie(a){
     return;
   }
   if (a.vicTabSync != null) { if (bkosSyncEff()) send({t:'set_vic', v:a.vicTabSync}); return; }
+  if (a.app) {   // tegels van de app zelf (CONFIG in BKOS Brug)
+    if (a.app === 'verlaten' && window.BKOS_UI) BKOS_UI.terug();
+    else if (a.app === 'foto' && window.BKOS_UI) BKOS_UI.foto();
+    else if (a.app === 'fotoWeg' && window.BKOS_UI) BKOS_UI.fotoWeg();
+    return;
+  }
   if (a.cfgSectie != null) {   // CONFIG-onderdeel openen/sluiten — synchroon: de boordcomputer opent hetzelfde onderdeel
     BKS.S.cfgSectie = a.cfgSectie || null; bkosToon(3);
     if (bkosSyncEff() && niveau >= NIVEAU_EIGENAAR) send({t:'set_cfg', c: CFG_IDS.indexOf(a.cfgSectie) + 1});
@@ -2639,7 +2670,7 @@ function bkosPas(){
   document.getElementById('weergBtn').classList.toggle('aan', bkosAan);
   bkosWebStaat();
   bkosMaat();
-  if (!bkosAan) { var w = document.querySelector('.wrap'); w.classList.remove('geblurd'); w.classList.remove('bkVolledig'); setTab(actieveTab === 'onbekend' ? 'info' : actieveTab); }
+  if (!bkosAan) { var w = document.querySelector('.wrap'); w.classList.remove('geblurd'); w.classList.remove('bkVolledig'); w.classList.remove('staand'); setTab(actieveTab === 'onbekend' ? 'info' : actieveTab); }
 }
 function bkosWissel(){
   if (typeof BKS === 'undefined') { bkosScriptLaden(true); return; }
@@ -2655,7 +2686,9 @@ function bkosSyncWissel(){
 // stil te laten verdwijnen. Zolang hij ontbreekt staat de schuifknop half doorzichtig; erop tikken probeert het opnieuw.
 var _bkLaadPog = 0;
 function bkosInit(){
-  BKS.init(document.getElementById('bkosCv'), {actie: bkosActie, opnieuw: bkosTeken, lettertype: function(nr){
+  BKS.init(document.getElementById('bkosCv'), {actie: bkosActie, opnieuw: bkosTeken,
+    formaat: function(st){ document.querySelector('.wrap').classList.toggle('staand', st); bkosMaat(); },
+    lettertype: function(nr){
     // letterdata van een lettertype (gekozen of basis)
     // binaire letterdata (/bkos_font.bin, ±35 KB); onvolledig of mislukt → na 4 s opnieuw
     fetch('/bkos_font.bin?f=' + nr + '&t=' + Date.now(), {cache: 'no-store'})
@@ -2664,6 +2697,7 @@ function bkosInit(){
       .catch(function(){ setTimeout(function(){ BKS.fontOpnieuw(nr); }, 4000); });
   }});
   document.getElementById('weergBtn').classList.remove('laden');
+  bkosRichting();
 }
 function bkosScriptLaden(enAanzetten){
   if (typeof BKS !== 'undefined') return;

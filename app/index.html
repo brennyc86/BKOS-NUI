@@ -245,7 +245,13 @@ body.bkos .wrap{
   width:min(calc(100vw - 16px),calc((100vh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 5 / 3));
   width:min(calc(100vw - 16px),calc((100dvh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 5 / 3));
 }
-body.bkos #bkosCv{display:block;position:absolute;left:0;top:0;width:100%;height:100%;z-index:1;cursor:pointer;}
+/* Staand venster (hoger dan breed): staande BKOS-weergave 320x480 (2:3) voor schermen die er een hebben */
+body.bkos .wrap.staand{aspect-ratio:2/3;
+  width:min(calc(100vw - 16px),calc((100vh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 2 / 3));
+  width:min(calc(100vw - 16px),calc((100dvh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 2 / 3));}
+body.bkos.volscherm .wrap.staand{width:min(100vw,calc((100vh - var(--bkTop,0px)) * 2 / 3));width:min(100vw,calc((100dvh - var(--bkTop,0px)) * 2 / 3));}
+body.bkos .wrap.staand .tabpane,body.bkos .wrap.staand #bkosNiet,body.bkos .wrap.staand #bkosToegang{top:5%;bottom:7.5%;}   /* balken 24 + 36 px van 480 */
+body.bkos #bkosCv{display:block;position:absolute;left:0;top:0;width:100%;height:100%;z-index:1;cursor:pointer;touch-action:none;}
 body.bkos .wrap > .tabbar{display:none;}
 body.bkos #tabInstellingen > .tabbar{display:none;}   /* in de BKOS-weergave kies je het onderdeel via de CONFIG-categorieën */
 /* schermen die nog niet nagebouwd zijn: de gewone inhoud staat tussen de echte statusbalk (42px) en navigatiebalk (42px) */
@@ -292,6 +298,7 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
 #bkosTegels a.wifi{font-size:11px;color:#7fe3ff;margin-top:6px;display:inline-block}
 #bkosBanner{display:none;position:sticky;top:0;z-index:50;background:#1b2a35;color:#ffd58a;font-size:12px;padding:6px 10px;text-align:center}
 #bkosBanner a{color:#7fe3ff}
+body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weergave: beeldvullend; verlaten/foto zitten onder CONFIG (tandwiel) */
 #bkosOnline{margin:0 0 16px;padding:12px;border-radius:12px;background:#0a1c2a}
 #bkosOnline h2{margin:0 0 8px;font-size:15px;color:#7fe3ff}
 #bkosOnline .wie{font-size:12px;color:#8fb3c7;margin:0 0 10px}
@@ -636,6 +643,9 @@ var BKS = (function () {
   'use strict';
   var W = 800, H = 480, SB_H = 42, NAV_H = 42, NAV_Y = H - NAV_H, CONTENT_Y = SB_H, CONTENT_H = H - SB_H - NAV_H;
   var KNOP_R = 8;
+  // Staand (0.2.261201.3): 320x480 zoals BKOS op een staand scherm (CYD40V, SCREEN_SMALL). wensStaand = venster is hoger
+  // dan breed; STAAND = de canvas staat nu staand (alleen voor schermen die een staande versie hebben).
+  var STAAND = false, wensStaand = false;
 
   // ── Schermnummers (app_state.h) ────────────────────────────────────────────
   var SC = { MAIN: 0, IO: 1, METEO: 2, CONFIG: 3, WIFI: 4, INFO: 5, APPS: 8, LUA: 9, VICTRON: 11, NETWERK: 12, BRUG: 13,
@@ -1054,11 +1064,11 @@ var BKS = (function () {
     }
     tekst(ui.tijd || S.klok, SB_KLOK_X, (SB_H - 16) / 2, 2, C_TEXT);
   }
-  function huisnaam(tekstRechts) {
+  function huisnaam(tekstRechts, bgL0, bgR0) {
     var hn = (S.ui && S.ui.hn) || [1, 0xFFFF, 0, 0, -1, 0];
     var nm = (S.bootnaam || '').trim();
     if (!hn[0] || !nm) return false;
-    var bgL = sbIconenEindX + 12, bgR = WEB_ZWART_X, L = bgL + 10, R = Math.min(tekstRechts, bgR) - 10, maxw = R - L;
+    var bgL = bgL0 != null ? bgL0 : sbIconenEindX + 12, bgR = bgR0 != null ? bgR0 : WEB_ZWART_X, L = bgL + 10, R = Math.min(tekstRechts, bgR) - 10, maxw = R - L;
     if (maxw < 12) return true;
     if (hn[2]) fillRect(bgL, 0, bgR - bgL, SB_H, hn[3]);
     var len = nm.length, sz = (hn[5] >= 1 && hn[5] <= 4) ? hn[5] : 4;
@@ -1538,7 +1548,7 @@ var BKS = (function () {
   function fotoPx(x, y) {
     if (!foto565) return C_BG;
     if (x < 0) x = 0; else if (x >= W) x = W - 1; if (y < 0) y = 0; else if (y >= H) y = H - 1;
-    return foto565[y * W + x];
+    return foto565[y * 800 + x + (STAAND ? 240 : 0)];   // foto is 800x480; staand: het middelste stuk (zoals de letterbox op het toestel)
   }
   function meng(foto, r5d, g6d, b5d, sterkte) {
     var fr = (foto >> 11) & 31, fg = (foto >> 5) & 63, fb_ = foto & 31;
@@ -1696,8 +1706,11 @@ var BKS = (function () {
       fillRoundRect(x + 5, ty, UI_SB_W - 10, th, 4, C_CYAN);
     }
   }
+  function havenFotoLaden() {
+      var _hf = window.BKOS_FOTO ? window.BKOS_FOTO() : (S.ui && S.ui.hf); if (_hf) laadFoto(_hf, function () { if (opties.opnieuw) opties.opnieuw(); });
+  }
   function schermHaven() {
-    var _hf = window.BKOS_FOTO ? window.BKOS_FOTO() : (S.ui && S.ui.hf); if (_hf) laadFoto(_hf, function () { if (opties.opnieuw) opties.opnieuw(); });
+    havenFotoLaden();
     fillRect(0, 0, W, H, C_BG);
     // achtergrondfoto over het hele scherm (de balken tinten er straks overheen)
     for (var i = 0; i < W * H; i++) fb[i] = LUT[foto565 ? foto565[i] : C_BG];
@@ -1717,7 +1730,7 @@ var BKS = (function () {
     var totaal = lampen.length + licht.length + (S.lampen.hoofdAanwezig ? 1 : 0);
 
     // VERLICHTING — ALGEMEEN
-    if (y0 + HV_SECTIE_H > HV_START_Y && y0 < HV_LIST_BOT) tekst('VERLICHTING \xE2\x80\x94 ALGEMEEN', 8, y0 + 4, 1, C_TEXT_DIM);
+    if (y0 + HV_SECTIE_H > HV_START_Y && y0 < HV_LIST_BOT) tekst('VERLICHTING - ALGEMEEN', 8, y0 + 4, 1, C_TEXT_DIM);
     var sq = Math.trunc((colW - 2 * HV_ALG_GAP_KL - HV_ALG_GAP_GR) / 4), rowY = y0 + HV_SECTIE_H;
     var bx = [8, 0, 0, 0]; bx[1] = bx[0] + sq + HV_ALG_GAP_KL; bx[2] = bx[1] + sq + HV_ALG_GAP_GR; bx[3] = bx[2] + sq + HV_ALG_GAP_KL;
     if (!(rowY + sq <= HV_START_Y || rowY >= HV_LIST_BOT)) {
@@ -1760,6 +1773,218 @@ var BKS = (function () {
     navBar(SC.HAVEN);
     tintFn = null;
   }
+  // ── STAAND (SCREEN_SMALL in de firmware: nav_bar.ino, screen_main.ino pico_*, screen_haven.ino _hvs_*) ──
+  function SCY(v) { return Math.trunc(v * H / 320); }   // UI_SCY: referentie 240x320
+  var ST_WEB_W = 24;
+  function stKlokX() { return W - 34; }
+  function stWebX() { return stKlokX() - 4 - 3 * ST_WEB_W; }   // zwart vlak: 3 webapp-iconen + klok
+  function sbStaand(titel, kleur) {
+    var ui = S.ui || {}, kx = stKlokX(), wx = stWebX(), cy = SB_H >> 1;
+    nbFill(0, 0, W, SB_H, C_STATUSBAR, 165); hl(0, SB_H - 1, W, C_SURFACE2);
+    fillRect(wx, 0, W - wx, SB_H, C_BLACK);
+    volschermIcoon(wx + 12, cy); syncIcoon(wx + 36, cy); slotIcoon(wx + 60, cy + 1);
+    zone(wx, 0, ST_WEB_W, SB_H, function () { return { volscherm: true }; });
+    zone(wx + ST_WEB_W, 0, ST_WEB_W, SB_H, function () { return { sync: true }; });
+    zone(wx + 2 * ST_WEB_W, 0, ST_WEB_W, SB_H, function () { return { slot: true }; });
+    fillCircle(8, cy, 3, (ui.wifi | 0) === 2 ? C_GREEN : RGB(80, 90, 100));
+    tekst(ui.tijd || S.klok || '', kx, (SB_H - 8) >> 1, 1, C_TEXT);
+    if (titel) tekst(titel, 16, (SB_H - 8) >> 1, 1, kleur);
+    return wx;
+  }
+  function navStaand(actief) {
+    var y = NAV_Y, cy = y + (NAV_H >> 1), SQ = NAV_H, AW = 14, MX = 2 * SQ, MW = W - 4 * SQ, IW = Math.trunc((MW - 2 * AW) / 2), MAXV = 2;
+    nbFill(0, y, W, NAV_H, C_NAVBAR, 165); hl(0, y, W, C_SURFACE2);
+    function knop(x, act, doel) {
+      fillRect(x + 1, y + 1, SQ - 2, NAV_H - 2, act ? C_SURFACE2 : C_SURFACE);
+      if (act) { hl(x + 3, y, SQ - 6, C_CYAN); hl(x + 3, y + 1, SQ - 6, C_CYAN); }
+      zone(x, y, SQ, NAV_H, function () { return { gaNaar: doel === 'home' ? homeScherm() : doel }; });
+      return act;
+    }
+    var a;
+    a = knop(0, actief === SC.MAIN || actief === SC.HAVEN, 'home'); navPaneel(SQ >> 1, cy, a ? C_CYAN : C_TEXT_DIM); vl(SQ - 1, y + 2, NAV_H - 4, C_SURFACE2);
+    a = knop(SQ, actief === SC.IO, SC.IO); navIO(SQ + (SQ >> 1), cy, a ? C_CYAN : C_TEXT_DIM); vl(2 * SQ - 1, y + 2, NAV_H - 4, C_SURFACE2);
+    var rx = W - 2 * SQ;
+    a = knop(rx, actief === SC.CONFIG, SC.CONFIG); navConfig(rx + (SQ >> 1), cy, a ? C_CYAN : C_TEXT_DIM, a ? C_SURFACE2 : C_SURFACE); vl(rx - 1, y + 2, NAV_H - 4, C_SURFACE2);
+    rx = W - SQ;
+    a = knop(rx, actief === SC.INFO, SC.INFO); navInfo(rx + (SQ >> 1), cy, a ? C_CYAN : C_TEXT_DIM); vl(rx - 1, y + 2, NAV_H - 4, C_SURFACE2);
+    // Midden: METEO, VICTRON, (BERICHT), apps, NETWERK, APPS — volgorde van nav_midden_bouwen() op een staand scherm
+    var ing = !!(S.web || {}).ing, mid = [{ s: SC.METEO }, { s: SC.VICTRON }];
+    ((S.ui && S.ui.nav) || []).forEach(function (it) { if (it.s !== SC.BERICHT) mid.push(it); });
+    if (!ing) mid.splice(2, 0, { s: SC.BERICHT });
+    mid.push({ s: SC.NETWERK }); mid.push({ s: SC.APPS });
+    var n = mid.length;
+    if (navScroll > Math.max(0, n - MAXV)) navScroll = Math.max(0, n - MAXV);
+    fillRect(MX, y + 1, MW, NAV_H - 2, C_SURFACE); hl(MX, y, MW, C_SURFACE2);
+    tekst('<', MX + 3, y + ((NAV_H - 8) >> 1), 1, navScroll > 0 ? C_TEXT : C_TEXT_DARK); vl(MX + AW - 1, y + 2, NAV_H - 4, C_SURFACE2);
+    var rp = MX + MW - AW;
+    tekst('>', rp + 3, y + ((NAV_H - 8) >> 1), 1, navScroll + MAXV < n ? C_TEXT : C_TEXT_DARK); vl(rp - 1, y + 2, NAV_H - 4, C_SURFACE2);
+    zone(MX, y, AW, NAV_H, function () { return { navScroll: -1 }; });
+    zone(rp, y, AW, NAV_H, function () { return { navScroll: 1 }; });
+    for (var vi = 0; vi < MAXV; vi++) {
+      var ai = navScroll + vi; if (ai >= n) break;
+      var it = mid[ai], bx = MX + AW + vi * IW, icx = bx + (IW >> 1);
+      var uit = it.s === SC.NETWERK || it.s === SC.APPS || it.s === SC.LUA;   // alleen op de boordcomputer zelf
+      var act = !uit && it.s === actief, bg = act ? C_SURFACE2 : C_SURFACE, k = act ? C_CYAN : uit ? C_TEXT_DARK : C_TEXT_DIM;
+      if (act) { fillRect(bx + 1, y + 1, IW - 2, NAV_H - 2, C_SURFACE2); hl(bx + 2, y, IW - 4, C_CYAN); hl(bx + 2, y + 1, IW - 4, C_CYAN); }
+      if (it.s === SC.METEO) navMeteo(icx, cy);
+      else if (it.s === SC.VICTRON) navSolar(icx, cy, k);
+      else if (it.s === SC.NETWERK) navNetwerk(icx, cy, k);
+      else if (it.s === SC.APPS) navStore(icx, cy, k);
+      else if (it.s === SC.BERICHT) tekst('BERICHT', icx - 18, cy - 4, 1, k);
+      else { var lb = (it.l || '').substr(0, 8); tekst(lb, icx - lb.length * 3, cy - 4, 1, k); }
+      if (uit) { drawLine(bx + 8, y + NAV_H - 8, bx + IW - 8, y + 8, C_DARK_GRAY); drawLine(bx + 9, y + NAV_H - 8, bx + IW - 7, y + 8, C_DARK_GRAY); }
+      else zone(bx, y, IW, NAV_H, (function (sc) { return function () { return { gaNaar: sc }; }; })(it.s));
+      if (vi < MAXV - 1 && ai + 1 < n) vl(bx + IW - 1, y + 2, NAV_H - 4, C_SURFACE2);
+    }
+  }
+  function schermLeegStaand(titel, actief) {
+    fillRect(0, 0, W, H, C_BG);
+    sbStaand(titel, C_CYAN);
+    navStaand(actief);
+  }
+  // Statusbalk met de scheepsnaam (pico_status_bar_teken)
+  function sbStaandNaam(rechts) {
+    var wx = sbStaand(null), naam = S.bootnaam || '';
+    if (rechts == null) rechts = wx;
+    if (naam && huisnaam(rechts, 16, wx)) return wx;
+    var t = naam || S.versie || '';
+    tekst(t, (W - t.length * 6) >> 1, (SB_H - 8) >> 1, 1, naam ? C_TEXT : C_TEXT_DIM);
+    return wx;
+  }
+  // ── Vaarpaneel staand (screen_main.ino pico_*: links de boot, rechts vaarmodus/AUTO/licht, onderaan de apparaten) ──
+  function schermMainStaand() {
+    var u = S.ui || {}, LW = Math.trunc(W * 3 / 4), RX = LW, RW = W - LW;
+    var MX = RX + 4, MW = RW - 8, MH = SCY(38), AH = SCY(18), LH = SCY(22), DH = SCY(34), DY = NAV_Y - 4 - DH;
+    function MY(i) { return CONTENT_Y + 4 + i * (MH + 4); }
+    var AY = MY(4) + 4, LY = AY + AH + 4;
+    fillRect(0, 0, W, H, C_BG);
+    sbStaandNaam();
+    vl(RX - 1, CONTENT_Y, DY - CONTENT_Y, C_SURFACE2);
+    hl(0, DY - 2, W, C_SURFACE2);
+    // Boot: schaal LW/120 (2:1 op 320 px breed), zelfde tekencode als liggend
+    var bewaar = [BOOT_N, BOOT_D, BOOT_BX_OFF, BOOT_BY_OFF, BLICHT_R], sc = Math.max(1, Math.trunc(LW / 120));
+    BOOT_N = sc; BOOT_D = 1; BOOT_BX_OFF = (LW - 120 * sc) >> 1; BOOT_BY_OFF = CONTENT_Y + 10; BLICHT_R = Math.max(4, sc * 4);
+    var m = modelNu();
+    m.segs.forEach(function (sg) { bootPad(sg[0], segKleur(sg[1])); });
+    var rk = segKleur(m.raamKleur);
+    m.ramen.forEach(function (r) { var rr = Math.max(1, r[2] * sc); drawCircle(bootBX(r[0]), bootBY(r[1]), rr, rk); });
+    bootLichten();
+    BOOT_N = bewaar[0]; BOOT_D = bewaar[1]; BOOT_BX_OFF = bewaar[2]; BOOT_BY_OFF = bewaar[3]; BLICHT_R = bewaar[4];
+    // Vaarmodus (alleen de modi van dit boottype), gestapeld
+    var mask = catNu().vm, c = 0;
+    VM_ALLE.forEach(function (vm) {
+      if (!(mask & vm.bit)) return;
+      var y = MY(c++), act = S.modus === vm.modus, fg = act ? vm.kl : C_TEXT_DIM, mx = MX + (MW >> 1);
+      fillRoundRect(MX, y, MW, MH, 3, act ? C_SURFACE2 : C_SURFACE);
+      if (act) { drawRoundRect(MX, y, MW, MH, 3, vm.kl); fillRect(MX, y, 3, MH, vm.kl); } else drawRoundRect(MX, y, MW, MH, 3, C_SURFACE2);
+      icoon(vm.ic, mx, y + 13, fg);
+      tekst(vm.naam, mx - vm.naam.length * 3, y + 26, 1, fg);
+      zone(MX, y, MW, MH, function () { return { stuur: { t: 'set_modus', m: vm.modus } }; },
+           (vm.modus === 0 || vm.modus === 3) ? function () { return { gaNaar: SC.HAVEN }; } : null);
+    });
+    // AUTO
+    var au = !!u.auto;
+    fillRoundRect(MX, AY, MW, AH, 3, au ? C_CYAN : C_SURFACE); drawRoundRect(MX, AY, MW, AH, 3, au ? C_CYAN : C_SURFACE2);
+    tekst('AUTO', MX + ((MW - 24) >> 1), AY + ((AH - 8) >> 1), 1, au ? C_TEXT_DARK : C_TEXT_DIM);
+    zone(MX, AY, MW, AH, function () { return { stuur: { t: 'set_auto', a: au ? 0 : 1 } }; });
+    // Verlichting: één knop die rondgaat UIT → AAN → AUTO
+    var L = S.licht === 1 ? ['AAN', I.LICHT_AAN, C_GREEN] : S.licht === 2 ? ['AUTO', I.LICHT_AUTO, C_CYAN] : ['UIT', I.LICHT_UIT, C_GRAY];
+    fillRoundRect(MX, LY, MW, LH, 3, C_SURFACE); drawRoundRect(MX, LY, MW, LH, 3, L[2]);
+    icoon(L[1], MX + 12, LY + (LH >> 1), L[2]); tekst(L[0], MX + 23, LY + (LH >> 1) - 4, 1, L[2]);
+    zone(MX, LY, MW, LH, function () { return { stuur: { t: 'set_licht', l: S.licht === 0 ? 1 : S.licht === 1 ? 2 : 0 } }; });
+    // Apparaten: één rij over de hele breedte
+    var lijst = S.paneel || [], tot = lijst.length;
+    if (tot > 0) {
+      var bw = Math.trunc((W - 8 - (tot - 1) * 4) / tot);
+      lijst.forEach(function (p, i) {
+        var bx = 4 + i * (bw + 4), aan = p.staat === 2, mix = p.staat === 1, fg = aan ? C_CYAN : C_TEXT_DIM;
+        var lab = ((p.lb != null ? p.lb : p.naam) || '').substr(0, 15), tw = lab.length * 6, ic = p.ic == null ? -1 : p.ic;
+        fillRoundRect(bx, DY, bw, DH, 4, aan ? C_SURFACE2 : C_SURFACE); drawRoundRect(bx, DY, bw, DH, 4, aan ? C_CYAN : C_SURFACE2);
+        if (ic === I.LAMP) { iconLamp(bx + (bw >> 1), DY + 11, aan, !!u.ik, fg); tekst(lab, bx + ((bw - tw) >> 1), DY + DH - 9, 1, fg); }
+        else if (ic >= 0) { icoon(ic, bx + (bw >> 1), DY + 11, fg); tekst(lab, bx + ((bw - tw) >> 1), DY + DH - 9, 1, fg); }
+        else tekst(lab, bx + ((bw - tw) >> 1), DY + (DH >> 1) - 4, 1, fg);
+        if (mix) fillRect(bx + 2, DY + DH - 4, bw - 4, 3, C_ORANGE);
+        zone(bx, DY, bw, DH, function () { return { stuur: { t: 'paneel_toggle', i: i } }; });
+      });
+    }
+    navStaand(SC.MAIN);
+  }
+  // ── Huispaneel staand (screen_haven.ino, SCREEN_SMALL): één kolom die scrolt ──
+  function schermHavenStaand() {
+    havenFotoLaden();
+    for (var yy = 0; yy < H; yy++) for (var xx = 0; xx < W; xx++) fb[yy * W + xx] = LUT[fotoPx(xx, yy)];
+    tintFn = tintHaven;
+    var X0 = 6, CW = W - UI_SB_W - 12, TH = SCY(44), BOT = NAV_Y - 8, y0 = CONTENT_Y - hvScroll;
+    function zoneIn(x, y, w, h, fn) {   // alleen het zichtbare deel is aanraakbaar (niet onder de balken)
+      var y1 = Math.max(y, CONTENT_Y), y2 = Math.min(y + h, BOT);
+      if (y2 > y1) zone(x, y1, w, y2 - y1, fn);
+    }
+    function zicht(y, h) { return y + h > CONTENT_Y && y < BOT; }
+    var lampen = S.lampen.items || [], huis = S.huis || [], licht = [], apps = [];
+    huis.forEach(function (p, i) { if (p.ic === I.LAMP) return; if (p.licht) licht.push({ p: p, i: i }); else apps.push({ p: p, i: i }); });
+    var totaal = lampen.length + licht.length + (S.lampen.hoofdAanwezig ? 1 : 0);
+    var sq = Math.trunc((CW - 2 * HV_ALG_GAP_KL - HV_ALG_GAP_GR) / 4), rowY = y0 + HV_SECTIE_H;
+    var gridTop = rowY + sq + 10, tileW = Math.trunc((CW - HV_GAP) / 2), rijen = Math.trunc((totaal + 1) / 2);
+    var na = gridTop + rijen * (TH + HV_GAP), lblY = na + 4, aTop = lblY + HV_SECTIE_H, aSq = Math.trunc((CW - 2 * HV_GAP) / 3);
+    var hoogte = (apps.length ? aTop + Math.trunc((apps.length + 2) / 3) * (aSq + HV_GAP) : na) - y0;
+    hvMaxScroll = Math.max(0, CONTENT_Y + hoogte + 8 - BOT);
+    if (hvScroll > hvMaxScroll) { hvScroll = hvMaxScroll; tintFn = null; return schermHavenStaand(); }
+    // VERLICHTING
+    if (zicht(y0, HV_SECTIE_H)) tekst('VERLICHTING - ALGEMEEN', X0, y0 + 4, 1, C_TEXT_DIM);
+    var bx = [X0, 0, 0, 0]; bx[1] = bx[0] + sq + HV_ALG_GAP_KL; bx[2] = bx[1] + sq + HV_ALG_GAP_GR; bx[3] = bx[2] + sq + HV_ALG_GAP_KL;
+    if (zicht(rowY, sq)) {
+      var ov = S.lampen.overrule, kl = !!S.lampen.kleur, r = Math.max(4, Math.trunc(sq / 5));
+      tegelFrame(bx[0], rowY, sq, sq, ov === 0); hvPeertje(bx[0] + (sq >> 1), rowY + (sq >> 1), r, C_WHITE, !kl);
+      tegelFrame(bx[1], rowY, sq, sq, ov === 1); hvPeertje(bx[1] + (sq >> 1), rowY + (sq >> 1), r, C_LIGHT_ON_RED, kl);
+      tegelFrame(bx[2], rowY, sq, sq, false); hvAanSymbool(bx[2] + (sq >> 1), rowY + (sq >> 1), Math.max(4, Math.trunc(sq / 4)), C_GREEN);
+      tegelFrame(bx[3], rowY, sq, sq, false); hvUitSymbool(bx[3] + (sq >> 1), rowY + (sq >> 1), Math.max(4, Math.trunc(sq / 4)), HV_CONTENT_UIT);
+      zoneIn(bx[0], rowY, sq, sq, function () { return { stuur: { t: 'interieur_kleur', rood: 0 } }; });
+      zoneIn(bx[1], rowY, sq, sq, function () { return { stuur: { t: 'interieur_kleur', rood: 1 } }; });
+      zoneIn(bx[2], rowY, sq, sq, function () { return { stuur: { t: 'lamp_alles', aan: 1 } }; });
+      zoneIn(bx[3], rowY, sq, sq, function () { return { stuur: { t: 'lamp_alles', aan: 0 } }; });
+    }
+    for (var t = 0; t < totaal; t++) {
+      var tx = X0 + (t % 2) * (tileW + HV_GAP), ty = gridTop + Math.trunc(t / 2) * (TH + HV_GAP);
+      if (!zicht(ty, TH)) continue;
+      if (t < lampen.length) { hvLampTegel(lampen[t], tx, ty, tileW, TH); zoneIn(tx, ty, tileW, TH, (function (nr) { return function () { return { stuur: { t: 'lamp_toggle', nr: nr } }; }; })(lampen[t].nr)); }
+      else if (t < lampen.length + licht.length) { var lp = licht[t - lampen.length]; hvPaneelTegel(lp.p, tx, ty, tileW, TH); zoneIn(tx, ty, tileW, TH, (function (i) { return function () { return { stuur: { t: 'huispaneel_toggle', i: i } }; }; })(lp.i)); }
+      else { hvOverigTegel(tx, ty, tileW, TH); zoneIn(tx, ty, tileW, TH, function () { return { stuur: { t: 'interieur_toggle' } }; }); }
+    }
+    // APPARATEN
+    if (apps.length && zicht(lblY, HV_SECTIE_H)) tekst('APPARATEN', X0, lblY + 4, 1, C_TEXT_DIM);
+    apps.forEach(function (ap, a) {
+      var ax = X0 + (a % 3) * (aSq + HV_GAP), ay = aTop + Math.trunc(a / 3) * (aSq + HV_GAP);
+      if (!zicht(ay, aSq)) return;
+      hvPaneelTegel(ap.p, ax, ay, aSq, aSq);
+      zoneIn(ax, ay, aSq, aSq, function () { return { stuur: { t: 'huispaneel_toggle', i: ap.i } }; });
+    });
+    scrollbarTeken(W - UI_SB_W, CONTENT_Y, BOT - CONTENT_Y, hvScroll, hvMaxScroll);
+    if (hvMaxScroll > 0) {
+      zones.unshift({ x: W - UI_SB_W, y: CONTENT_Y, w: UI_SB_W, h: BOT - CONTENT_Y, fn: function () { return null; } });
+      zones.unshift({ x: W - UI_SB_W, y: CONTENT_Y, w: UI_SB_W, h: UI_SB_BTN, fn: function () { return { hvScroll: -30 }; } });
+      zones.unshift({ x: W - UI_SB_W, y: BOT - UI_SB_BTN, w: UI_SB_W, h: UI_SB_BTN, fn: function () { return { hvScroll: 30 }; } });
+    }
+    // Balken als laatste (tegels die half buiten beeld vallen lopen er niet overheen)
+    var BW = 52, BH = 18, wx = stWebX(), BX = wx - BW - 4, BY = (SB_H - BH) >> 1;
+    sbStaandNaam(BX);
+    fillRoundRect(BX, BY, BW, BH, KNOP_R, C_SURFACE2);
+    tekst('<TERUG', BX + ((BW - 36) >> 1), BY + ((BH - 8) >> 1), 1, C_TEXT_DIM);
+    zones.unshift({ x: BX, y: 0, w: BW + 4, h: SB_H, fn: function () { return { gaNaar: SC.MAIN }; } });
+    navStaand(SC.HAVEN);
+    tintFn = null;
+  }
+  // Schermen met een eigen staande versie; andere canvas-schermen blijven liggend (passend in de breedte)
+  function staandVersie(s) { return s === SC.MAIN || s === SC.HAVEN || s === SC.CONFIG || !volledig(s); }
+  function zetFormaat(st) {
+    if (st === STAAND) return false;
+    STAAND = st;
+    W = st ? 320 : 800; H = 480; SB_H = st ? 24 : 42; NAV_H = st ? 36 : 42; NAV_Y = H - NAV_H; CONTENT_Y = SB_H; CONTENT_H = H - SB_H - NAV_H;
+    fb = new Uint32Array(W * H);
+    if (cv) { cv.width = W; cv.height = H; imgData = ctx.createImageData(W, H); u32 = new Uint32Array(imgData.data.buffer); }
+    hvScroll = 0; navScroll = 0; sbPaneelOpen = false;
+    return true;
+  }
+
   // ── INFO (screen_info.ino) ─────────────────────────────────────────────────
   var INFO_TAB_H = 36, INFO_TAB_W = (W / 3) | 0, VELD_START_Y = CONTENT_Y + INFO_TAB_H + 4, VELD_H = 50, VELD_LABEL_W = 120;
   var infoTab = 0;
@@ -2410,6 +2635,18 @@ var BKS = (function () {
   ];
   function schermConfig() {
     fillRect(0, 0, W, H, C_BG);
+    if (STAAND) {   // staand: alleen de categorieën (één kolom); een onderdeel zelf is HTML tussen de balken
+      var swx = sbStaand('CONFIG', C_CYAN);
+      if (S.cfgSectie) {
+        var tBW = 52, tBH = 18, tBX = swx - tBW - 4, tBY = (SB_H - tBH) >> 1;
+        fillRoundRect(tBX, tBY, tBW, tBH, KNOP_R, C_SURFACE2);
+        tekst('<TERUG', tBX + ((tBW - 36) >> 1), tBY + ((tBH - 8) >> 1), 1, C_TEXT_DIM);
+        zone(tBX, 0, tBW + 4, SB_H, function () { return { cfgSectie: '' }; });
+        navStaand(SC.CONFIG); return;
+      }
+      cfgTegels(1);
+      navStaand(SC.CONFIG); return;
+    }
     sbSchermTeken('CONFIG', C_CYAN);
     if (S.cfgSectie) {
       var c = CFG_CATS.filter(function (x) { return x.id === S.cfgSectie; })[0];
@@ -2419,18 +2656,24 @@ var BKS = (function () {
       zone(HV_BACK_X, 0, HV_BACK_W + HV_BACK_GAP, SB_H, function () { return { cfgSectie: '' }; });
       navBar(SC.CONFIG); return;
     }
-    tekstBasis('Kies een onderdeel', 12, CONTENT_Y + 10, 1, C_TEXT_DIM);
-    var kol = 2, gap = 10, top = CONTENT_Y + 28, bot = NAV_Y - 10, rijen = Math.ceil(CFG_CATS.length / kol);
-    var kw = Math.trunc((W - gap * (kol + 1)) / kol), kh = Math.trunc((bot - top - gap * (rijen - 1)) / rijen);
-    CFG_CATS.forEach(function (c, i) {
-      var x = gap + (i % kol) * (kw + gap), y = top + Math.trunc(i / kol) * (kh + gap);
-      fillRoundRect(x, y, kw, kh, KNOP_R, C_SURFACE2); drawRoundRect(x, y, kw, kh, KNOP_R, C_SURFACE3);
-      tekst(c.t, x + 16, y + (kh >> 1) - 14, 2, C_CYAN);
-      tekstBasis(c.s, x + 16, y + (kh >> 1) + 8, 1, C_TEXT_DIM);
-      tekst('>', x + kw - 24, y + (kh >> 1) - 8, 2, C_TEXT_DIM);
-      zone(x, y, kw, kh, function () { return { cfgSectie: c.id }; });
-    });
+    cfgTegels(2);
     navBar(SC.CONFIG);
+  }
+  // Categorietegels; in de app (BKOS Brug) erbij: eigen foto en de boordcomputer verlaten (S.appTegels, gezet door de pagina)
+  function cfgTegels(kol) {
+    tekstBasis('Kies een onderdeel', 12, CONTENT_Y + (STAAND ? 6 : 10), 1, C_TEXT_DIM);
+    var lijst = CFG_CATS.map(function (c) { return { t: c.t, s: c.s, fn: function () { return { cfgSectie: c.id }; } }; });
+    (S.appTegels || []).forEach(function (a) { lijst.push({ t: a.t, s: a.s, app: true, fn: function () { return { app: a.id }; } }); });
+    var gap = STAAND ? 6 : 10, top = CONTENT_Y + (STAAND ? 20 : 28), bot = NAV_Y - gap, rijen = Math.ceil(lijst.length / kol);
+    var kw = Math.trunc((W - gap * (kol + 1)) / kol), kh = Math.trunc((bot - top - gap * (rijen - 1)) / rijen), groot = kh >= 40;
+    lijst.forEach(function (c, i) {
+      var x = gap + (i % kol) * (kw + gap), y = top + Math.trunc(i / kol) * (kh + gap);
+      fillRoundRect(x, y, kw, kh, KNOP_R, c.app ? C_SURFACE : C_SURFACE2); drawRoundRect(x, y, kw, kh, KNOP_R, c.app ? C_CYAN : C_SURFACE3);
+      if (groot) { tekst(c.t, x + 16, y + (kh >> 1) - 14, 2, C_CYAN); tekstBasis(c.s, x + 16, y + (kh >> 1) + 8, 1, C_TEXT_DIM); }
+      else tekst(c.t, x + 12, y + (kh >> 1) - 8, 2, C_CYAN);
+      tekst('>', x + kw - 24, y + (kh >> 1) - 8, 2, C_TEXT_DIM);
+      zone(x, y, kw, kh, c.fn);
+    });
   }
 
   // ── BERICHT (screen_bericht.ino) ───────────────────────────────────────────
@@ -2502,12 +2745,22 @@ var BKS = (function () {
     cv = canvas; opties = opt || {}; cv.width = W; cv.height = H; ctx = cv.getContext('2d');
     imgData = ctx.createImageData(W, H); u32 = new Uint32Array(imgData.data.buffer);
     function pos(e) { var r = cv.getBoundingClientRect(); return { x: Math.floor((e.clientX - r.left) * W / r.width), y: Math.floor((e.clientY - r.top) * H / r.height) }; }
-    var langTimer = null, langGedaan = false;
+    var langTimer = null, langGedaan = false, sleep = null;
+    // Vegen om te scrollen (huispaneel), zoals hw_touch_drag_dy op het toestel
+    cv.addEventListener('pointermove', function (e) {
+      if (!sleep || S.scherm !== SC.HAVEN || hvMaxScroll <= 0) return;
+      var p = pos(e), dy = p.y - sleep.y;
+      if (!sleep.actief && Math.abs(dy) < 12) return;
+      sleep.actief = true; clearTimeout(langTimer); langGedaan = true;   // geen klik/lang-druk meer na vegen
+      var nieuw = Math.max(0, Math.min(hvMaxScroll, hvScroll - dy));
+      sleep.y = p.y;
+      if (nieuw !== hvScroll) { hvScroll = nieuw; teken(); }
+    });
     cv.addEventListener('pointerdown', function (e) {
-      var p = pos(e); langGedaan = false; clearTimeout(langTimer);
+      var p = pos(e); langGedaan = false; clearTimeout(langTimer); sleep = { y: p.y, actief: false };
       langTimer = setTimeout(function () { if (langKlik(p.x, p.y)) langGedaan = true; }, 700);   // LANG_DRUK_MS op het toestel
     });
-    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { cv.addEventListener(ev, function () { clearTimeout(langTimer); }); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { cv.addEventListener(ev, function () { clearTimeout(langTimer); sleep = null; }); });
     cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });   // lang drukken op touch opent anders een menu
     cv.addEventListener('click', function (e) {
       if (langGedaan) { langGedaan = false; return; }   // lang ingedrukt: de korte actie niet ook nog uitvoeren
@@ -2599,7 +2852,13 @@ var BKS = (function () {
   function teken(scherm, titel) {
     if (scherm == null) scherm = S.scherm; S.scherm = scherm; zones = [];
     tintFn = null;
-    if (scherm === SC.MAIN) schermMain(); else if (scherm === SC.HAVEN) schermHaven();
+    var st = wensStaand && staandVersie(scherm);
+    if (zetFormaat(st) && opties.formaat) opties.formaat(st);
+    if (STAAND) {
+      if (scherm === SC.MAIN) schermMainStaand(); else if (scherm === SC.HAVEN) schermHavenStaand();
+      else if (scherm === SC.CONFIG) schermConfig();
+      else schermLeegStaand(titel || 'BKOS', scherm);
+    } else if (scherm === SC.MAIN) schermMain(); else if (scherm === SC.HAVEN) schermHaven();
     else if (scherm === SC.INFO) schermInfo(); else if (scherm === SC.BERICHT) schermBericht();
     else if (scherm === SC.IO) schermIO(); else if (scherm === SC.METEO) schermMeteo();
     else if (scherm === SC.VICTRON) schermVictron();
@@ -2647,7 +2906,8 @@ var BKS = (function () {
     zetLettertype(nr, data);
     return true;
   }
-  return { zetLettertype: zetLettertype, fontOpnieuw: fontOpnieuw, heeftLettertype: heeftLettertype, laadBin: laadBin, zetMeteoTab: zetMeteoTab, zetVicTab: zetVicTab, meteoTabNu: function () { return meteoTab; }, _zetFoto: function (a) { foto565 = a; }, init: init, zet: zet, teken: teken, volledig: volledig, S: S, SC: SC, W: W, H: H, SB_H: SB_H, NAV_Y: NAV_Y, _fb: fb, _lut: LUT };
+  return { zetStaand: function (b) { wensStaand = !!b; }, staand: function () { return STAAND; }, staandVoor: function (s) { return wensStaand && staandVersie(s); },
+           zetLettertype: zetLettertype, fontOpnieuw: fontOpnieuw, heeftLettertype: heeftLettertype, laadBin: laadBin, zetMeteoTab: zetMeteoTab, zetVicTab: zetVicTab, meteoTabNu: function () { return meteoTab; }, _zetFoto: function (a) { foto565 = a; }, init: init, zet: zet, teken: teken, volledig: volledig, S: S, SC: SC, W: W, H: H, SB_H: SB_H, NAV_Y: NAV_Y, _fb: fb, _lut: LUT };
 })();
 
 </script>
@@ -4773,9 +5033,27 @@ function bkosTeken(){
   bkosTekenOpen = true;
   requestAnimationFrame(function(){
     bkosTekenOpen = false;
+    BKS.S.appTegels = bkosAppTegels();
     BKS.teken(bkosScherm, bkosInfoVoor(bkosScherm).n);
   });
 }
+// In de app (BKOS Brug): extra tegels onder CONFIG (tandwiel) — eigen foto en de boordcomputer verlaten
+function bkosAppTegels(){
+  if (!window.BKOS_UI) return [];
+  var t = [{id:'foto', t:'EIGEN FOTO', s:'Achtergrond van het huispaneel in deze app'}];
+  if (window.BKOS_FOTO && localStorage.getItem('bkos_app_foto')) t.push({id:'fotoWeg', t:'STANDAARDFOTO', s:'Eigen foto weghalen'});
+  t.push({id:'verlaten', t:'VERLATEN', s:'Terug naar het kiezen van een boordcomputer'});
+  return t;
+}
+// Staand of liggend: volgt het venster (computer: venster smaller maken; telefoon/tablet: draaien)
+function bkosRichting(){
+  if (typeof BKS === 'undefined' || !BKS.zetStaand) return;
+  var st = window.innerHeight > window.innerWidth;
+  BKS.zetStaand(st);
+  if (bkosAan) bkosToon(bkosScherm);
+}
+window.addEventListener('resize', function(){ clearTimeout(bkosRichting._t); bkosRichting._t = setTimeout(bkosRichting, 120); });
+window.addEventListener('orientationchange', function(){ setTimeout(bkosRichting, 200); });
 function bkosToon(s){
   if (s !== 3) BKS.S.cfgSectie = null;   // CONFIG verlaten: volgende keer weer bij de categorieën
   bkosScherm = s;
@@ -4796,7 +5074,8 @@ function bkosToon(s){
   if (s === 11 && niveau >= NIVEAU_GAST) send({t:'victron_vraag'});
   // Nog geen (of even geen) verbinding: dat is geen kwestie van toegang — zeg dan "verbinden" (via internet
   // kan een herverbinding even duren, en de inlog komt pas na de begingegevens binnen).
-  var geen = !connected || niveau < d.min;
+  var dmin = (s === 3 && !BKS.S.cfgSectie && window.BKOS_UI) ? NIVEAU_GAST : d.min;
+  var geen = !connected || niveau < dmin;
   wrap.classList.toggle('geblurd', geen);
   if (geen && !connected) {
     document.getElementById('bkToegKop').textContent = 'Verbinden\u2026';
@@ -4854,6 +5133,12 @@ function bkosActie(a){
     return;
   }
   if (a.vicTabSync != null) { if (bkosSyncEff()) send({t:'set_vic', v:a.vicTabSync}); return; }
+  if (a.app) {   // tegels van de app zelf (CONFIG in BKOS Brug)
+    if (a.app === 'verlaten' && window.BKOS_UI) BKOS_UI.terug();
+    else if (a.app === 'foto' && window.BKOS_UI) BKOS_UI.foto();
+    else if (a.app === 'fotoWeg' && window.BKOS_UI) BKOS_UI.fotoWeg();
+    return;
+  }
   if (a.cfgSectie != null) {   // CONFIG-onderdeel openen/sluiten — synchroon: de boordcomputer opent hetzelfde onderdeel
     BKS.S.cfgSectie = a.cfgSectie || null; bkosToon(3);
     if (bkosSyncEff() && niveau >= NIVEAU_EIGENAAR) send({t:'set_cfg', c: CFG_IDS.indexOf(a.cfgSectie) + 1});
@@ -5012,7 +5297,7 @@ function bkosPas(){
   document.getElementById('weergBtn').classList.toggle('aan', bkosAan);
   bkosWebStaat();
   bkosMaat();
-  if (!bkosAan) { var w = document.querySelector('.wrap'); w.classList.remove('geblurd'); w.classList.remove('bkVolledig'); setTab(actieveTab === 'onbekend' ? 'info' : actieveTab); }
+  if (!bkosAan) { var w = document.querySelector('.wrap'); w.classList.remove('geblurd'); w.classList.remove('bkVolledig'); w.classList.remove('staand'); setTab(actieveTab === 'onbekend' ? 'info' : actieveTab); }
 }
 function bkosWissel(){
   if (typeof BKS === 'undefined') { bkosScriptLaden(true); return; }
@@ -5028,7 +5313,9 @@ function bkosSyncWissel(){
 // stil te laten verdwijnen. Zolang hij ontbreekt staat de schuifknop half doorzichtig; erop tikken probeert het opnieuw.
 var _bkLaadPog = 0;
 function bkosInit(){
-  BKS.init(document.getElementById('bkosCv'), {actie: bkosActie, opnieuw: bkosTeken, lettertype: function(nr){
+  BKS.init(document.getElementById('bkosCv'), {actie: bkosActie, opnieuw: bkosTeken,
+    formaat: function(st){ document.querySelector('.wrap').classList.toggle('staand', st); bkosMaat(); },
+    lettertype: function(nr){
     // letterdata van een lettertype (gekozen of basis)
     // binaire letterdata (/bkos_font.bin, ±35 KB); onvolledig of mislukt → na 4 s opnieuw
     fetch('fonts/' + nr + '.bin')
@@ -5037,6 +5324,7 @@ function bkosInit(){
       .catch(function(){ setTimeout(function(){ BKS.fontOpnieuw(nr); }, 4000); });
   }});
   document.getElementById('weergBtn').classList.remove('laden');
+  bkosRichting();
 }
 function bkosScriptLaden(enAanzetten){
   if (typeof BKS !== 'undefined') return;

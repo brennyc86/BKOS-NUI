@@ -157,10 +157,14 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
     [{ l: [3,0,0,0,0], nl: 'ankerlicht in de top', en: 'anchor light at the masthead' }, { l: [0,3,0,3,0], nl: 'stoomlicht + heklicht', en: 'steaming light + stern light' }]];
   function cfgNu() { var c = CFG[st.modus]; return c[st.cfg % c.length]; }
   function lantaarns() { return buitenAan() ? cfgNu().l : [0, 0, 0, 0, 0]; }
-  function interieur() {   // 'uit' | 'wit' | 'rood' — op AUTO wit, 's nachts varend rood
-    if (st.im === 1) return 'wit'; if (st.im === 2) return 'rood'; if (st.im === 0) return 'uit';
-    return nacht() && (st.modus === 1 || st.modus === 2) ? 'rood' : 'wit';
+  // Kleur van het binnenlicht (hoofdverlichting én lampen met een eigen knop), zoals io_verlichting_update(): op AUTO rood
+  // zodra je vaart (ZEILEN/MOTOR) en de buitenverlichting aan is — ook overdag met verlichting op AAN — anders wit
+  function kleur() {
+    if (st.im === 1) return 'wit'; if (st.im === 2) return 'rood';
+    return (st.modus === 1 || st.modus === 2) && buitenAan() ? 'rood' : 'wit';
   }
+  function interieur() { return st.im === 0 ? 'uit' : kleur(); }   // de hoofdverlichting ('OVERIGE LAMPEN'): 'uit' | 'wit' | 'rood'
+
   // getij: halfdaags (12u25), springtij/doodtij over 14,8 dagen, rond een vaste fase
   var M2 = 12.4206 * 36e5, SP = 14.765 * 864e5, BASIS = Date.UTC(2026, 11, 1, 3, 10);
   function getij(st0) {
@@ -310,7 +314,7 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
     BKS.zet({ t: 'state', m: st.modus, l: st.licht, h: st.huis && (st.modus === 0 || st.modus === 3) ? 1 : 0 });
     BKS.zet({ t: 'info', boot: 'DEMO', ver: 'demo' });
     BKS.zet({ t: 'paneel', items: st.paneel });
-    BKS.zet({ t: 'lampen', hoofdAanwezig: true, hoofdAan: i !== 'uit', kleur: i === 'rood' ? 1 : 0, overrule: st.im === 1 ? 0 : st.im === 2 ? 1 : -1, items: st.lampen });
+    BKS.zet({ t: 'lampen', hoofdAanwezig: true, hoofdAan: i !== 'uit', kleur: kleur() === 'rood' ? 1 : 0, overrule: st.im === 1 ? 0 : st.im === 2 ? 1 : -1, items: st.lampen });
     BKS.zet({ t: 'huispaneel', items: st.paneel.map(function (p) { return { naam: p.naam, lb: p.lb, ic: p.ic, staat: p.staat, licht: p.naam === 'E_DEK' }; }) });
     BKS.zet(ioFull()); BKS.zet(info()); BKS.zet(meteo()); BKS.zet(vic);
     BKS.zet({ t: 'meteo_getij', nu: Math.round(nuT() / 1000), station: STATIONS[st.station], latoff: -165, maand: Number(mn.d.toFixed(2)), maan: mn.s, wifi: 1, ext: getij(st.station) });
@@ -411,7 +415,7 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
   function tekenBoot() {
     var lt = lantaarns(), i = interieur(), p = {}, n = nacht(); st.paneel.forEach(function (x) { p[x.lb] = x.staat === 2; });
     var lamp = {}; st.lampen.forEach(function (x) { lamp[x.naam] = x.aan; });
-    var kl = i === 'rood' ? '#ff4b3a' : '#fff3c4', binnenAan = i !== 'uit', lijn = n ? '#0d1626' : '#1d2a3c';
+    var kl = kleur() === 'rood' ? '#ff4b3a' : '#fff3c4', binnenAan = i !== 'uit', ietsAan = binnenAan || st.lampen.some(function (x) { return x.aan; }), lijn = n ? '#0d1626' : '#1d2a3c';
     var refl = [];   // lichtreflecties op het water ('s nachts)
     var licht = function (x, y, r, k, sterk) { if (n) refl.push([x, k]); return '<circle cx="' + x + '" cy="' + y + '" r="' + (r * (n ? 4.2 : 2.6)) + '" fill="' + k + '" opacity="' + (n ? .45 : .3) + '" filter="url(#gl)"/>' + (sterk && n ? '<circle cx="' + x + '" cy="' + y + '" r="' + (r * 9) + '" fill="' + k + '" opacity=".12" filter="url(#gl2)"/>' : '') + '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + k + '"/>'; };
     var uitL = function (x, y, r) { return '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="#4a5568" stroke="#2a3342" stroke-width="1"/>'; };
@@ -447,7 +451,7 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
     o += '<path d="M158 162 H340" stroke="' + lijn + '" stroke-width="3"/>';
     // opbouw met ramen (die gloeien als het binnenlicht aan is)
     o += '<path d="M196 204 L212 178 Q216 172 226 172 H382 Q392 172 398 178 L418 204 Z" fill="url(#romp)" stroke="' + lijn + '" stroke-width="1.6"/>';
-    [[232, 252], [272, 292], [322, 342], [362, 384]].forEach(function (w) { o += '<rect x="' + w[0] + '" y="182" width="' + (w[1] - w[0]) + '" height="9" rx="4.5" fill="' + (binnenAan ? kl : (n ? '#1a2538' : '#3b5f80')) + '" opacity="' + (binnenAan ? .92 : 1) + '" stroke="' + lijn + '" stroke-width="1"/>'; if (binnenAan && n) o += '<rect x="' + (w[0] - 6) + '" y="176" width="' + (w[1] - w[0] + 12) + '" height="21" rx="10" fill="' + kl + '" opacity=".25" filter="url(#gl)"/>'; });
+    [[232, 252], [272, 292], [322, 342], [362, 384]].forEach(function (w) { o += '<rect x="' + w[0] + '" y="182" width="' + (w[1] - w[0]) + '" height="9" rx="4.5" fill="' + (ietsAan ? kl : (n ? '#1a2538' : '#3b5f80')) + '" opacity="' + (ietsAan ? .92 : 1) + '" stroke="' + lijn + '" stroke-width="1"/>'; if (ietsAan && n) o += '<rect x="' + (w[0] - 6) + '" y="176" width="' + (w[1] - w[0] + 12) + '" height="21" rx="10" fill="' + kl + '" opacity=".25" filter="url(#gl)"/>'; });
     // romp
     o += '<path d="M80 200 C220 210 420 208 530 188 C512 222 494 248 470 262 L130 264 C106 256 90 236 84 218 Z" fill="url(#romp)" stroke="' + lijn + '" stroke-width="2"/>';
     o += '<g clip-path="url(#rompclip)"><path d="M70 246 C200 252 420 250 540 230 L540 240 C420 260 200 262 70 256 Z" fill="' + (n ? '#18243f' : '#1f3d6e') + '"/></g>';
@@ -458,7 +462,7 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
     o += '<g clip-path="url(#kajuit)">' + (binnenAan ? '<rect x="168" y="207" width="276" height="50" fill="' + kl + '" opacity="' + (i === 'rood' ? .26 : .34) + '"/>' : '');
     o += '<rect x="168" y="249" width="276" height="8" fill="url(#hout)"/><path d="M236 207 V249 M392 207 V249" stroke="#0d1420" stroke-width="3" opacity=".7"/>';
     var lampPunt = function (x, aan) { return '<rect x="' + (x - 5) + '" y="207" width="10" height="3" fill="#8b95a5"/>' + (aan ? '<path d="M' + x + ' 210 L' + (x - 26) + ' 249 H' + (x + 26) + ' Z" fill="' + kl + '" opacity=".22"/>' + '<circle cx="' + x + '" cy="212" r="7" fill="' + kl + '" opacity=".5" filter="url(#gl)"/><circle cx="' + x + '" cy="212" r="3.2" fill="' + kl + '"/>' : uitL(x, 212, 2.6)); };
-    o += lampPunt(202, binnenAan && lamp.KOMBUIS) + lampPunt(314, binnenAan && lamp.SALON) + lampPunt(418, binnenAan && lamp.VOORPIEK);
+    o += lampPunt(202, lamp.KOMBUIS) + lampPunt(314, lamp.SALON) + lampPunt(418, lamp.VOORPIEK);   // eigen knop: los van OVERIGE LAMPEN
     // kombuis: aanrecht, kraan (water) en waterkoker (230V)
     o += '<rect x="176" y="234" width="56" height="15" fill="#c9ced6"/><rect x="176" y="232" width="56" height="3" fill="#8d97a6"/><path d="M190 222 h10 v6" stroke="#aeb7c4" stroke-width="2.6" fill="none"/>';
     if (p.WATER) for (var w = 0; w < 3; w++) o += '<circle class="anim" cx="200" cy="229" r="1.7" fill="#7cc8ff" style="animation:druppel .9s ' + (w * .3) + 's infinite linear"/>';
@@ -484,7 +488,7 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
     o += '<path d="M120 264 C220 270 400 270 480 262" stroke="' + (n ? '#1d3558' : '#9fd0ee') + '" stroke-width="3" fill="none" opacity=".6"/>';
     for (var g = 0; g < 7; g++) o += '<path d="M' + ((g * 113) % 560) + ' ' + (280 + g * 11) + ' q12 -4 24 0 t24 0" stroke="#fff" stroke-opacity="' + (n ? .1 : .3) + '" fill="none"/>';
     refl.forEach(function (r) { o += '<ellipse cx="' + r[0] + '" cy="300" rx="5" ry="34" fill="' + r[1] + '" opacity=".35" filter="url(#vaag)"/>'; });
-    if (binnenAan && n) o += '<ellipse cx="308" cy="290" rx="90" ry="10" fill="' + kl + '" opacity=".12" filter="url(#vaag)"/>';
+    if (ietsAan && n) o += '<ellipse cx="308" cy="290" rx="90" ry="10" fill="' + kl + '" opacity=".12" filter="url(#vaag)"/>';
     if (st.modus === 3) o += '<path d="M524 194 Q540 240 556 300 L570 340" stroke="#9aa6b6" stroke-width="2" stroke-dasharray="3 3" fill="none"/><g transform="translate(570 340)" stroke="#9aa6b6" stroke-width="2.5" fill="none"><path d="M0 -12 V8"/><path d="M-8 2 Q0 12 8 2"/></g>';
     if (st.modus === 2) for (var b = 0; b < 6; b++) o += '<circle class="anim" cx="' + (118 - b * 5) + '" cy="' + (266 + (b % 2) * 5) + '" r="' + (2.5 + b % 3) + '" fill="#fff" opacity=".7" style="animation:bel 1.2s ' + (b * .2) + 's infinite linear"/>';
     if (st.modus === 1 || st.modus === 2) o += '<path d="M470 262 q30 4 70 -2 M130 266 q-40 6 -100 2" stroke="#fff" stroke-opacity=".5" stroke-width="1.5" fill="none"/>';

@@ -15,6 +15,19 @@ body.embed .wrap{padding:0}
 canvas{display:block;width:100%;max-width:800px;height:auto;border-radius:6px;cursor:pointer;touch-action:manipulation}
 svg{display:block;width:100%;height:auto;border-radius:8px}
 #zonmaan{cursor:pointer}
+.bootvak{position:relative}
+.telefoon{position:absolute;top:6%;right:3%;height:88%;aspect-ratio:9/17;background:#0b1220;border:3px solid #33415c;border-radius:22px;padding:16px 7px 12px;box-shadow:0 8px 24px rgba(0,0,0,.45);display:flex;flex-direction:column;transition:transform .35s,opacity .35s}
+.telefoon[hidden]{display:flex;transform:translateX(30px);opacity:0;pointer-events:none}
+.telefoon::before{content:"";position:absolute;top:6px;left:50%;width:34px;height:4px;margin-left:-17px;border-radius:2px;background:#33415c}
+.tscherm{flex:1;background:#eef2f7;color:#14202e;border-radius:12px;padding:6px;overflow:hidden;display:flex;flex-direction:column;gap:5px;font-size:clamp(9px,1.05vw,12px);line-height:1.3}
+.tkop{font-weight:700;font-size:1.05em;padding:2px 2px 4px;border-bottom:1px solid #cfd8e3;display:flex;justify-content:space-between}
+.tkop small{font-weight:400;color:#5b6b80}
+.tber{background:#fff;border-radius:9px;padding:5px 7px;box-shadow:0 1px 2px rgba(0,0,0,.12);animation:tin .4s ease-out}
+.tber b{display:block;font-size:.92em;color:#2f6fb2}.tber small{color:#6b7a8d;float:right;margin-left:6px}
+.tber.nood{background:#ffe3e0;border:1px solid #ff6a5a}.tber.nood b{color:#c42a1a}
+.tvan{color:#6b7a8d;font-size:.85em;font-style:normal}
+.tleeg{color:#6b7a8d;margin:auto 4px;text-align:center}
+@keyframes tin{from{transform:translateY(8px);opacity:0}to{transform:none;opacity:1}}
 .balk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 .knop{appearance:none;border:1px solid var(--rand);background:#132542;color:var(--tekst);border-radius:999px;padding:7px 14px;font:inherit;cursor:pointer;text-decoration:none}
 .knop.prim{background:var(--acc);color:#1b1405;border-color:var(--acc);font-weight:700}
@@ -37,7 +50,8 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
     <div class="paneel"><canvas id="bkos" width="800" height="480" aria-label="Scherm van de boordcomputer (demo)"></canvas>
       <div class="log" id="log" aria-live="polite"></div></div>
     <div class="paneel">
-      <svg id="boot" viewBox="0 0 600 360" role="img" aria-label="De boot, van buiten en van binnen"></svg>
+      <div class="bootvak"><svg id="boot" viewBox="0 0 600 360" role="img" aria-label="De boot, van buiten en van binnen"></svg>
+        <div class="telefoon" id="telefoon" hidden aria-live="polite"><div class="tscherm" id="tscherm"></div></div></div>
       <div class="keuze" id="lcfg" aria-live="polite"></div>
       <div class="balk">
         <button type="button" class="knop" id="dagnacht" aria-pressed="false"></button>
@@ -2350,8 +2364,8 @@ var BKS = (function () {
   var T = EN ? { titel: 'Try the onboard computer', sub: 'Tap the screen: sailing mode, lights, house panel, IO, weather and tides. The drawing shows what happens on board.',
     nacht: 'Make it night', dag: 'Make it day', brug: 'Open BKOS Brug', meer: 'More about the onboard computer', 
     uitleg: 'This is a simulated onboard computer: the same screens as on board, but without a real boat attached. <b>Tap the sun or the moon</b> to make it day or night; the clock jumps along. With the lights on <b>AUTO</b> they only switch on when it gets dark. The bar at the bottom of the screen opens the other screens, such as IO and the weather. <b>Press and hold HARBOUR or ANCHOR</b> for the house panel, just like on board.',
-    cfg: 'Settings are made on the onboard computer itself (or in BKOS Brug when signed in).', stroom: 'The current map is calculated by the onboard computer itself; not available in the demo.', ber: 'Messages to the owner are sent from the real onboard computer.', geen: 'Not available in the demo.' }
-  : { nacht: 'Maak het nacht', dag: 'Maak het dag', cfg: 'Instellen doe je op de boordcomputer zelf (of in BKOS Brug als je bent ingelogd).', stroom: 'De stromingskaart rekent de boordcomputer zelf uit; in de demo niet beschikbaar.', ber: 'Berichten aan de eigenaar gaan via de echte boordcomputer.', geen: 'In de demo niet beschikbaar.' };
+    cfg: 'Settings are made on the onboard computer itself (or in BKOS Brug when signed in).', stroom: 'The current map is calculated by the onboard computer itself; not available in the demo.', telLeeg: 'Messages from your boat arrive here.', telKop: 'Owner\'s phone', bezoeker: 'Passer-by', verstuurd: 'Sent to the owner', noodVerstuurd: 'EMERGENCY sent to the owner', geen: 'Not available in the demo.' }
+  : { nacht: 'Maak het nacht', dag: 'Maak het dag', cfg: 'Instellen doe je op de boordcomputer zelf (of in BKOS Brug als je bent ingelogd).', stroom: 'De stromingskaart rekent de boordcomputer zelf uit; in de demo niet beschikbaar.', telLeeg: 'Hier komen de berichten van je boot binnen.', telKop: 'Telefoon eigenaar', bezoeker: 'Voorbijganger', verstuurd: 'Verstuurd naar de eigenaar', noodVerstuurd: 'NOODGEVAL verstuurd naar de eigenaar', geen: 'In de demo niet beschikbaar.' };
   if (/(^|[?&])embed=1\b/.test(location.search)) { document.body.classList.add('embed'); document.querySelector('.kop').style.display = 'none'; var mm = document.querySelector('[data-t="meer"]'); if (mm) mm.style.display = 'none'; }
   if (EN) { document.documentElement.lang = 'en'; document.querySelectorAll('[data-t]').forEach(function (e) { var k = e.dataset.t; if (T[k]) e.innerHTML = T[k]; }); }
   var MODI = EN ? ['HARBOUR', 'SAILING', 'MOTOR', 'ANCHOR'] : ['HAVEN', 'ZEILEN', 'MOTOR', 'ANKER'];
@@ -2374,7 +2388,7 @@ var BKS = (function () {
   var hhmm = function (t) { return ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2); };
 
   // ── nagespeelde boordcomputer ──
-  var st = { modus: 0, licht: 2, im: 3, huis: false, cfg: 0, offset: 0, scherm: SC.MAIN, station: 0,
+  var st = { modus: 0, licht: 2, im: 3, huis: false, cfg: 0, tel: [], telTot: 0, offset: 0, scherm: SC.MAIN, station: 0,
     paneel: [{ naam: 'USB', lb: 'USB', ic: 7, staat: 2 }, { naam: '230V', lb: '230V', ic: 8, staat: 0 }, { naam: 'TV', lb: 'TV', ic: 9, staat: 0 },
              { naam: 'WATER', lb: 'WATER', ic: 10, staat: 0 }, { naam: 'E_DEK', lb: 'DEK', ic: 11, staat: 0 }],
     lampen: [{ nr: 1, naam: 'SALON', aan: true }, { nr: 2, naam: 'KOMBUIS', aan: false }, { nr: 3, naam: 'VOORPIEK', aan: false }],
@@ -2448,6 +2462,16 @@ var BKS = (function () {
     var nu = nuT() / 1000, ex = getij(st.station).filter(function (e) { return e[0] > nu; }).slice(0, 2);
     return ex.map(function (e) { return (e[1] ? 'HW ' : 'LW ') + ('0' + e[7]).slice(-2) + ':' + ('0' + e[8]).slice(-2) + ' ' + (e[2] / 100).toFixed(2) + 'm'; });
   }
+  var BER = EN ? ['Please call me', 'Your mooring line is loose', 'Your fender has come loose', 'A light is on aboard', 'You are in my berth', 'All is well']
+               : ['Bel me even', 'Je lijn hangt los', 'Je fender is los', 'Er brandt een lamp aan boord', 'Je ligt op mijn plek', 'Alles in orde'];
+  var NOOD = (EN ? ['You are adrift', 'The boat is not (properly) moored', 'It is raining in', 'Your boat is sinking or about to sink', 'You have been hit']
+                 : ['Je bent op drift', 'De boot ligt niet (meer) goed vast', 'Het regent in', 'Je boot zinkt of dreigt te zinken', 'Je bent aangevaren']).map(function (t, i) { return { tekst: t, alleenAnker: i === 0 }; });
+  function telefoon() {
+    var el = document.getElementById('telefoon'), toon = st.scherm === SC.BERICHT || Date.now() < st.telTot;
+    el.hidden = !toon;
+    document.getElementById('tscherm').innerHTML = '<div class="tkop">' + T.telKop + '<small>' + hhmm(nuT()) + '</small></div>'
+      + (st.tel.length ? st.tel.slice(-3).reverse().map(function (m) { return '<div class="tber' + (m.nood ? ' nood' : '') + '"><small>' + m.t + '</small><b>' + (m.nood ? '🚨 DEMO' : '⛵ DEMO') + '</b>' + m.tekst + '<br><i class="tvan">' + m.van + '</i></div>'; }).join('') : '<div class="tleeg">' + T.telLeeg + '</div>');
+  }
   var cv = document.getElementById('bkos'), logEl = document.getElementById('log');
   function stuurScherm() {
     var i = interieur(), n = nacht(), mn = maan(), vic = victron();
@@ -2462,8 +2486,9 @@ var BKS = (function () {
     BKS.zet({ t: 'huispaneel', items: st.paneel.map(function (p) { return { naam: p.naam, lb: p.lb, ic: p.ic, staat: p.staat, licht: p.naam === 'E_DEK' }; }) });
     BKS.zet(ioFull()); BKS.zet(info()); BKS.zet(meteo()); BKS.zet(vic);
     BKS.zet({ t: 'meteo_getij', nu: Math.round(nuT() / 1000), station: STATIONS[st.station], latoff: -165, maand: Number(mn.d.toFixed(2)), maan: mn.s, wifi: 1, ext: getij(st.station) });
+    BKS.zet({ t: 'ber', presets: BER, aan: true, nood: NOOD, anker: st.modus === 3 });
     BKS.teken(st.scherm, 'DEMO');
-    tekenBoot();
+    tekenBoot(); telefoon();
     var c = cfgNu(), aantal = CFG[st.modus].length;
     document.getElementById('lcfg').innerHTML = (EN ? 'Navigation lights: <b>' : 'Lantaarns: <b>') + (EN ? c.en : c.nl) + '</b>' + (aantal > 1 ? ' (' + (st.cfg % aantal + 1) + '/' + aantal + ') — ' + (EN ? 'tap ' + MODI[st.modus] + ' again for the next configuration, e.g. when a lamp is broken' : 'tik nogmaals op ' + MODI[st.modus] + ' voor de volgende configuratie, bijv. als er een lamp kapot is') : '') + (buitenAan() ? '' : (EN ? ' · off now (daytime)' : ' · nu uit (het is dag)'));
     var b = document.getElementById('dagnacht'); b.setAttribute('aria-pressed', n); b.innerHTML = (n ? '☀️ ' : '🌙 ') + '<span>' + (n ? T.dag : T.nacht) + '</span>';
@@ -2474,12 +2499,18 @@ var BKS = (function () {
   function actie(a) {
     if (!a) return;
     if (a.gaNaar != null) {
-      if (a.gaNaar === SC.BERICHT) { meld(T.ber); return; }
-      if ([SC.MAIN, SC.IO, SC.METEO, SC.CONFIG, SC.INFO, SC.VICTRON, SC.HAVEN].indexOf(a.gaNaar) < 0) { meld(T.geen); return; }
+      if ([SC.MAIN, SC.IO, SC.METEO, SC.CONFIG, SC.INFO, SC.VICTRON, SC.HAVEN, SC.BERICHT].indexOf(a.gaNaar) < 0) { meld(T.geen); return; }
       if (a.gaNaar === SC.HAVEN) st.huis = true; else if (a.gaNaar === SC.MAIN) st.huis = false;
       st.scherm = a.gaNaar; meld(''); stuurScherm(); return;
     }
     if (a.cfgSectie != null) { if (a.cfgSectie) meld(T.cfg); return; }
+    if (a.bericht != null || a.nood != null) {   // aan boord vul je daarna je naam en telefoon in; in de demo: een voorbijganger
+      var nood = a.nood != null, tekst = nood ? NOOD[a.nood].tekst : BER[a.bericht];
+      st.tel.push({ t: hhmm(nuT()), nood: nood, tekst: (nood ? (EN ? 'EMERGENCY: ' : 'NOODGEVAL: ') : '') + tekst, van: T.bezoeker + ' · 06-12345678' });
+      st.telTot = Date.now() + 8000; setTimeout(telefoon, 8100);
+      BKS.S.berFlits = { txt: nood ? T.noodVerstuurd : T.verstuurd, kl: nood ? 'nood' : 'ok', tot: Date.now() + 2500 }; setTimeout(stuurScherm, 2600);
+      meld((nood ? T.noodVerstuurd : T.verstuurd) + ': „' + tekst + '”'); stuurScherm(); return;
+    }
     var v = a.vraag;
     if (v) {
       if (v.t === 'meteo_dag') BKS.zet(meteoDag(v.d | 0));

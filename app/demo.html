@@ -2345,6 +2345,9 @@ var BKS = (function () {
     uitleg: 'This is a simulated onboard computer: the same screen as on board, but without a real boat attached. <b>Lights on AUTO</b> only switch on when it gets dark — try it with the night button.',
     alleenHoofd: 'In this demo the main screen works; the other screens need a real onboard computer.' }
   : { nacht: 'Maak het nacht', dag: 'Maak het dag', alleenHoofd: 'In deze demo werkt het hoofdscherm; de andere schermen hebben een echte boordcomputer nodig.' };
+  if (/(^|[?&])embed=1\b/.test(location.search)) {   // ingebed op de website: geen eigen kop en geen link terug naar dezelfde pagina
+    document.querySelector('.kop').style.display = 'none'; var m = document.querySelector('[data-t="meer"]'); if (m) m.style.display = 'none';
+  }
   if (EN) { document.documentElement.lang = 'en'; document.querySelectorAll('[data-t]').forEach(function (e) { var k = e.dataset.t; if (T[k]) e.innerHTML = T[k]; }); }
   var MODI = EN ? ['HARBOUR', 'SAILING', 'MOTOR', 'ANCHOR'] : ['HAVEN', 'ZEILEN', 'MOTOR', 'ANKER'];
   var LICHT = EN ? ['OFF', 'ON', 'AUTO'] : ['UIT', 'AAN', 'AUTO'];

@@ -35,7 +35,7 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
 .knop.prim{background:var(--acc);color:#1b1405;border-color:var(--acc);font-weight:700}
 .knop[aria-pressed="true"]{border-color:var(--acc);color:var(--acc)}
 .knop:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-.keuze{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px;font-size:14px;color:var(--meta)}
+.keuze{margin-top:10px;font-size:14px;color:var(--meta)}.keuze b{color:var(--tekst);font-weight:600}
 .keuze .knop{padding:5px 11px;font-size:13px}
 .log{min-height:1.4em;color:var(--meta);font-size:14px;margin-top:8px}
 .uitleg{color:var(--meta);font-size:14px;margin:8px 0 0}
@@ -53,9 +53,7 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
       <div class="log" id="log" aria-live="polite"></div></div>
     <div class="paneel">
       <svg id="boot" viewBox="0 0 600 360" role="img" aria-label="De boot, van buiten en van binnen"></svg>
-      <div class="keuze" role="group" aria-labelledby="zlab"><span id="zlab" data-t="zlab">Lichten bij zeilen:</span>
-        <button type="button" class="knop" data-zeil="driekleur" aria-pressed="true" data-t="z3">Driekleurenlicht in de top</button>
-        <button type="button" class="knop" data-zeil="boord" aria-pressed="false" data-t="zb">Boordlichten + heklicht</button></div>
+      <div class="keuze" id="lcfg" aria-live="polite"></div>
       <div class="balk">
         <button type="button" class="knop" id="dagnacht" aria-pressed="false"></button>
         <a class="knop prim" href="https://brennyc86.github.io/bkos/" target="_blank" rel="noopener" data-t="brug">BKOS Brug openen</a>
@@ -74,7 +72,7 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
   'use strict';
   var EN = /(^|[?&])lang=en\b/.test(location.search);
   var T = EN ? { titel: 'Try the onboard computer', sub: 'Tap the screen: sailing mode, lights, house panel, IO, weather and tides. The drawing shows what happens on board.',
-    nacht: 'Make it night', dag: 'Make it day', brug: 'Open BKOS Brug', meer: 'More about the onboard computer', zlab: 'Lights when sailing:', z3: 'Tricolour at the masthead', zb: 'Sidelights + stern light',
+    nacht: 'Make it night', dag: 'Make it day', brug: 'Open BKOS Brug', meer: 'More about the onboard computer', 
     uitleg: 'This is a simulated onboard computer: the same screens as on board, but without a real boat attached. <b>Tap the sun or the moon</b> to make it day or night; the clock jumps along. With the lights on <b>AUTO</b> they only switch on when it gets dark. The bar at the bottom of the screen opens the other screens, such as IO and the weather. <b>Press and hold HARBOUR or ANCHOR</b> for the house panel, just like on board.',
     cfg: 'Settings are made on the onboard computer itself (or in BKOS Brug when signed in).', stroom: 'The current map is calculated by the onboard computer itself; not available in the demo.', ber: 'Messages to the owner are sent from the real onboard computer.', geen: 'Not available in the demo.' }
   : { nacht: 'Maak het nacht', dag: 'Maak het dag', cfg: 'Instellen doe je op de boordcomputer zelf (of in BKOS Brug als je bent ingelogd).', stroom: 'De stromingskaart rekent de boordcomputer zelf uit; in de demo niet beschikbaar.', ber: 'Berichten aan de eigenaar gaan via de echte boordcomputer.', geen: 'In de demo niet beschikbaar.' };
@@ -100,7 +98,7 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
   var hhmm = function (t) { return ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2); };
 
   // ── nagespeelde boordcomputer ──
-  var st = { modus: 0, licht: 2, im: 3, huis: false, zeil: 'driekleur', offset: 0, scherm: SC.MAIN, station: 0,
+  var st = { modus: 0, licht: 2, im: 3, huis: false, cfg: 0, offset: 0, scherm: SC.MAIN, station: 0,
     paneel: [{ naam: 'USB', lb: 'USB', ic: 7, staat: 2 }, { naam: '230V', lb: '230V', ic: 8, staat: 0 }, { naam: 'TV', lb: 'TV', ic: 9, staat: 0 },
              { naam: 'WATER', lb: 'WATER', ic: 10, staat: 0 }, { naam: 'E_DEK', lb: 'DEK', ic: 11, staat: 0 }],
     lampen: [{ nr: 1, naam: 'SALON', aan: true }, { nr: 2, naam: 'KOMBUIS', aan: false }, { nr: 3, naam: 'VOORPIEK', aan: false }],
@@ -111,11 +109,14 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
   var PAL = [[4,8,22],[10,20,44],[18,34,68],[28,50,96],[3,6,16],[3,6,16],[230,195,118],[155,128,72],[6,12,28],[36,52,82],[255,192,72]]
     .map(function (c) { return ((c[0] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | ((c[2] & 0xF8) >> 3); });
   function buitenAan() { return st.licht === 1 || (st.licht === 2 && nacht()); }
-  function lantaarns() {   // [anker, stoom, driekleur, hek, navi] — 3 = aan
-    if (!buitenAan()) return [0, 0, 0, 0, 0];
-    if (st.modus === 1) return st.zeil === 'driekleur' ? [0, 0, 3, 0, 0] : [0, 0, 0, 3, 3];
-    return [[0,0,0,0,0], null, [0,3,0,3,3], [3,0,0,0,0]][st.modus];
-  }
+  // Lichtconfiguraties per vaarmodus, zoals io_verlichting_update() op het toestel; nogmaals op de actieve modus = de volgende
+  // (bijv. als er een lamp kapot is). Volgorde lantaarns: [anker, stoom, driekleur, hek, navi] — 3 = aan
+  var CFG = [[{ l: [0,0,0,0,0], nl: 'geen lantaarns', en: 'no navigation lights' }],
+    [{ l: [0,0,3,0,0], nl: 'driekleurenlicht in de top', en: 'tricolour at the masthead' }, { l: [0,0,0,3,3], nl: 'boordlichten + heklicht', en: 'sidelights + stern light' }],
+    [{ l: [0,3,0,3,3], nl: 'stoomlicht + boordlichten + heklicht', en: 'steaming light + sidelights + stern light' }, { l: [3,0,0,0,3], nl: 'boordlichten + rondom wit in de top', en: 'sidelights + all-round white at the masthead' }, { l: [0,3,3,0,0], nl: 'driekleur + stoomlicht', en: 'tricolour + steaming light' }],
+    [{ l: [3,0,0,0,0], nl: 'ankerlicht in de top', en: 'anchor light at the masthead' }, { l: [0,3,0,3,0], nl: 'stoomlicht + heklicht', en: 'steaming light + stern light' }]];
+  function cfgNu() { var c = CFG[st.modus]; return c[st.cfg % c.length]; }
+  function lantaarns() { return buitenAan() ? cfgNu().l : [0, 0, 0, 0, 0]; }
   function interieur() {   // 'uit' | 'wit' | 'rood' — op AUTO wit, 's nachts varend rood
     if (st.im === 1) return 'wit'; if (st.im === 2) return 'rood'; if (st.im === 0) return 'uit';
     return nacht() && (st.modus === 1 || st.modus === 2) ? 'rood' : 'wit';
@@ -187,6 +188,8 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
     BKS.zet({ t: 'meteo_getij', nu: Math.round(nuT() / 1000), station: STATIONS[st.station], latoff: -165, maand: Number(mn.d.toFixed(2)), maan: mn.s, wifi: 1, ext: getij(st.station) });
     BKS.teken(st.scherm, 'DEMO');
     tekenBoot();
+    var c = cfgNu(), aantal = CFG[st.modus].length;
+    document.getElementById('lcfg').innerHTML = (EN ? 'Navigation lights: <b>' : 'Lantaarns: <b>') + (EN ? c.en : c.nl) + '</b>' + (aantal > 1 ? ' (' + (st.cfg % aantal + 1) + '/' + aantal + ') — ' + (EN ? 'tap ' + MODI[st.modus] + ' again for the next configuration, e.g. when a lamp is broken' : 'tik nogmaals op ' + MODI[st.modus] + ' voor de volgende configuratie, bijv. als er een lamp kapot is') : '') + (buitenAan() ? '' : (EN ? ' · off now (daytime)' : ' · nu uit (het is dag)'));
     var b = document.getElementById('dagnacht'); b.setAttribute('aria-pressed', n); b.innerHTML = (n ? '☀️ ' : '🌙 ') + '<span>' + (n ? T.dag : T.nacht) + '</span>';
   }
   function meld(t) { logEl.textContent = '› ' + t; }
@@ -210,7 +213,12 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
       stuurScherm(); return;
     }
     var s = a.stuur; if (!s) return;
-    if (s.t === 'set_modus') { st.modus = s.m; if (s.m === 1 || s.m === 2) { st.huis = false; if (st.scherm === SC.HAVEN) st.scherm = SC.MAIN; } meld((EN ? 'Sailing mode: ' : 'Vaarmodus: ') + MODI[s.m]); }
+    if (s.t === 'set_modus') {
+      var nogmaals = s.m === st.modus; st.cfg = nogmaals ? (st.cfg + 1) % CFG[s.m].length : 0; st.modus = s.m;
+      if (s.m === 1 || s.m === 2) { st.huis = false; if (st.scherm === SC.HAVEN) st.scherm = SC.MAIN; }
+      var c = cfgNu(), aantal = CFG[s.m].length;
+      meld((EN ? 'Sailing mode: ' : 'Vaarmodus: ') + MODI[s.m] + (aantal > 1 ? (EN ? ' — lights ' : ' — verlichting ') + (st.cfg + 1) + '/' + aantal + ': ' + (EN ? c.en : c.nl) + (nogmaals ? '' : (EN ? ' (tap ' + MODI[s.m] + ' again for the next)' : ' (tik nogmaals op ' + MODI[s.m] + ' voor de volgende)')) : ''));
+    }
     else if (s.t === 'set_licht') { st.licht = s.l; meld((EN ? 'Lights: ' : 'Verlichting: ') + LICHT[s.l] + (s.l === 2 && !nacht() ? (EN ? ' — on once it gets dark' : ' — gaat aan als het donker wordt') : '')); }
     else if (s.t === 'set_auto') meld(EN ? 'Automatic sailing mode: on the boat the computer then follows the engine and other inputs.' : 'Automatische vaarmodus: aan boord volgt de computer dan de motor en andere ingangen.');
     else if (s.t === 'paneel_toggle' || s.t === 'huispaneel_toggle') { var p = st.paneel[s.i]; if (p) { p.staat = p.staat === 2 ? 0 : 2; meld(p.lb + aanUit(p.staat)); } }
@@ -250,9 +258,6 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
     stuurScherm();
   }
   document.getElementById('dagnacht').addEventListener('click', wissel);
-  document.querySelectorAll('[data-zeil]').forEach(function (b) {
-    b.addEventListener('click', function () { st.zeil = b.dataset.zeil; document.querySelectorAll('[data-zeil]').forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); stuurScherm(); });
-  });
 
   // ── de boot, van buiten en van binnen ──
   var svg = document.getElementById('boot');
@@ -288,13 +293,13 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
     o += '<path d="M0 252 Q40 240 90 246 T180 248 L180 258 L0 258 Z" fill="' + (n ? '#0b1630' : '#6f9a7a') + '" opacity=".8"/>';
     if (st.modus === 0) o += '<rect x="0" y="236" width="62" height="124" fill="' + (n ? '#2a313c' : '#7b8592') + '"/><rect x="0" y="232" width="62" height="6" fill="' + (n ? '#3a4350' : '#9aa4b0') + '"/><path d="M30 232 v-12 h10 v12" fill="#2b3340"/><rect x="27" y="216" width="16" height="6" rx="2" fill="#2b3340"/><path d="M38 222 Q66 236 90 204" stroke="#d9c39a" stroke-width="2.2" fill="none"/>';
     // verstaging + mast
-    o += '<path d="M300 30 L526 190 M300 30 L86 198 M286 96 L300 30 L314 96 M286 96 L294 172 M314 96 L306 172" stroke="' + (n ? '#56637a' : '#4a5566') + '" stroke-width="1" fill="none"/>';
-    o += '<rect x="297" y="28" width="6" height="146" rx="2" fill="' + (n ? '#8792a6' : '#c3cad4') + '" stroke="' + lijn + '" stroke-width="1"/><path d="M284 96 H316" stroke="' + lijn + '" stroke-width="2"/>';
+    o += '<path d="M340 30 L526 190 M340 30 L86 198 M326 96 L340 30 L354 96 M326 96 L334 172 M354 96 L346 172" stroke="' + (n ? '#56637a' : '#4a5566') + '" stroke-width="1" fill="none"/>';
+    o += '<rect x="337" y="28" width="6" height="146" rx="2" fill="' + (n ? '#8792a6' : '#c3cad4') + '" stroke="' + lijn + '" stroke-width="1"/><path d="M324 96 H356" stroke="' + lijn + '" stroke-width="2"/>';
     if (st.modus === 1) {
-      o += '<path d="M296 40 Q240 104 168 156 L296 160 Z" fill="url(#zeil)" stroke="' + lijn + '" stroke-width="1.2"/><path d="M296 70 L214 128 M296 100 L192 142" stroke="' + lijn + '" stroke-opacity=".18" stroke-width="1"/>';
-      o += '<path d="M304 44 L510 186 Q440 182 372 178 Q350 110 304 44 Z" fill="url(#zeil)" stroke="' + lijn + '" stroke-width="1.2"/>';
-    } else o += '<rect x="170" y="156" width="128" height="9" rx="4" fill="' + (n ? '#3c4a66' : '#2f4a7a') + '"/>';
-    o += '<path d="M168 162 H300" stroke="' + lijn + '" stroke-width="3"/>';
+      o += '<path d="M336 40 Q262 104 158 156 L336 160 Z" fill="url(#zeil)" stroke="' + lijn + '" stroke-width="1.2"/><path d="M336 70 L222 128 M336 100 L190 142" stroke="' + lijn + '" stroke-opacity=".18" stroke-width="1"/>';
+      o += '<path d="M344 46 L510 186 Q458 183 404 180 Q382 112 344 46 Z" fill="url(#zeil)" stroke="' + lijn + '" stroke-width="1.2"/>';
+    } else o += '<rect x="160" y="156" width="176" height="9" rx="4" fill="' + (n ? '#3c4a66' : '#2f4a7a') + '"/>';
+    o += '<path d="M158 162 H340" stroke="' + lijn + '" stroke-width="3"/>';
     // opbouw met ramen (die gloeien als het binnenlicht aan is)
     o += '<path d="M196 204 L212 178 Q216 172 226 172 H382 Q392 172 398 178 L418 204 Z" fill="url(#romp)" stroke="' + lijn + '" stroke-width="1.6"/>';
     [[232, 252], [272, 292], [322, 342], [362, 384]].forEach(function (w) { o += '<rect x="' + w[0] + '" y="182" width="' + (w[1] - w[0]) + '" height="9" rx="4.5" fill="' + (binnenAan ? kl : (n ? '#1a2538' : '#3b5f80')) + '" opacity="' + (binnenAan ? .92 : 1) + '" stroke="' + lijn + '" stroke-width="1"/>'; if (binnenAan && n) o += '<rect x="' + (w[0] - 6) + '" y="176" width="' + (w[1] - w[0] + 12) + '" height="21" rx="10" fill="' + kl + '" opacity=".25" filter="url(#gl)"/>'; });
@@ -322,13 +327,13 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
     o += '<path d="M396 249 V236 H440 V249" fill="#3f5f8f"/><rect x="400" y="232" width="34" height="5" rx="2" fill="#e8e2d4"/>';
     o += '</g>';
     // buitenlichten
-    if (lt[2] === 3) o += licht(300, 26, 3.8, '#ffffff', true) + '<path d="M300 26 l-8 -4" stroke="#ff4a3d" stroke-width="2.6"/><path d="M300 26 l8 -4" stroke="#3fd07c" stroke-width="2.6"/>';
-    else o += lt[0] === 3 ? licht(300, 26, 4, '#ffffff', true) : uitL(300, 26, 3.2);
-    o += lt[1] === 3 ? licht(304, 118, 3.6, '#ffffff', true) : uitL(304, 118, 2.8);
+    if (lt[2] === 3) o += licht(340, 26, 3.8, '#ffffff', true) + '<path d="M340 26 l-8 -4" stroke="#ff4a3d" stroke-width="2.6"/><path d="M340 26 l8 -4" stroke="#3fd07c" stroke-width="2.6"/>';
+    else o += lt[0] === 3 ? licht(340, 26, 4, '#ffffff', true) : uitL(340, 26, 3.2);
+    o += lt[1] === 3 ? licht(344, 118, 3.6, '#ffffff', true) : uitL(344, 118, 2.8);
     o += lt[4] === 3 ? licht(506, 192, 3.4, '#3fd07c') + licht(516, 190, 3.4, '#ff4a3d') : uitL(506, 192, 2.6) + uitL(516, 190, 2.6);
     o += lt[3] === 3 ? licht(90, 192, 3.4, '#ffffff') : uitL(90, 192, 2.6);
-    if (p.DEK) o += '<path d="M305 98 L232 202 H392 Z" fill="#fff6d0" opacity="' + (n ? .3 : .14) + '"/>' + licht(305, 98, 3, '#fff6d0');
-    else o += uitL(305, 98, 2.4);
+    if (p.DEK) o += '<path d="M345 98 L272 202 H432 Z" fill="#fff6d0" opacity="' + (n ? .3 : .14) + '"/>' + licht(345, 98, 3, '#fff6d0');
+    else o += uitL(345, 98, 2.4);
     // zee (over de onderkant van de romp), golfjes, reflecties
     o += '<rect y="258" width="600" height="102" fill="url(#zee)" opacity=".97"/>';
     o += '<path d="M120 264 C220 270 400 270 480 262" stroke="' + (n ? '#1d3558' : '#9fd0ee') + '" stroke-width="3" fill="none" opacity=".6"/>';

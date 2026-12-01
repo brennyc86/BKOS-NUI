@@ -8,10 +8,11 @@
 .wrap{max-width:1400px;margin:0 auto;padding:14px}
 .kop{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin-bottom:10px}
 .kop h1{font-size:20px;margin:0}.kop p{margin:0;color:var(--meta)}
-.raster{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;align-items:start}
-@media (max-width:900px){.raster{grid-template-columns:1fr}}
+.raster{display:grid;grid-template-columns:822px minmax(0,1fr);gap:14px;align-items:start}
+@media (max-width:1099px){.raster{grid-template-columns:minmax(0,822px);justify-content:center}}
+body.embed .wrap{padding:0}
 .paneel{background:var(--kaart);border:1px solid var(--rand);border-radius:12px;padding:10px}
-canvas{display:block;width:100%;height:auto;image-rendering:pixelated;border-radius:6px;cursor:pointer;touch-action:manipulation}
+canvas{display:block;width:100%;max-width:800px;height:auto;border-radius:6px;cursor:pointer;touch-action:manipulation}
 svg{display:block;width:100%;height:auto;border-radius:8px}
 #zonmaan{cursor:pointer}
 .balk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
@@ -45,9 +46,10 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
         <a class="knop prim" href="https://brennyc86.github.io/bkos/" target="_blank" rel="noopener" data-t="brug">BKOS Brug openen</a>
         <a class="knop" href="https://brendan.koster.cc/boordcomputer/" target="_top" data-t="meer">Meer over de boordcomputer</a>
       </div>
-      <p class="uitleg" data-t="uitleg">Dit is een nagespeelde boordcomputer: dezelfde schermen als aan boord, maar zonder echte boot eraan. <b>Tik op de zon of de maan</b> om het dag of nacht te maken; de klok springt mee. Met de verlichting op <b>AUTO</b> gaan de lichten pas aan als het donker is. Onderin het scherm open je de andere schermen, zoals het huispaneel, IO en het weer.</p>
+
     </div>
   </div>
+  <p class="uitleg" style="max-width:1100px" data-t="uitleg">Dit is een nagespeelde boordcomputer: dezelfde schermen als aan boord, maar zonder echte boot eraan. <b>Tik op de zon of de maan</b> om het dag of nacht te maken; de klok springt mee. Met de verlichting op <b>AUTO</b> gaan de lichten pas aan als het donker is. Onderin het scherm open je de andere schermen, zoals IO en het weer. <b>Houd HAVEN of ANKER ingedrukt</b> voor het huispaneel, net als aan boord.</p>
 </div>
 <script>
 // GEGENEREERD door tools/genereer_bkos_scherm_data.py — niet met de hand wijzigen.
@@ -2349,10 +2351,10 @@ var BKS = (function () {
   var EN = /(^|[?&])lang=en\b/.test(location.search);
   var T = EN ? { titel: 'Try the onboard computer', sub: 'Tap the screen: sailing mode, lights, house panel, IO, weather and tides. The drawing shows what happens on board.',
     nacht: 'Make it night', dag: 'Make it day', brug: 'Open BKOS Brug', meer: 'More about the onboard computer', zlab: 'Lights when sailing:', z3: 'Tricolour at the masthead', zb: 'Sidelights + stern light',
-    uitleg: 'This is a simulated onboard computer: the same screens as on board, but without a real boat attached. <b>Tap the sun or the moon</b> to make it day or night; the clock jumps along. With the lights on <b>AUTO</b> they only switch on when it gets dark. The bar at the bottom of the screen opens the other screens, such as the house panel, IO and the weather.',
+    uitleg: 'This is a simulated onboard computer: the same screens as on board, but without a real boat attached. <b>Tap the sun or the moon</b> to make it day or night; the clock jumps along. With the lights on <b>AUTO</b> they only switch on when it gets dark. The bar at the bottom of the screen opens the other screens, such as IO and the weather. <b>Press and hold HARBOUR or ANCHOR</b> for the house panel, just like on board.',
     cfg: 'Settings are made on the onboard computer itself (or in BKOS Brug when signed in).', stroom: 'The current map is calculated by the onboard computer itself; not available in the demo.', ber: 'Messages to the owner are sent from the real onboard computer.', geen: 'Not available in the demo.' }
   : { nacht: 'Maak het nacht', dag: 'Maak het dag', cfg: 'Instellen doe je op de boordcomputer zelf (of in BKOS Brug als je bent ingelogd).', stroom: 'De stromingskaart rekent de boordcomputer zelf uit; in de demo niet beschikbaar.', ber: 'Berichten aan de eigenaar gaan via de echte boordcomputer.', geen: 'In de demo niet beschikbaar.' };
-  if (/(^|[?&])embed=1\b/.test(location.search)) { document.querySelector('.kop').style.display = 'none'; var mm = document.querySelector('[data-t="meer"]'); if (mm) mm.style.display = 'none'; }
+  if (/(^|[?&])embed=1\b/.test(location.search)) { document.body.classList.add('embed'); document.querySelector('.kop').style.display = 'none'; var mm = document.querySelector('[data-t="meer"]'); if (mm) mm.style.display = 'none'; }
   if (EN) { document.documentElement.lang = 'en'; document.querySelectorAll('[data-t]').forEach(function (e) { var k = e.dataset.t; if (T[k]) e.innerHTML = T[k]; }); }
   var MODI = EN ? ['HARBOUR', 'SAILING', 'MOTOR', 'ANCHOR'] : ['HAVEN', 'ZEILEN', 'MOTOR', 'ANKER'];
   var LICHT = EN ? ['OFF', 'ON', 'AUTO'] : ['UIT', 'AAN', 'AUTO'];
@@ -2374,7 +2376,7 @@ var BKS = (function () {
   var hhmm = function (t) { return ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2); };
 
   // ── nagespeelde boordcomputer ──
-  var st = { modus: 0, licht: 2, im: 3, zeil: 'driekleur', offset: 0, scherm: SC.MAIN, station: 0,
+  var st = { modus: 0, licht: 2, im: 3, huis: false, zeil: 'driekleur', offset: 0, scherm: SC.MAIN, station: 0,
     paneel: [{ naam: 'USB', lb: 'USB', ic: 7, staat: 2 }, { naam: '230V', lb: '230V', ic: 8, staat: 0 }, { naam: 'TV', lb: 'TV', ic: 9, staat: 0 },
              { naam: 'WATER', lb: 'WATER', ic: 10, staat: 0 }, { naam: 'E_DEK', lb: 'DEK', ic: 11, staat: 0 }],
     lampen: [{ nr: 1, naam: 'SALON', aan: true }, { nr: 2, naam: 'KOMBUIS', aan: false }, { nr: 3, naam: 'VOORPIEK', aan: false }],
@@ -2449,10 +2451,10 @@ var BKS = (function () {
   function stuurScherm() {
     var i = interieur(), n = nacht(), mn = maan(), vic = victron();
     BKS.zet({ t: 'ui', pal: PAL, tijd: hhmm(nuT()), wifi: 2, hot: 0, bel: 0, upd: 0, cat: 0, mod: 0, auto: 0, im: st.im, ik: i === 'rood' ? 1 : 0, iw: i === 'wit' ? 1 : 0, ir: i === 'rood' ? 1 : 0,
-      lt: lantaarns(), nav: [{ l: EN ? 'HOUSE PANEL' : 'HUISPANEEL', s: SC.HAVEN }], hf: FOTO, mg: 1, mc: 2, md: n ? 0 : 1,
+      lt: lantaarns(), nav: [], hf: FOTO, fnt: 9, mg: 1, mc: 2, md: n ? 0 : 1,
       w: { o: EN ? 'Partly cloudy' : 'Halfbewolkt', t: n ? '5.8' : '7.5', tm: '8', wr: 'ZW B4', ws: 'stoot B6', wm: '6.8m/s', nu: '1.20m', ri: 1, st: 'Vlieland', mn: mn.s, mf: mn.d / 29.53, gt: getijVolgend() },
       vic: { v: 1, a: ['12.8V', n ? '0W' : '45W', '312Wh'] } });
-    BKS.zet({ t: 'state', m: st.modus, l: st.licht, h: 0 });
+    BKS.zet({ t: 'state', m: st.modus, l: st.licht, h: st.huis && (st.modus === 0 || st.modus === 3) ? 1 : 0 });
     BKS.zet({ t: 'info', boot: 'DEMO', ver: 'demo' });
     BKS.zet({ t: 'paneel', items: st.paneel });
     BKS.zet({ t: 'lampen', hoofdAanwezig: true, hoofdAan: i !== 'uit', kleur: i === 'rood' ? 1 : 0, overrule: st.im === 1 ? 0 : st.im === 2 ? 1 : -1, items: st.lampen });
@@ -2471,6 +2473,7 @@ var BKS = (function () {
     if (a.gaNaar != null) {
       if (a.gaNaar === SC.BERICHT) { meld(T.ber); return; }
       if ([SC.MAIN, SC.IO, SC.METEO, SC.CONFIG, SC.INFO, SC.VICTRON, SC.HAVEN].indexOf(a.gaNaar) < 0) { meld(T.geen); return; }
+      if (a.gaNaar === SC.HAVEN) st.huis = true; else if (a.gaNaar === SC.MAIN) st.huis = false;
       st.scherm = a.gaNaar; meld(''); stuurScherm(); return;
     }
     if (a.cfgSectie != null) { if (a.cfgSectie) meld(T.cfg); return; }
@@ -2483,7 +2486,7 @@ var BKS = (function () {
       stuurScherm(); return;
     }
     var s = a.stuur; if (!s) return;
-    if (s.t === 'set_modus') { st.modus = s.m; meld((EN ? 'Sailing mode: ' : 'Vaarmodus: ') + MODI[s.m]); }
+    if (s.t === 'set_modus') { st.modus = s.m; if (s.m === 1 || s.m === 2) { st.huis = false; if (st.scherm === SC.HAVEN) st.scherm = SC.MAIN; } meld((EN ? 'Sailing mode: ' : 'Vaarmodus: ') + MODI[s.m]); }
     else if (s.t === 'set_licht') { st.licht = s.l; meld((EN ? 'Lights: ' : 'Verlichting: ') + LICHT[s.l] + (s.l === 2 && !nacht() ? (EN ? ' — on once it gets dark' : ' — gaat aan als het donker wordt') : '')); }
     else if (s.t === 'set_auto') meld(EN ? 'Automatic sailing mode: on the boat the computer then follows the engine and other inputs.' : 'Automatische vaarmodus: aan boord volgt de computer dan de motor en andere ingangen.');
     else if (s.t === 'paneel_toggle' || s.t === 'huispaneel_toggle') { var p = st.paneel[s.i]; if (p) { p.staat = p.staat === 2 ? 0 : 2; meld(p.lb + aanUit(p.staat)); } }
@@ -2503,7 +2506,15 @@ var BKS = (function () {
     else return;
     stuurScherm();
   }
-  BKS.init(cv, { actie: actie, opnieuw: stuurScherm });
+  var FONTS = FOTO.replace('fotos/1.jpg', 'fonts/');
+  BKS.init(cv, { actie: actie, opnieuw: stuurScherm, lettertype: function (nr) {
+    fetch(FONTS + nr + '.bin').then(function (r) { if (!r.ok) throw r.status; return r.arrayBuffer(); })
+      .then(function (b) { if (!BKS.laadBin(nr, b)) throw 'onvolledig'; stuurScherm(); })
+      .catch(function () { setTimeout(function () { BKS.fontOpnieuw(nr); }, 4000); });
+  } });
+  // scherp op ware grootte (of een veelvoud), anders vloeiend schalen i.p.v. blokkerig
+  function scherpte() { var w = cv.getBoundingClientRect().width, f = w / 800; cv.style.imageRendering = f >= 1 && Math.abs(f - Math.round(f)) < .02 ? 'pixelated' : 'auto'; }
+  if (window.ResizeObserver) new ResizeObserver(scherpte).observe(cv); scherpte();
   // dag ↔ nacht: klok 12 uur verder als het dan het andere is, anders naar het eerstvolgende moment dat het andere is (+ ruim een uur)
   function wissel() {
     var t = nuT(), wil = !isNacht(t), doel = new Date(t.getTime() + 12 * 36e5);

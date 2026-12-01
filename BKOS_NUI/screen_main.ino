@@ -12,6 +12,27 @@
 #include "bkos_net.h"
 #include "data_store.h"
 
+// Onderste helft van een cirkel (de armen van het anker). Zelfde pixels als Arduino_GFX'
+// drawEllipseHelper(x, y, r, r, 4|8) en ellipseDraw() in webapp_scherm.js — eigen versie omdat
+// die helper in GFX 1.4.9 (de niet-S3-platforms) anders heet.
+static void _halve_cirkel_onder(int x, int y, int r, uint16_t k) {
+    int32_t xt, yt, s, i, r2 = (int32_t)r * r;
+    i = -1; xt = 0; yt = r; s = (r2 << 1) + r2 * (1 - (r << 1));
+    do {
+        while (s < 0) s += r2 * ((++xt << 2) + 2);
+        tft.drawFastHLine(x + i + 1, y + yt, xt - i, k);
+        tft.drawFastHLine(x - xt, y + yt, xt - i, k);
+        i = xt; s -= (--yt) * r2 << 2;
+    } while (r2 * xt <= r2 * yt);
+    i = -1; yt = 0; xt = r; s = (r2 << 1) + r2 * (1 - (r << 1));
+    do {
+        while (s < 0) s += r2 * ((++yt << 2) + 2);
+        tft.drawFastVLine(x + xt, y + i + 1, yt - i, k);
+        tft.drawFastVLine(x - xt, y + i + 1, yt - i, k);
+        i = yt; s -= (--xt) * r2 << 2;
+    } while (r2 * yt <= r2 * xt);
+}
+
 void teken_icoon(int type, int cx, int cy, uint16_t kleur) {
     switch (type) {
         case I_HAVEN:
@@ -27,7 +48,7 @@ void teken_icoon(int type, int cx, int cy, uint16_t kleur) {
             tft.drawCircle(cx, cy-7, 2, kleur);
             tft.drawFastHLine(cx-4, cy-4, 9, kleur);
             tft.drawFastVLine(cx, cy-5, 14, kleur);
-            tft.drawEllipseHelper(cx, cy+1, 7, 7, 4 | 8, kleur);
+            _halve_cirkel_onder(cx, cy+1, 7, kleur);
             tft.fillTriangle(cx-7, cy-1, cx-9, cy+3, cx-5, cy+3, kleur);
             tft.fillTriangle(cx+7, cy-1, cx+9, cy+3, cx+5, cy+3, kleur);
             break;

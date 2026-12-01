@@ -128,6 +128,7 @@ js = r"""
 
   // WebSocket-achtig object zodat de bestaande pagina ongewijzigd werkt.
   function BleSocket(dev){
+    window.BKOS_VIA_INTERNET=false;
     var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null;
     var rx=null, txc=null, buf=[], schrijfKetting=Promise.resolve(), dec=new TextDecoder('utf-8');
     function sluit(){ if(s.readyState===3) return; s.readyState=3; if(s.onclose) s.onclose({}); }
@@ -162,6 +163,7 @@ js = r"""
   // Via internet: echte WebSocket naar de relay, die de berichten met de boordcomputer uitwisselt.
   // Zelfde gedrag als een WebSocket naar de boordcomputer zelf; relay-statusberichten worden hier afgevangen.
   function RelaySocket(boot){
+    window.BKOS_VIA_INTERNET=true;   // webapp: geen pincode, geen BERICHT (ingelogd met Google)
     var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null;
     var w=null, dicht=false, geopend=false, gegevens=false;
     s.send=function(t){ if(w&&w.readyState===1) w.send(t); };

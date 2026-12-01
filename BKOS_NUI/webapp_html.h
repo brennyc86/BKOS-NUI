@@ -329,7 +329,7 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
       <div id="pubInfo">—</div>
     </section>
 
-    <section>
+    <section id="berichtSectie">
       <h2 id="berichtKop" onclick="berichtToggle()" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;">
         <span data-i18n="kopBericht">Berichten</span>
         <span id="berichtChevron">&#9660;</span>
@@ -698,7 +698,8 @@ function connect(){
   ws.onopen = function(){
     wsLaatste = Date.now();
     setConn(true);
-    var saved = localStorage.getItem(PIN_KEY);
+    bkosGeland = false;   // na (her)verbinden opnieuw landen op het scherm van de boordcomputer
+    var saved = viaInternet() ? null : localStorage.getItem(PIN_KEY);   // BKOS Brug: Google-account, nooit een pincode
     if (saved && !unlocked) { pendingPin = saved; autoPinSilent = true; send({t:'auth', pin:saved}); }
     if (bkosAan && bkosScherm === 5) send({t:'info_scherm'});   // INFO stond al open vóór de verbinding er was
     if (bkosAan && bkosScherm === 2) send({t:'meteo_scherm'});
@@ -740,6 +741,7 @@ function berichtToggle(){ berichtSetOpen(!berichtOpen); }
 function setLock(on, niv){
   unlocked = on;
   niveau = on ? (niv || 0) : 0;
+  if (!on) bkosGeland = false;   // volgende inlog (pincode) landt weer op het scherm van de boordcomputer
   _hdrSubRender();
   var b = document.getElementById('lockBtn');
   b.className = 'lock' + (on ? ' open' : '');
@@ -749,6 +751,8 @@ function setLock(on, niv){
   // te melden, dus mag ingeklapt — uitgelogd blijft het vanzelf open (de
   // enige publieke functie op deze pagina).
   berichtSetOpen(!on);
+  // Bericht aan de eigenaar is voor wie (nog) niet ingelogd is en bij de boot staat; via internet nooit
+  document.getElementById('berichtSectie').style.display = viaInternet() ? 'none' : '';
   // INFO is altijd zichtbaar (ook uitgelogd). Een gastcode (niveau 1-3) mag
   // HUIS+BOOT; IO/FOTOS/INSTELLINGEN blijven voorbehouden aan de eigenaar
   // (niveau 4). Server dwingt dit sowieso zelf af; dit is puur zodat iemand
@@ -779,7 +783,9 @@ function setLock(on, niv){
   bkosWebStaat();
   if (bkosAan) {
     // Net ingelogd en synchroon: meteen naar het scherm waar de boordcomputer op staat
-    if (bkosSyncEff() && bkosBoardScherm >= 0) bkosToon(bkosBoardScherm); else bkosToon(bkosScherm);
+    // Net ingelogd: altijd landen op het scherm waar de boordcomputer zelf op staat (ook bij asynchroon)
+    if (on && !bkosGeland && bkosBoardScherm >= 0 && niveau >= NIVEAU_GAST) bkosLand();
+    else if (bkosSyncEff() && bkosBoardScherm >= 0) bkosToon(bkosBoardScherm); else bkosToon(bkosScherm);
   }
   if (bkosScherm === 5) send({t:'info_scherm'});   // wat je op INFO mag zien hangt af van je niveau
 }
@@ -838,6 +844,7 @@ function setSubTab(naam){
 // Klik op het hangslot: ontgrendeld → uitloggen (opgeslagen pin vergeten),
 // vergrendeld → pincode vragen.
 function lockClick(){
+  if (viaInternet()) { openPin(); return; }   // uitloggen kan hier niet: de toegang hoort bij je Google-account
   if (unlocked) { localStorage.removeItem(PIN_KEY); setLock(false, 0); }
   else openPin();
 }
@@ -864,6 +871,7 @@ function handleMsg(msg){
       break;
     case 'scherm':
       bkosBoardScherm = msg.s;
+      if (bkosAan && !bkosGeland && unlocked && niveau >= NIVEAU_GAST) { bkosLand(); break; }   // inlog kwam vóór het scherm binnen
       if (bkosAan && bkosSyncEff()) {
         // FOTO'S & BESTANDEN is op de boordcomputer een eigen scherm (21); in de app blijft het een CONFIG-onderdeel
         if (msg.s === 21 && bkosScherm === 3 && BKS.S.cfgSectie === 'fotos') break;
@@ -940,6 +948,8 @@ function send(obj){
   if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
 }
 
+// BKOS Brug (internet): ingelogd via het Google-account; een pincode is daar nooit nodig of mogelijk.
+function viaInternet(){ return !!window.BKOS_VIA_INTERNET; }
 function needAuth(){
   if (!unlocked){ openPin(); return true; }
   return false;
@@ -956,6 +966,7 @@ function lampToggle(nr){ if (needAuth()) return; send({t:'lamp_toggle', nr:nr});
 function lampAlles(aan){ if (needAuth()) return; send({t:'lamp_alles', aan:(aan?1:0)}); }
 
 function openPin(){
+  if (viaInternet()) { volToast(connected ? 'Je bent via internet ingelogd met je Google-account; een pincode is niet nodig.' : 'Even geduld, de verbinding wordt opgebouwd.'); return; }
   document.getElementById('pinErr').textContent = '';
   document.getElementById('pinInput').value = '';
   document.getElementById('overlay').classList.remove('hidden');
@@ -2367,7 +2378,17 @@ function _bkLs(k,d){ try{ var v=localStorage.getItem(k); return v===null?d:v; }c
 function _bkLsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
 var bkosAan = _bkLs('bkos_weergave','klassiek') === 'bkos' && typeof BKS !== 'undefined';
 var bkosSync = _bkLs('bkos_sync','1') !== '0';
-var bkosScherm = 5, bkosBoardScherm = -1, bkosTekenOpen = false;
+var bkosScherm = 5, bkosBoardScherm = -1, bkosTekenOpen = false, bkosGeland = false;
+// Eenmalig na het inloggen: naar het scherm van de boordcomputer. BERICHT is voor wie niet ingelogd is → dan het paneel.
+function bkosLand(){
+  if (!bkosAan || typeof BKS === 'undefined' || bkosBoardScherm < 0) return;
+  bkosGeland = true;
+  var s = bkosBoardScherm;
+  if (s === 16) s = (stateData && stateData.h) ? 20 : 0;
+  if (s === 6) { BKS.S.cfgSectie = 'backup'; s = 3; }
+  if (s === 21) { BKS.S.cfgSectie = 'fotos'; s = 3; }
+  bkosToon(s);
+}
 function bkosInfoVoor(s){
   var d = BK_SCHERMEN[s];
   if (d) return d;

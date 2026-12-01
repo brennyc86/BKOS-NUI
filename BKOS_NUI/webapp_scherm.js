@@ -574,7 +574,9 @@ var BKS = (function () {
     var y = NAV_Y, cy = y + NAV_H / 2;
     nbFill(0, y, W, NAV_H, C_NAVBAR, 165); hl(0, y, W, C_SURFACE2);
     navMidden = ((S.ui && S.ui.nav) ? S.ui.nav : []).slice();
-    if (!navMidden.some(function (it) { return it.s === SC.BERICHT; })) navMidden.unshift({ l: 'BERICHT', s: SC.BERICHT });
+    // BERICHT (aan de eigenaar) is voor wie niet ingelogd is; ingelogd (pincode of BKOS Brug) niet in de balk
+    if ((S.web || {}).ing) navMidden = navMidden.filter(function (it) { return it.s !== SC.BERICHT; });
+    else if (!navMidden.some(function (it) { return it.s === SC.BERICHT; })) navMidden.unshift({ l: 'BERICHT', s: SC.BERICHT });
     function sysKnop(x, act, scherm, uit) {
       if (act) nbFillActief(x + 1, y + 1, NB_SQ - 2, NAV_H - 2, C_SURFACE2); else nbFill(x + 1, y + 1, NB_SQ - 2, NAV_H - 2, uit ? C_NAVBAR : C_SURFACE);
       if (act) { hl(x + 4, y, NB_SQ - 8, C_CYAN); hl(x + 4, y + 1, NB_SQ - 8, C_CYAN); }

@@ -250,46 +250,83 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
   function tekenBoot() {
     var lt = lantaarns(), i = interieur(), p = {}, n = nacht(); st.paneel.forEach(function (x) { p[x.lb] = x.staat === 2; });
     var lamp = {}; st.lampen.forEach(function (x) { lamp[x.naam] = x.aan; });
-    var kl = i === 'rood' ? '#ff5a4a' : '#fff6d0', binnenAan = i !== 'uit';
-    var licht = function (x, y, r, k) { return '<circle cx="' + x + '" cy="' + y + '" r="' + (r * 3.2) + '" fill="' + k + '" opacity=".28" filter="url(#gl)"/><circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + k + '"/>'; };
-    var uitL = function (x, y, r) { return '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="#3a4658" stroke="#59687c" stroke-width="1"/>'; };
-    var lucht = n ? '#0a1228' : '#7fb6e6', zee = n ? '#0b2238' : '#2f6f9e', romp = n ? '#c9d3df' : '#f3f6fa', lijn = '#1d2a3c';
-    var o = '<defs><filter id="gl" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="6"/></filter><clipPath id="kajuit"><path d="M150 214 H430 L414 262 H170 Z"/></clipPath></defs>';
-    o += '<rect width="600" height="360" fill="' + lucht + '"/>';
-    if (n) for (var s = 0; s < 26; s++) o += '<circle cx="' + ((s * 97) % 600) + '" cy="' + ((s * 53) % 150 + 8) + '" r="' + (s % 3 ? 1 : 1.6) + '" fill="#fff" opacity=".8"/>';
-    o += '<g id="zonmaan" role="button" tabindex="0" aria-label="' + (n ? (EN ? 'Make it day' : 'Maak het dag') : (EN ? 'Make it night' : 'Maak het nacht')) + '"><title>' + (EN ? 'Tap: day/night' : 'Tik: dag/nacht') + '</title>'
-      + '<circle cx="520" cy="52" r="34" fill="transparent"/>' + (n ? '<circle cx="520" cy="52" r="20" fill="#e6ecf8"/><circle cx="530" cy="45" r="18" fill="' + lucht + '"/>' : '<circle cx="520" cy="52" r="22" fill="#ffe27a"/>') + '</g>';
+    var kl = i === 'rood' ? '#ff4b3a' : '#fff3c4', binnenAan = i !== 'uit', lijn = n ? '#0d1626' : '#1d2a3c';
+    var refl = [];   // lichtreflecties op het water ('s nachts)
+    var licht = function (x, y, r, k, sterk) { if (n) refl.push([x, k]); return '<circle cx="' + x + '" cy="' + y + '" r="' + (r * (n ? 4.2 : 2.6)) + '" fill="' + k + '" opacity="' + (n ? .45 : .3) + '" filter="url(#gl)"/>' + (sterk && n ? '<circle cx="' + x + '" cy="' + y + '" r="' + (r * 9) + '" fill="' + k + '" opacity=".12" filter="url(#gl2)"/>' : '') + '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + k + '"/>'; };
+    var uitL = function (x, y, r) { return '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="#4a5568" stroke="#2a3342" stroke-width="1"/>'; };
+    var o = '<defs>'
+      + '<linearGradient id="lucht" x1="0" y1="0" x2="0" y2="1">' + (n ? '<stop offset="0" stop-color="#050b1c"/><stop offset=".7" stop-color="#11204a"/><stop offset="1" stop-color="#1c2d5c"/>' : '<stop offset="0" stop-color="#5d9fd8"/><stop offset=".75" stop-color="#a9d2f0"/><stop offset="1" stop-color="#dcecf6"/>') + '</linearGradient>'
+      + '<linearGradient id="zee" x1="0" y1="0" x2="0" y2="1">' + (n ? '<stop offset="0" stop-color="#0f2342"/><stop offset="1" stop-color="#040b18"/>' : '<stop offset="0" stop-color="#3a86b8"/><stop offset="1" stop-color="#174a72"/>') + '</linearGradient>'
+      + '<linearGradient id="romp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + (n ? '#c4ccd8' : '#ffffff') + '"/><stop offset="1" stop-color="' + (n ? '#7d8796' : '#cfd8e3') + '"/></linearGradient>'
+      + '<linearGradient id="zeil" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="' + (n ? '#aeb6c4' : '#e9ecef') + '"/><stop offset="1" stop-color="' + (n ? '#d6dbe4' : '#ffffff') + '"/></linearGradient>'
+      + '<linearGradient id="hout" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9a6a3e"/><stop offset="1" stop-color="#6b4527"/></linearGradient>'
+      + '<radialGradient id="zongloed"><stop offset="0" stop-color="#fff2a8" stop-opacity=".9"/><stop offset="1" stop-color="#fff2a8" stop-opacity="0"/></radialGradient>'
+      + '<filter id="gl" x="-2" y="-2" width="5" height="5"><feGaussianBlur stdDeviation="4"/></filter><filter id="gl2" x="-2" y="-2" width="5" height="5"><feGaussianBlur stdDeviation="12"/></filter>'
+      + '<filter id="vaag" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="3 8"/></filter>'
+      + '<clipPath id="rompclip"><path d="M80 200 C220 210 420 208 530 188 C512 222 494 248 470 262 L130 264 C106 256 90 236 84 218 Z"/></clipPath>'
+      + '<clipPath id="kajuit"><rect x="168" y="207" width="276" height="50" rx="10"/></clipPath>'
+      + '</defs>';
+    o += '<rect width="600" height="360" fill="url(#lucht)"/>';
+    if (n) for (var s = 0; s < 40; s++) o += '<circle cx="' + ((s * 97 + 13) % 600) + '" cy="' + ((s * 53) % 200 + 6) + '" r="' + (s % 4 ? .9 : 1.5) + '" fill="#fff" opacity="' + (.45 + (s % 5) * .1) + '"/>';
+    else o += '<g fill="#fff" opacity=".85"><ellipse cx="120" cy="70" rx="38" ry="11"/><ellipse cx="148" cy="62" rx="26" ry="12"/><ellipse cx="430" cy="110" rx="30" ry="8"/><ellipse cx="452" cy="104" rx="20" ry="9"/></g>';
+    o += '<g id="zonmaan" role="button" tabindex="0" aria-label="' + (n ? (EN ? 'Make it day' : 'Maak het dag') : (EN ? 'Make it night' : 'Maak het nacht')) + '"><title>' + (EN ? 'Tap: day/night' : 'Tik: dag/nacht') + '</title><circle cx="520" cy="56" r="40" fill="transparent"/>'
+      + (n ? '<circle cx="520" cy="56" r="34" fill="#cfd9ff" opacity=".12" filter="url(#gl)"/><circle cx="520" cy="56" r="20" fill="#eef2fb"/><circle cx="530" cy="49" r="18" fill="#0a1530"/>'
+           : '<circle cx="520" cy="56" r="44" fill="url(#zongloed)"/><circle cx="520" cy="56" r="22" fill="#ffd84a"/><circle cx="520" cy="56" r="22" fill="none" stroke="#ffef9a" stroke-width="2"/>') + '</g>';
     o += '<text x="14" y="26" fill="' + (n ? '#cfe0ff' : '#0b2238') + '" font-size="16" font-family="ui-monospace,monospace">' + hhmm(nuT()) + '</text>';
-    if (st.modus === 0) o += '<rect x="0" y="250" width="70" height="110" fill="#5b6470"/><rect x="0" y="246" width="70" height="6" fill="#7b8592"/><rect x="40" y="232" width="12" height="16" rx="2" fill="#2b3340"/><rect x="36" y="228" width="20" height="6" rx="2" fill="#2b3340"/><path d="M50 236 Q90 250 124 236" stroke="#d9c39a" stroke-width="2.5" fill="none"/>';
-    o += '<rect y="262" width="600" height="98" fill="' + zee + '"/><path d="M0 266 q15 -6 30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0" stroke="#ffffff" stroke-opacity=".35" fill="none"/>';
-    if (st.modus === 3) o += '<path d="M470 246 L520 340" stroke="#9aa6b6" stroke-width="2" stroke-dasharray="4 3"/><g transform="translate(520 340)" stroke="#9aa6b6" stroke-width="2.5" fill="none"><path d="M0 -12 V8"/><path d="M-8 2 Q0 12 8 2"/></g>';
-    if (st.modus === 2) for (var b = 0; b < 5; b++) o += '<circle class="anim" cx="' + (112 - b * 4) + '" cy="' + (270 + (b % 2) * 6) + '" r="' + (3 + b % 3) + '" fill="#fff" opacity=".7" style="animation:bel 1.2s ' + (b * .22) + 's infinite linear"/>';
-    o += '<path d="M300 40 V214" stroke="' + lijn + '" stroke-width="4"/>';
-    if (st.modus === 1) o += '<path d="M296 52 V206 L176 206 Z" fill="#fbfbf7" stroke="' + lijn + '" stroke-width="1.5"/><path d="M304 64 V204 L398 204 Z" fill="#fbfbf7" stroke="' + lijn + '" stroke-width="1.5"/>';
-    else o += '<path d="M296 206 H186" stroke="' + lijn + '" stroke-width="5"/>';
-    o += '<path d="M96 214 H498 Q480 262 430 268 H150 Q112 262 96 214 Z" fill="' + romp + '" stroke="' + lijn + '" stroke-width="2"/>';
-    o += '<path d="M190 214 V184 Q192 176 202 176 H372 Q384 176 388 186 L396 214" fill="' + romp + '" stroke="' + lijn + '" stroke-width="2"/>';
-    // kajuit van binnen: hoofdverlichting kleurt de ruimte, de losse lampgroepen geven elk een eigen lichtpunt
-    o += '<path d="M150 214 H430 L414 262 H170 Z" fill="#1b2433" stroke="' + lijn + '" stroke-width="2"/>';
-    o += '<g clip-path="url(#kajuit)">' + (binnenAan ? '<rect x="150" y="214" width="280" height="48" fill="' + kl + '" opacity="' + (i === 'rood' ? .3 : .38) + '"/>' : '') + '<rect x="150" y="256" width="280" height="6" fill="#6b4a2f"/>';
-    var lampPunt = function (x, aan) { return aan ? licht(x, 220, 3.5, kl) : uitL(x, 220, 3); };
-    o += lampPunt(290, binnenAan && lamp.SALON) + lampPunt(390, binnenAan && lamp.KOMBUIS) + lampPunt(190, binnenAan && lamp.VOORPIEK);
-    o += '<rect x="180" y="226" width="40" height="24" rx="2" fill="#0a0f18" stroke="#56657a"/>' + (p.TV ? '<rect x="183" y="229" width="34" height="18" fill="#3a8ee6"/><path d="M188 243 l8 -8 l6 5 l6 -7 l7 10 z" fill="#bfe3ff"/>' : '');
-    o += '<path d="M340 226 h12 v6" stroke="#b7c2d0" stroke-width="3" fill="none"/><rect x="334" y="246" width="34" height="8" rx="2" fill="#8d9aab"/>';
-    if (p.WATER) for (var w = 0; w < 3; w++) o += '<circle class="anim" cx="352" cy="234" r="2" fill="#7cc8ff" style="animation:druppel .9s ' + (w * .3) + 's infinite linear"/>';
-    o += '<rect x="246" y="236" width="12" height="20" rx="2" fill="#111" stroke="#56657a"/>' + (p.USB ? '<rect class="anim" x="249" y="240" width="6" height="10" fill="#3fd07c" style="animation:laad 1.4s infinite"/>' : '');
-    o += '<path d="M392 254 V238 Q392 232 398 232 H410 Q416 232 416 238 V254 Z" fill="#c7cfda" stroke="#56657a"/><rect x="398" y="252" width="16" height="3" fill="' + (p['230V'] ? '#ff9b3d' : '#56657a') + '"/>';
-    if (p['230V']) for (var k = 0; k < 3; k++) o += '<circle class="anim" cx="' + (400 + k * 5) + '" cy="228" r="3" fill="#fff" opacity=".7" style="animation:stoom 1.6s ' + (k * .4) + 's infinite"/>';
+    // horizon: eilandje in de verte
+    o += '<path d="M0 252 Q40 240 90 246 T180 248 L180 258 L0 258 Z" fill="' + (n ? '#0b1630' : '#6f9a7a') + '" opacity=".8"/>';
+    if (st.modus === 0) o += '<rect x="0" y="236" width="62" height="124" fill="' + (n ? '#2a313c' : '#7b8592') + '"/><rect x="0" y="232" width="62" height="6" fill="' + (n ? '#3a4350' : '#9aa4b0') + '"/><path d="M30 232 v-12 h10 v12" fill="#2b3340"/><rect x="27" y="216" width="16" height="6" rx="2" fill="#2b3340"/><path d="M38 222 Q66 236 90 204" stroke="#d9c39a" stroke-width="2.2" fill="none"/>';
+    // verstaging + mast
+    o += '<path d="M300 30 L526 190 M300 30 L86 198 M286 96 L300 30 L314 96 M286 96 L294 172 M314 96 L306 172" stroke="' + (n ? '#56637a' : '#4a5566') + '" stroke-width="1" fill="none"/>';
+    o += '<rect x="297" y="28" width="6" height="146" rx="2" fill="' + (n ? '#8792a6' : '#c3cad4') + '" stroke="' + lijn + '" stroke-width="1"/><path d="M284 96 H316" stroke="' + lijn + '" stroke-width="2"/>';
+    if (st.modus === 1) {
+      o += '<path d="M296 40 Q240 104 168 156 L296 160 Z" fill="url(#zeil)" stroke="' + lijn + '" stroke-width="1.2"/><path d="M296 70 L214 128 M296 100 L192 142" stroke="' + lijn + '" stroke-opacity=".18" stroke-width="1"/>';
+      o += '<path d="M304 44 L510 186 Q440 182 372 178 Q350 110 304 44 Z" fill="url(#zeil)" stroke="' + lijn + '" stroke-width="1.2"/>';
+    } else o += '<rect x="170" y="156" width="128" height="9" rx="4" fill="' + (n ? '#3c4a66' : '#2f4a7a') + '"/>';
+    o += '<path d="M168 162 H300" stroke="' + lijn + '" stroke-width="3"/>';
+    // opbouw met ramen (die gloeien als het binnenlicht aan is)
+    o += '<path d="M196 204 L212 178 Q216 172 226 172 H382 Q392 172 398 178 L418 204 Z" fill="url(#romp)" stroke="' + lijn + '" stroke-width="1.6"/>';
+    [[232, 252], [272, 292], [322, 342], [362, 384]].forEach(function (w) { o += '<rect x="' + w[0] + '" y="182" width="' + (w[1] - w[0]) + '" height="9" rx="4.5" fill="' + (binnenAan ? kl : (n ? '#1a2538' : '#3b5f80')) + '" opacity="' + (binnenAan ? .92 : 1) + '" stroke="' + lijn + '" stroke-width="1"/>'; if (binnenAan && n) o += '<rect x="' + (w[0] - 6) + '" y="176" width="' + (w[1] - w[0] + 12) + '" height="21" rx="10" fill="' + kl + '" opacity=".25" filter="url(#gl)"/>'; });
+    // romp
+    o += '<path d="M80 200 C220 210 420 208 530 188 C512 222 494 248 470 262 L130 264 C106 256 90 236 84 218 Z" fill="url(#romp)" stroke="' + lijn + '" stroke-width="2"/>';
+    o += '<g clip-path="url(#rompclip)"><path d="M70 246 C200 252 420 250 540 230 L540 240 C420 260 200 262 70 256 Z" fill="' + (n ? '#18243f' : '#1f3d6e') + '"/></g>';
+    o += '<path d="M84 206 C220 216 420 214 528 194" stroke="' + (n ? '#3a5a8c' : '#2f6fb2') + '" stroke-width="2.4" fill="none"/>';
+    o += '<path d="M86 198 L88 186 M86 186 H112" stroke="' + lijn + '" stroke-width="1.6" fill="none"/><path d="M526 190 L512 180 H496" stroke="' + lijn + '" stroke-width="1.6" fill="none"/>';
+    // doorkijk in de kajuit
+    o += '<rect x="168" y="207" width="276" height="50" rx="10" fill="' + (n ? '#151d2b' : '#26303f') + '" stroke="' + lijn + '" stroke-width="2"/>';
+    o += '<g clip-path="url(#kajuit)">' + (binnenAan ? '<rect x="168" y="207" width="276" height="50" fill="' + kl + '" opacity="' + (i === 'rood' ? .26 : .34) + '"/>' : '');
+    o += '<rect x="168" y="249" width="276" height="8" fill="url(#hout)"/><path d="M236 207 V249 M392 207 V249" stroke="#0d1420" stroke-width="3" opacity=".7"/>';
+    var lampPunt = function (x, aan) { return '<rect x="' + (x - 5) + '" y="207" width="10" height="3" fill="#8b95a5"/>' + (aan ? '<path d="M' + x + ' 210 L' + (x - 26) + ' 249 H' + (x + 26) + ' Z" fill="' + kl + '" opacity=".22"/>' + '<circle cx="' + x + '" cy="212" r="7" fill="' + kl + '" opacity=".5" filter="url(#gl)"/><circle cx="' + x + '" cy="212" r="3.2" fill="' + kl + '"/>' : uitL(x, 212, 2.6)); };
+    o += lampPunt(202, binnenAan && lamp.KOMBUIS) + lampPunt(314, binnenAan && lamp.SALON) + lampPunt(418, binnenAan && lamp.VOORPIEK);
+    // kombuis: aanrecht, kraan (water) en waterkoker (230V)
+    o += '<rect x="176" y="234" width="56" height="15" fill="#c9ced6"/><rect x="176" y="232" width="56" height="3" fill="#8d97a6"/><path d="M190 222 h10 v6" stroke="#aeb7c4" stroke-width="2.6" fill="none"/>';
+    if (p.WATER) for (var w = 0; w < 3; w++) o += '<circle class="anim" cx="200" cy="229" r="1.7" fill="#7cc8ff" style="animation:druppel .9s ' + (w * .3) + 's infinite linear"/>';
+    o += '<path d="M212 232 V221 Q212 217 216 217 H224 Q228 217 228 221 V232 Z" fill="#dfe4ea" stroke="#56657a"/><rect x="215" y="229" width="10" height="2" fill="' + (p['230V'] ? '#ff9b3d' : '#56657a') + '"/>';
+    if (p['230V']) for (var k = 0; k < 3; k++) o += '<circle class="anim" cx="' + (216 + k * 4) + '" cy="214" r="2.6" fill="#fff" opacity=".7" style="animation:stoom 1.6s ' + (k * .4) + 's infinite"/>';
+    // salon: bank, tafel met telefoon (USB), tv
+    o += '<rect x="246" y="236" width="40" height="13" rx="3" fill="#3f5f8f"/><rect x="246" y="228" width="8" height="21" rx="3" fill="#3f5f8f"/><rect x="292" y="232" width="34" height="4" fill="url(#hout)"/><rect x="306" y="236" width="5" height="13" fill="#6b4527"/>';
+    o += '<rect x="298" y="226" width="7" height="6" rx="1" fill="#111" stroke="#56657a" stroke-width=".8"/>' + (p.USB ? '<rect class="anim" x="299.5" y="227.5" width="4" height="3" fill="#3fd07c" style="animation:laad 1.4s infinite"/>' : '');
+    o += '<rect x="340" y="216" width="38" height="24" rx="2" fill="#0a0f18" stroke="#56657a"/>' + (p.TV ? '<rect x="343" y="219" width="32" height="18" fill="#3a8ee6"/><path d="M347 233 l8 -8 l6 5 l6 -7 l7 10 z" fill="#bfe3ff"/>' : '');
+    // voorpiek: kooi
+    o += '<path d="M396 249 V236 H440 V249" fill="#3f5f8f"/><rect x="400" y="232" width="34" height="5" rx="2" fill="#e8e2d4"/>';
     o += '</g>';
-    [230, 290, 350].forEach(function (x) { o += '<circle cx="' + x + '" cy="196" r="8" fill="' + (binnenAan ? kl : (n ? '#26344a' : '#9cc4e8')) + '" opacity="' + (binnenAan ? .9 : 1) + '" stroke="' + lijn + '" stroke-width="2"/>'; });
     // buitenlichten
-    if (lt[2] === 3) o += licht(300, 38, 5, '#ffffff') + '<path d="M300 38 l-9 -6" stroke="#ff4a3d" stroke-width="3"/><path d="M300 38 l9 -6" stroke="#3fd07c" stroke-width="3"/>';
-    else o += lt[0] === 3 ? licht(300, 38, 5, '#ffffff') : uitL(300, 38, 4);
-    o += lt[1] === 3 ? licht(300, 120, 4.5, '#ffffff') : uitL(300, 120, 3.5);
-    o += lt[4] === 3 ? licht(484, 222, 4, '#ff4a3d') + licht(470, 222, 4, '#3fd07c') : uitL(484, 222, 3) + uitL(470, 222, 3);
-    o += lt[3] === 3 ? licht(102, 214, 4, '#ffffff') : uitL(102, 214, 3);
-    if (p.DEK) o += '<path d="M300 150 L230 214 H370 Z" fill="#fff6d0" opacity="' + (n ? .35 : .18) + '"/>' + licht(300, 150, 3.5, '#fff6d0');
-    else o += uitL(300, 150, 3);
+    if (lt[2] === 3) o += licht(300, 26, 3.8, '#ffffff', true) + '<path d="M300 26 l-8 -4" stroke="#ff4a3d" stroke-width="2.6"/><path d="M300 26 l8 -4" stroke="#3fd07c" stroke-width="2.6"/>';
+    else o += lt[0] === 3 ? licht(300, 26, 4, '#ffffff', true) : uitL(300, 26, 3.2);
+    o += lt[1] === 3 ? licht(304, 118, 3.6, '#ffffff', true) : uitL(304, 118, 2.8);
+    o += lt[4] === 3 ? licht(506, 192, 3.4, '#3fd07c') + licht(516, 190, 3.4, '#ff4a3d') : uitL(506, 192, 2.6) + uitL(516, 190, 2.6);
+    o += lt[3] === 3 ? licht(90, 192, 3.4, '#ffffff') : uitL(90, 192, 2.6);
+    if (p.DEK) o += '<path d="M305 98 L232 202 H392 Z" fill="#fff6d0" opacity="' + (n ? .3 : .14) + '"/>' + licht(305, 98, 3, '#fff6d0');
+    else o += uitL(305, 98, 2.4);
+    // zee (over de onderkant van de romp), golfjes, reflecties
+    o += '<rect y="258" width="600" height="102" fill="url(#zee)" opacity=".97"/>';
+    o += '<path d="M120 264 C220 270 400 270 480 262" stroke="' + (n ? '#1d3558' : '#9fd0ee') + '" stroke-width="3" fill="none" opacity=".6"/>';
+    for (var g = 0; g < 7; g++) o += '<path d="M' + ((g * 113) % 560) + ' ' + (280 + g * 11) + ' q12 -4 24 0 t24 0" stroke="#fff" stroke-opacity="' + (n ? .1 : .3) + '" fill="none"/>';
+    refl.forEach(function (r) { o += '<ellipse cx="' + r[0] + '" cy="300" rx="5" ry="34" fill="' + r[1] + '" opacity=".35" filter="url(#vaag)"/>'; });
+    if (binnenAan && n) o += '<ellipse cx="308" cy="290" rx="90" ry="10" fill="' + kl + '" opacity=".12" filter="url(#vaag)"/>';
+    if (st.modus === 3) o += '<path d="M524 194 Q540 240 556 300 L570 340" stroke="#9aa6b6" stroke-width="2" stroke-dasharray="3 3" fill="none"/><g transform="translate(570 340)" stroke="#9aa6b6" stroke-width="2.5" fill="none"><path d="M0 -12 V8"/><path d="M-8 2 Q0 12 8 2"/></g>';
+    if (st.modus === 2) for (var b = 0; b < 6; b++) o += '<circle class="anim" cx="' + (118 - b * 5) + '" cy="' + (266 + (b % 2) * 5) + '" r="' + (2.5 + b % 3) + '" fill="#fff" opacity=".7" style="animation:bel 1.2s ' + (b * .2) + 's infinite linear"/>';
+    if (st.modus === 1 || st.modus === 2) o += '<path d="M470 262 q30 4 70 -2 M130 266 q-40 6 -100 2" stroke="#fff" stroke-opacity=".5" stroke-width="1.5" fill="none"/>';
     svg.innerHTML = o;
   }
   stuurScherm();

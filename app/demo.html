@@ -61,7 +61,7 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
 
     </div>
   </div>
-  <p class="uitleg" style="max-width:1100px" data-t="uitleg">Dit is een nagespeelde boordcomputer: dezelfde schermen als aan boord, maar zonder echte boot eraan. <b>Tik op de zon of de maan</b> om het dag of nacht te maken; de klok springt mee. Met de verlichting op <b>AUTO</b> gaan de lichten pas aan als het donker is. Onderin het scherm open je de andere schermen, zoals IO en het weer. <b>Houd HAVEN of ANKER ingedrukt</b> voor het huispaneel, net als aan boord.</p>
+  <p class="uitleg" style="max-width:1100px" data-t="uitleg">Dit is een nagespeelde boordcomputer: dezelfde schermen als aan boord, maar zonder echte boot eraan. <b>Tik op de zon of de maan</b> om het dag of nacht te maken; de klok springt mee. Met de verlichting op <b>AUTO</b> gaan de lichten pas aan als het donker is. Onderin het scherm open je de andere schermen, zoals IO en het weer. Je begint in het <b>huispaneel</b>, want daar ben je in de haven; met <b>&lt; TERUG</b> ga je naar het hoofdscherm, en daar open je het huispaneel weer door HAVEN of ANKER ingedrukt te houden.</p>
 </div>
 <script>
 // GEGENEREERD door tools/genereer_bkos_scherm_data.py — niet met de hand wijzigen.
@@ -2369,7 +2369,7 @@ var BKS = (function () {
   var EN = /(^|[?&])lang=en\b/.test(location.search);
   var T = EN ? { titel: 'Try the onboard computer', sub: 'Tap the screen: sailing mode, lights, house panel, IO, weather and tides. The drawing shows what happens on board.',
     nacht: 'Make it night', dag: 'Make it day', brug: 'Open BKOS Brug', meer: 'More about the onboard computer', 
-    uitleg: 'This is a simulated onboard computer: the same screens as on board, but without a real boat attached. <b>Tap the sun or the moon</b> to make it day or night; the clock jumps along. With the lights on <b>AUTO</b> they only switch on when it gets dark. The bar at the bottom of the screen opens the other screens, such as IO and the weather. <b>Press and hold HARBOUR or ANCHOR</b> for the house panel, just like on board.',
+    uitleg: 'This is a simulated onboard computer: the same screens as on board, but without a real boat attached. <b>Tap the sun or the moon</b> to make it day or night; the clock jumps along. With the lights on <b>AUTO</b> they only switch on when it gets dark. The bar at the bottom of the screen opens the other screens, such as IO and the weather. You start in the <b>house panel</b>, because that is where you are in the harbour; <b>&lt; TERUG</b> takes you to the main screen, where you open the house panel again by pressing and holding HARBOUR or ANCHOR.',
     cfg: 'Settings are made on the onboard computer itself (or in BKOS Brug when signed in).',
     netwerk: 'NETWORK: several onboard computers pair wirelessly. Put a control panel at the helm, in the cabin and in the forepeak — they all show and control the same boat, while one computer (the master) drives the IO.',
     apps: 'APPS: install loose Lua apps from the app store — games, a clock, tools — and make the onboard computer your own. Tap the clock to open it.',
@@ -2400,7 +2400,7 @@ var BKS = (function () {
   var hhmm = function (t) { return ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2); };
 
   // ── nagespeelde boordcomputer ──
-  var st = { modus: 0, licht: 2, im: 3, huis: false, cfg: 0, tel: [], telTot: 0, nwTab: 1, app: '', offset: 0, scherm: SC.MAIN, station: 0,
+  var st = { modus: 0, licht: 2, im: 3, huis: true, cfg: 0, tel: [], telTot: 0, nwTab: 1, app: '', offset: 0, scherm: SC.HAVEN, station: 0,
     paneel: [{ naam: 'USB', lb: 'USB', ic: 7, staat: 2 }, { naam: '230V', lb: '230V', ic: 8, staat: 0 }, { naam: 'TV', lb: 'TV', ic: 9, staat: 0 },
              { naam: 'WATER', lb: 'WATER', ic: 10, staat: 0 }, { naam: 'E_DEK', lb: 'DEK', ic: 11, staat: 0 }],
     lampen: [{ nr: 1, naam: 'SALON', aan: true }, { nr: 2, naam: 'KOMBUIS', aan: false }, { nr: 3, naam: 'VOORPIEK', aan: false }],

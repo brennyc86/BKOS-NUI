@@ -53,17 +53,25 @@ void teken_icoon(int type, int cx, int cy, uint16_t kleur) {
             tft.fillTriangle(cx+7, cy-1, cx+9, cy+3, cx+5, cy+3, kleur);
             break;
         case I_ZEILEN:
-            tft.drawFastVLine(cx-1, cy-9, 18, kleur);
-            tft.drawLine(cx-1, cy-9, cx+8, cy+8, kleur);
-            tft.drawLine(cx+8, cy+8, cx-1, cy+8, kleur);
-            tft.drawLine(cx-1, cy-4, cx-7, cy+8, kleur);
+            // Zeilbootje: mast, groot grootzeil (achter) en een kleinere, lagere fok (voor), romp
+            tft.drawFastVLine(cx-1, cy-9, 15, kleur);
+            tft.fillTriangle(cx-2, cy-8, cx-2, cy+3, cx-9, cy+3, kleur);
+            tft.fillTriangle(cx+1, cy-5, cx+1, cy+3, cx+7, cy+3, kleur);
+            tft.drawFastHLine(cx-9, cy+5, 19, kleur);
+            tft.drawLine(cx-9, cy+5, cx-6, cy+8, kleur);
+            tft.drawLine(cx+9, cy+5, cx+6, cy+8, kleur);
+            tft.drawFastHLine(cx-6, cy+8, 13, kleur);
             break;
-        case I_MOTOR:
-            tft.fillCircle(cx, cy, 3, kleur);
-            tft.drawLine(cx, cy, cx-5, cy-7, kleur);
-            tft.drawLine(cx, cy, cx+7, cy-2, kleur);
-            tft.drawLine(cx, cy, cx-2, cy+7, kleur);
+        case I_MOTOR: {
+            // Driebladige scheepsschroef: dunne bladvoet bij de naaf, scheef naar buiten, ronde punt
+            static const int8_t B[3][6] = { {4,-5, 0,-6, 2,-6}, {3,6, 6,3, 4,4}, {-6,-1, -5,3, -6,1} };
+            for (int i = 0; i < 3; i++) {
+                tft.fillTriangle(cx, cy, cx + B[i][0], cy + B[i][1], cx + B[i][2], cy + B[i][3], kleur);
+                tft.fillCircle(cx + B[i][4], cy + B[i][5], 2, kleur);
+            }
+            tft.fillCircle(cx, cy, 2, kleur);
             break;
+        }
         case I_LICHT_UIT:
             tft.drawCircle(cx, cy, 7, kleur);
             tft.drawLine(cx-5, cy-5, cx+5, cy+5, kleur);

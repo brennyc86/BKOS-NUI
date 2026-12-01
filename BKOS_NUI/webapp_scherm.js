@@ -639,10 +639,13 @@ var BKS = (function () {
       case I.ANKER:   // ring, dwarsstok, schacht, gebogen armen met ankerbladen
         drawCircle(cx, cy - 7, 2, k); hl(cx - 4, cy - 4, 9, k); vl(cx, cy - 5, 14, k); ellipseDraw(cx, cy + 1, 7, 7, 4 | 8, k);
         fillTriangle(cx - 7, cy - 1, cx - 9, cy + 3, cx - 5, cy + 3, k); fillTriangle(cx + 7, cy - 1, cx + 9, cy + 3, cx + 5, cy + 3, k); break;
-      case I.ZEILEN:
-        vl(cx - 1, cy - 9, 18, k); drawLine(cx - 1, cy - 9, cx + 8, cy + 8, k); drawLine(cx + 8, cy + 8, cx - 1, cy + 8, k); drawLine(cx - 1, cy - 4, cx - 7, cy + 8, k); break;
-      case I.MOTOR:
-        fillCircle(cx, cy, 3, k); drawLine(cx, cy, cx - 5, cy - 7, k); drawLine(cx, cy, cx + 7, cy - 2, k); drawLine(cx, cy, cx - 2, cy + 7, k); break;
+      case I.ZEILEN:  // mast, grootzeil (achter), kleinere lagere fok (voor), romp
+        vl(cx - 1, cy - 9, 15, k); fillTriangle(cx - 2, cy - 8, cx - 2, cy + 3, cx - 9, cy + 3, k); fillTriangle(cx + 1, cy - 5, cx + 1, cy + 3, cx + 7, cy + 3, k);
+        hl(cx - 9, cy + 5, 19, k); drawLine(cx - 9, cy + 5, cx - 6, cy + 8, k); drawLine(cx + 9, cy + 5, cx + 6, cy + 8, k); hl(cx - 6, cy + 8, 13, k); break;
+      case I.MOTOR:   // driebladige scheepsschroef (zelfde vaste punten als screen_main.ino)
+        [[4, -5, 0, -6, 2, -6], [3, 6, 6, 3, 4, 4], [-6, -1, -5, 3, -6, 1]].forEach(function (b) {
+          fillTriangle(cx, cy, cx + b[0], cy + b[1], cx + b[2], cy + b[3], k); fillCircle(cx + b[4], cy + b[5], 2, k); });
+        fillCircle(cx, cy, 2, k); break;
       case I.LICHT_UIT:
         drawCircle(cx, cy, 7, k); drawLine(cx - 5, cy - 5, cx + 5, cy + 5, k); drawLine(cx - 5, cy + 5, cx + 5, cy - 5, k); break;
       case I.LICHT_AAN:

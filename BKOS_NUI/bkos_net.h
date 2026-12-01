@@ -47,6 +47,7 @@
 #define NET_MSG_DEEL_MELD   0x67  // computer → master → rest: naam/rol + waarschuwing + post (statusbalk)
 #define NET_MSG_DEEL_WIFI   0x69  // master → slaves: SSID waarop de master zit (zelfde netwerk = zelfde kanaal voor ESP-NOW)
 #define NET_MSG_DEEL_UPDATE 0x68  // alle computers updaten: [0 afzender, 1 kanaal (0 stabiel/1 beta), 2 req, 3..4 opdracht-id]
+#define NET_MSG_DEEL_CRASH  0x6A  // slave → master: crashsamenvatting [comp, 0, req, tekst] (slave zonder internet, .17)
 #define NET_MSG_DEEL_WENS   0x66  // slave → master: knop op paneel aan/uit [soort, aan, req, naam]
 
 // Speciale staat-waarde voor toggle (gebruik samen met NET_MSG_IO_TOGGLE / NET_MSG_IO_NAAM)

@@ -629,6 +629,8 @@ void recovery_menu() {
 // herstelmenu: alleen scherm, touch en WiFi draaien, er is ruim geheugen — de route waarlangs LOGBOEK DELEN
 // altijd betrouwbaar werkte. Alleen na een waakhond-/crashherstart, en nooit twee keer op rij als de vorige
 // poging zelf in een herstart eindigde.
+char recovery_crash_kort[200] = "";   // zie recovery.h
+
 #if PLATFORM_ESP32
 static RTC_NOINIT_ATTR uint32_t _rc_auto_bezig;
 #define RC_AUTO_MAGIC 0xC8A5D00DUL
@@ -657,19 +659,24 @@ void recovery_crashrapport_auto() {
     if (!onverwacht || vorig == RC_AUTO_MAGIC) return;
     _rc_auto_bezig = RC_AUTO_MAGIC;
 
+    const char* reden = bewaker[0] ? "hoofdlus-bewaker" : r == ESP_RST_TASK_WDT ? "taak-waakhond" : r == ESP_RST_INT_WDT ? "interrupt-waakhond"
+                      : r == ESP_RST_WDT ? "waakhond" : "crash (panic)";
+    // .17: korte samenvatting voor doorsturen via de master (een slave op de hotspot van de master heeft geen
+    // internet; zijn crashes bleven daardoor onzichtbaar). Wordt gewist zodra het rapport zelf aankomt.
+    snprintf(recovery_crash_kort, sizeof(recovery_crash_kort), "%s | %s | %s", BKOS_NUI_VERSIE, reden,
+             paniek[0] ? paniek : (bewaker[0] ? bewaker : "-"));
+
     _rc_layout();
     _rc_titel("CRASHRAPPORT");
     _rc_regel(0, "Onverwachte herstart: rapport naar Claude sturen...", C_TEXT, 1);
     if (!wifi_verbind_opgeslagen()) { _rc_auto_bezig = 0; return; }
 
-    const char* reden = bewaker[0] ? "hoofdlus-bewaker" : r == ESP_RST_TASK_WDT ? "taak-waakhond" : r == ESP_RST_INT_WDT ? "interrupt-waakhond"
-                      : r == ESP_RST_WDT ? "waakhond" : "crash (panic)";
     char kop[200];
     {
         char k2[1200];
         snprintf(k2, sizeof(k2), "AUTOMATISCH NA HERSTART | %s | reden: %s | sporen bij herstart: %s\n%s\nBEWAKER: %s\nTIK-MONSTER: %s\n",
                  BKOS_NUI_VERSIE, reden, bkos_sporen_rtc(), paniek[0] ? paniek : "CRASH: -", bewaker[0] ? bewaker : "-", bkos_tik_rapport());
-        _rc_auto_deel(k2, "", 0);
+        if (_rc_auto_deel(k2, "", 0)) recovery_crash_kort[0] = 0;   // aangekomen: niet meer doorsturen
     }
 
     // Logboek van de vastgelopen start (nog niet geroteerd: index 0 + RTC-staart)

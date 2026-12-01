@@ -46,7 +46,9 @@ static void* _tls_calloc(size_t n, size_t grootte) {
     // .3-.15 zette alles vanaf 256 B (eerst 1 KB) ongelijnd in PSRAM. De crypto-hardware van de S3 werkt met DMA;
     // het cache-onderhoud daarbij gaat per 64 B en raakte dan de randen van naburige blokken → beschadigde
     // heap: crashes in de taken wifi/netwerk/mdns (StoreProhibited in heap-code, gelezen bewakingswaarde 0xABBA1234).
-    if (t >= 4096) {
+    // .17: drempel terug naar 512 B (nog steeds uitgelijnd + afgerond, dus elk PSRAM-blok heeft zijn cachelijnen
+    // voor zich alleen). Met 4 KB bleef de TLS-handshake ±10-15 KB intern kosten; de master zakte tot 5 KB vrij.
+    if (t >= 512) {
         size_t r = (t + 63) & ~(size_t)63;
         void* p = heap_caps_aligned_calloc(64, 1, r, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (p) return p;

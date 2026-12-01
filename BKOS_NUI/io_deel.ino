@@ -11,6 +11,7 @@
 #include "fout_log.h"   // netwerkdiagnose versturen (0.2.261129.9)
 #include "ota.h"        // alle computers updaten
 #include "wifi.h"       // netwerk van de master volgen (ESP-NOW = zelfde kanaal)
+#include "recovery.h"   // recovery_crash_kort — crash van een slave doorsturen (.17)
 #include "wifi.h"
 
 volatile int  io_ext_cnt      = 0;
@@ -695,6 +696,10 @@ void io_deel_update_alle(bool beta) {
     ota_web_start_kanaal(beta ? 1 : 0, 4000);   // zelf als laatste: de opdracht moet eerst de deur uit
 }
 
+// Crash van een slave doorsturen (.17): een slave op de hotspot van de master heeft geen internet.
+static char          _crash_door[260] = "";   // master: nog te versturen
+static unsigned long _crash_door_ms = 0;
+
 void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8_t* data, int len) {
     // Afzendercontrole: master accepteert alleen bevestigde slaves, slave alleen de eigen master
     bool van_master = net_master_bekend() && memcmp(mac, net_master_mac, 6) == 0;
@@ -803,6 +808,20 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
         _meld_ontvang(data, len);
         if (net_modus == NET_MASTER) net_deel_naar_alle(NET_MSG_DEEL_MELD, data, len, peer_idx);
         break;
+
+    case NET_MSG_DEEL_CRASH: {   // master: crash van een slave zonder internet → meldingen-server
+        if (net_modus != NET_MASTER || len < 4) break;
+        char t[200]; int n = len - 3; if (n > (int)sizeof(t) - 1) n = sizeof(t) - 1;
+        memcpy(t, data + 3, n); t[n] = 0;
+        static char laatst[200] = "";
+        if (strcmp(laatst, t) == 0) break;   // herhaling van dezelfde melding
+        strlcpy(laatst, t, sizeof(laatst));
+        char lbl[40]; io_deel_comp_label(data[0], lbl, sizeof(lbl));
+        snprintf(_crash_door, sizeof(_crash_door), "DOORGESTUURD VAN %s | %s", lbl, t);
+        logboek_log("crash gemeld door %s: %s", lbl, t);
+        _crash_door_ms = 0;
+        break;
+    }
 
     case NET_MSG_DEEL_WIFI: {   // slave: onthoud op welk netwerk de master zit
         if (net_modus == NET_MASTER || len < 1) break;
@@ -995,6 +1014,23 @@ void io_deel_loop() {
             WiFi.SSID() == wifi_master_ap() && wifi_master_ssid()[0] && nu - terug_ms > 600000UL) {
             terug_ms = nu;
             wifi_naar_master_netwerk();
+        }
+    }
+    // Crashsamenvatting (.17): slave → master (5x, elke 30 s, betrouwbaar); master → meldingen-server.
+    {
+        static unsigned long cr_ms = 0; static uint8_t cr_keer = 0;
+        if (!master && slave_ok && recovery_crash_kort[0] && cr_keer < 5 && nu > 60000UL && nu - cr_ms > 30000UL) {
+            cr_ms = nu; cr_keer++;
+            uint8_t b[3 + 197]; b[0] = io_eigen_comp; b[1] = 0; b[2] = 0;
+            int n = strnlen(recovery_crash_kort, 197);
+            memcpy(b + 3, recovery_crash_kort, n);
+            net_deel_naar_master(NET_MSG_DEEL_CRASH, b, 3 + n, true);
+            if (cr_keer >= 5) recovery_crash_kort[0] = 0;
+        }
+        if (master && _crash_door[0] && WiFi.status() == WL_CONNECTED && nu > 120000UL &&
+            (!_crash_door_ms || nu - _crash_door_ms > 60000UL)) {
+            _crash_door_ms = nu;
+            if (fout_log_stuur(FOUT_APP_CRASH, _crash_door, "", "suggestie")) _crash_door[0] = 0;
         }
     }
     if (master && _upd_herhaal && (int32_t)(nu - _upd_volgende) >= 0) {

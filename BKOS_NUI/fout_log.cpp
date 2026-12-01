@@ -154,7 +154,15 @@ static void _flog_taak(void* param) {
         // vrije totaal (O(1)) gebruiken.
         size_t vrij = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
         logboek_log("melding: versturen (%s) | RAM %u", p->soort ? p->soort : "fout", (unsigned)vrij);
-        if (vrij < 60000) {
+        // .17: op de S3 staan de grote TLS-blokken in PSRAM (online_tls_psram); daar kost een melding nog maar
+        // ±10-15 KB intern. De oude 60 KB werd op de master (±42 KB vrij sinds online toegang) nooit gehaald:
+        // sinds 30 nov kwam er van de master geen enkele melding meer door.
+#if PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD
+        const size_t MELD_RAM_MIN = 24000;
+#else
+        const size_t MELD_RAM_MIN = 60000;
+#endif
+        if (vrij < MELD_RAM_MIN) {
             logboek_log("melding: overgeslagen, te weinig geheugen");
             _laatste_http = -104; _reden = "geheugen";
             free(p->bericht); free(p->context);

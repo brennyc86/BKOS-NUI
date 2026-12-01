@@ -99,6 +99,15 @@ jobs:
           path: build_esp32s3/BKOS_NUI.ino.elf
           retention-days: 30
 
+      - name: Symbolentabel (crashadressen ontleden zonder ELF-download)
+        continue-on-error: true
+        run: |
+          # De ELF-artifact vraagt een GitHub-login; de functietabel staat daarom in de repo zelf
+          # (firmware/symbolen_esp32s3.txt.gz, per versie terug te vinden in de git-geschiedenis).
+          NM=$(find ~/.arduino15/packages/esp32/tools -name 'xtensa-esp32s3-elf-nm' -type f | head -1)
+          "$NM" -n -C --defined-only build_esp32s3/BKOS_NUI.ino.elf | awk '$2 ~ /^[tTwW]$/' | gzip -9 > build_esp32s3/symbolen.txt.gz
+          ls -l build_esp32s3/symbolen.txt.gz
+
       - name: Genereer SPIFFS-variant van de partitietabel
         run: |
           # Brendan wil bij "Volledige herinstallatie" zelf kunnen kiezen
@@ -131,8 +140,10 @@ jobs:
           cp build_esp32s3/BKOS_NUI.ino.bootloader.bin firmware/bkos_esp32s3_8048s070.bootloader.bin
           cp build_esp32s3/BKOS_NUI.ino.partitions.bin firmware/bkos_esp32s3_8048s070.partitions.bin
           cp build_esp32s3/BKOS_NUI.ino.partitions_spiffs.bin firmware/bkos_esp32s3_8048s070.partitions_spiffs.bin
+          cp build_esp32s3/symbolen.txt.gz firmware/symbolen_esp32s3.txt.gz || true
           echo "$VERSION" > firmware/versie_esp32s3.txt
           git add firmware/bkos_esp32s3_8048s070.bin firmware/bkos_esp32s3_8048s070.bootloader.bin firmware/bkos_esp32s3_8048s070.partitions.bin firmware/bkos_esp32s3_8048s070.partitions_spiffs.bin firmware/versie_esp32s3.txt
+          [ -f firmware/symbolen_esp32s3.txt.gz ] && git add firmware/symbolen_esp32s3.txt.gz
           git diff --staged --quiet && exit 0
           git commit -m "ci: ESP32-S3 firmware $VERSION"
           for i in 1 2 3 4 5; do

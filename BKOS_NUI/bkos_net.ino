@@ -1441,7 +1441,9 @@ void net_loop() {
 
     // Lazy ESP-NOW initialisatie (wacht tot WiFi radio actief is)
     if (!_espnow_ok) {
-        WiFi.mode(WIFI_STA);
+        // 0.2.261202.1: niet meer hard WiFi.mode(WIFI_STA) — dat zette een draaiende hotspot uit (logboek: "hotspot
+        // start" meteen gevolgd door "hotspot stop"). Alleen STA erbij als die nog niet aan staat.
+        if (!(WiFi.getMode() & WIFI_MODE_STA)) WiFi.mode(wifi_hotspot_actief() ? WIFI_AP_STA : WIFI_STA);
         if (esp_now_init() != ESP_OK) return;  // probeer volgende loop
         _rx_q_klaar();   // buffer vóór de callback, anders gooit die alles weg
         esp_now_register_recv_cb(_net_ontvangen_cb);
@@ -1451,7 +1453,8 @@ void net_loop() {
             if (st == ESP_NOW_SEND_SUCCESS) netd.lev_ok++; else netd.lev_fout++;
         });
         // Zet vaste channel als geen WiFi verbinding (beide apparaten op ch.1)
-        if (WiFi.status() != WL_CONNECTED)
+        // Niet op een slave/master die (nog) aan het verbinden is: kanaalwissel midden in een poging = reden 201
+        if (WiFi.status() != WL_CONNECTED && net_modus == NET_STANDALONE)
             esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
         static const uint8_t broadcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
         _peer_registreren(broadcast);

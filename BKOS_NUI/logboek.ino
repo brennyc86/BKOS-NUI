@@ -85,7 +85,15 @@ void logboek_begin() {
             case ARDUINO_EVENT_WIFI_STA_START:        logboek_log("WiFi: STA start"); break;
             case ARDUINO_EVENT_WIFI_STA_STOP:         logboek_log("WiFi: STA stop"); break;
             case ARDUINO_EVENT_WIFI_STA_CONNECTED:    logboek_log("WiFi: verbonden met AP (kanaal %d)", (int)info.wifi_sta_connected.channel); break;
-            case ARDUINO_EVENT_WIFI_STA_DISCONNECTED: logboek_log("WiFi: verbinding weg, reden %d", (int)info.wifi_sta_disconnected.reason); break;
+            case ARDUINO_EVENT_WIFI_STA_DISCONNECTED: {
+                int rd = (int)info.wifi_sta_disconnected.reason;
+                const char* rn = rd == 2 ? "auth verlopen" : rd == 8 ? "zelf verbroken" : rd == 15 ? "handshake-timeout (wachtwoord?)" :
+                                 rd == 200 ? "beacon-timeout (signaal weg)" : rd == 201 ? "AP niet gevonden" : rd == 202 ? "auth mislukt" :
+                                 rd == 203 ? "associatie mislukt" : rd == 204 ? "handshake-timeout (wachtwoord?)" : rd == 205 ? "verbinding mislukt" : "";
+                char sb[33] = ""; memcpy(sb, info.wifi_sta_disconnected.ssid, info.wifi_sta_disconnected.ssid_len < 32 ? info.wifi_sta_disconnected.ssid_len : 32);
+                logboek_log("WiFi: verbinding weg, reden %d %s | '%s' rssi %d", rd, rn, sb, (int)info.wifi_sta_disconnected.rssi);
+                break;
+            }
             case ARDUINO_EVENT_WIFI_STA_GOT_IP:       logboek_log("WiFi: IP %s", WiFi.localIP().toString().c_str()); break;
             case ARDUINO_EVENT_WIFI_STA_LOST_IP:      logboek_log("WiFi: IP kwijt"); break;
             case ARDUINO_EVENT_WIFI_SCAN_DONE:        logboek_log("WiFi: scan klaar"); break;

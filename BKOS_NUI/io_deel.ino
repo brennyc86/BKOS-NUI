@@ -883,9 +883,11 @@ static uint32_t _diag_volgnr = 0;
 static void _diag_regel(char* r, size_t n, unsigned long nu) {
     char gt[80]; int g = net_gezondheid(gt, sizeof(gt));
     uint8_t ch = 0; wifi_second_chan_t sec; esp_wifi_get_channel(&ch, &sec);
-    int o = snprintf(r, n, "%lus %s c%u g%d \"%s\" | kan %u wifi %d rssi %d hs %d | ",
+    String ss = WiFi.status() == WL_CONNECTED ? WiFi.SSID() : String("-");
+    int o = snprintf(r, n, "%lus %s c%u g%d \"%s\" | kan %u wifi %d '%.20s' rssi %d hs %d md %d ap-sta %d | ",
         nu / 1000UL, net_modus == NET_MASTER ? "M" : "S", (unsigned)io_eigen_comp, g, gt,
-        (unsigned)ch, (int)wifi_verbonden, wifi_verbonden ? (int)WiFi.RSSI() : 0, (int)wifi_hotspot_actief());
+        (unsigned)ch, (int)wifi_verbonden, ss.c_str(), wifi_verbonden ? (int)WiFi.RSSI() : 0, (int)wifi_hotspot_actief(),
+        (int)WiFi.getMode(), (WiFi.getMode() & WIFI_MODE_AP) ? (int)WiFi.softAPgetStationNum() : -1);
     o += snprintf(r + o, n - o, "rx %lu vol %lu q%u [hb%lu st%lu nm%lu zet%lu lp%lu pn%lu me%lu ov%lu] tx %lu fout %lu lev %lu/%lu | lus max %lums verw %lums | ",
         (unsigned long)netd.rx, (unsigned long)netd.rx_vol, (unsigned)netd.q_max,
         (unsigned long)netd.rx_type[0], (unsigned long)netd.rx_type[1], (unsigned long)netd.rx_type[2], (unsigned long)netd.rx_type[3],
@@ -973,7 +975,8 @@ void io_deel_loop() {
             WiFi.SSID() != wifi_master_ssid() && WiFi.SSID() != wifi_master_ap() &&
             (!volg_ms || nu - volg_ms > 300000UL)) {
             volg_ms = nu;
-            logboek_log("IO-deel: master %lu s niet gehoord, netwerk van de master zoeken", (unsigned long)(net_master_stil_ms() / 1000));
+            if (net_master_stil_ms() == 0xFFFFFFFFUL) logboek_log("IO-deel: master sinds de start niet gehoord, netwerk van de master zoeken");
+            else logboek_log("IO-deel: master %lu s niet gehoord, netwerk van de master zoeken", (unsigned long)(net_master_stil_ms() / 1000));
             wifi_naar_master_netwerk();
         }
     }

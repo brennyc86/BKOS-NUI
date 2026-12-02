@@ -1,4 +1,5 @@
 #include "screen_wifi.h"
+#include "logboek.h"
 #include "screen_config.h"
 #include "nav_bar.h"
 
@@ -14,7 +15,68 @@ extern int hw_touch_drag_dy;  // y-delta van swipe, ingesteld door hardware.ino 
 #define WIFI_ST_KLAAR      5
 
 static byte  wifi_staat       = WIFI_ST_IDLE;
-static int   wifi_n_netwerken = 0;
+static int   wifi_n_netwerken = 0;   // unieke netwerknamen in wifi_lijst
+static int   wifi_n_aps       = 0;   // access points in de scan (zelfde naam kan meerdere keren voorkomen)
+// 0.2.261202.1: eigen kopie van de scan, één regel per netwerknaam (sterkste AP). Eerder las de lijst live
+// WiFi.SSID(i): elk access point van een havennetwerk stond er apart in ("dubbel"), en een scan van de
+// achtergrondtaak kon de lijst onder het scherm vervangen (tik op regel X = ander netwerk).
+#define WIFI_LIJST_MAX 40
+struct WifiScanRij { char ssid[33]; int8_t rssi; uint8_t ch; uint8_t aantal; bool open; uint8_t bssid[6]; };
+static WifiScanRij* wifi_lijst = nullptr;
+static int     wifi_sel_kanaal = 0;
+static uint8_t wifi_sel_bssid[6];
+static bool    wifi_sel_heeft_bssid = false;
+
+static void wifi_scan_uitvoeren() {
+    wifi_handmatig_bezig();   // achtergrondtaak niet tegelijk laten scannen/verbinden
+#if PLATFORM_ESP32
+    if (!(WiFi.getMode() & WIFI_MODE_STA)) WiFi.mode(wifi_hotspot_actief() ? WIFI_AP_STA : WIFI_STA);   // hotspot laten staan
+#else
+    WiFi.mode(WIFI_STA);
+#endif
+    int n = WiFi.scanNetworks();
+    if (!wifi_lijst) wifi_lijst = (WifiScanRij*)malloc(sizeof(WifiScanRij) * WIFI_LIJST_MAX);
+    wifi_n_netwerken = 0;
+    wifi_n_aps = n > 0 ? n : 0;
+    if (!wifi_lijst) { wifi_n_aps = 0; return; }
+    for (int i = 0; i < n; i++) {
+        String ss = WiFi.SSID(i);
+        if (ss.length() == 0) continue;   // verborgen netwerk: niet te kiezen
+        int rssi = WiFi.RSSI(i);
+        int j = 0;
+        while (j < wifi_n_netwerken && strcmp(wifi_lijst[j].ssid, ss.c_str())) j++;
+        bool nieuw = (j == wifi_n_netwerken);
+        if (nieuw) {
+            if (wifi_n_netwerken >= WIFI_LIJST_MAX) continue;
+            memset(&wifi_lijst[j], 0, sizeof(WifiScanRij));
+            strncpy(wifi_lijst[j].ssid, ss.c_str(), 32);
+            wifi_n_netwerken++;
+        }
+        WifiScanRij& r = wifi_lijst[j];
+        if (r.aantal < 255) r.aantal++;
+        if (nieuw || rssi > r.rssi) {
+            r.rssi = rssi;
+#if PLATFORM_ESP32
+            r.ch = WiFi.channel(i);
+            r.open = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
+            uint8_t* b = WiFi.BSSID(i);
+            if (b) memcpy(r.bssid, b, 6);
+#else
+            r.open = (WiFi.encryptionType(i) == CYW43_AUTH_OPEN);
+#endif
+        }
+    }
+    WiFi.scanDelete();
+    for (int a = 1; a < wifi_n_netwerken; a++) {   // sterkste eerst
+        WifiScanRij v = wifi_lijst[a]; int b = a - 1;
+        while (b >= 0 && wifi_lijst[b].rssi < v.rssi) { wifi_lijst[b + 1] = wifi_lijst[b]; b--; }
+        wifi_lijst[b + 1] = v;
+    }
+    logboek_log("WIFI-scherm: scan %d AP's, %d netwerken", wifi_n_aps, wifi_n_netwerken);
+    for (int j = 0; j < wifi_n_netwerken && j < 15; j++)
+        logboek_log("WIFI-scherm:  %-20.20s %4d dBm kan %2d %dx %s", wifi_lijst[j].ssid, (int)wifi_lijst[j].rssi,
+                    (int)wifi_lijst[j].ch, (int)wifi_lijst[j].aantal, wifi_lijst[j].open ? "open" : "");
+}
 static int   wifi_scroll      = 0;
 static int   wifi_geselecteerd = -1;
 static char  wifi_ssid_buf[33]   = "";
@@ -39,7 +101,8 @@ static void wifi_verbind_uitvoeren() {
     tft.print("Verbinden met: "); tft.print(wifi_ssid_buf);
     tft.setTextColor(C_TEXT_DIM);
     tft.setCursor(40, CONTENT_Y + 110); tft.print("Even geduld...");
-    bool ok = wifi_verbind(wifi_ssid_buf, wifi_pass_buf);
+    bool ok = wifi_verbind(wifi_ssid_buf, wifi_pass_buf, wifi_sel_heeft_bssid ? wifi_sel_kanaal : 0,
+                           wifi_sel_heeft_bssid ? wifi_sel_bssid : nullptr);
     tft.fillRect(40, CONTENT_Y + 80, TFT_W - 80, 80, C_BG);
     if (ok) {
         wifi_staat = WIFI_ST_KLAAR;
@@ -71,7 +134,9 @@ static void wifi_lijst_teken() {
     tft.setTextSize(2);
     tft.setTextColor(C_TEXT_DIM);
     tft.setCursor(16, CONTENT_Y + 12);
-    char hdr[40]; snprintf(hdr, sizeof(hdr), "%d netwerken gevonden", wifi_n_netwerken);
+    char hdr[48];
+    if (wifi_n_aps > wifi_n_netwerken) snprintf(hdr, sizeof(hdr), "%d netwerken (%d zenders)", wifi_n_netwerken, wifi_n_aps);
+    else snprintf(hdr, sizeof(hdr), "%d netwerken gevonden", wifi_n_netwerken);
     tft.print(hdr);
     tft.setTextSize(1);
     tft.setTextColor(C_TEXT_DIM);
@@ -92,10 +157,10 @@ static void wifi_lijst_teken() {
         tft.setTextSize(2);
         tft.setTextColor(C_TEXT);
         tft.setCursor(18, ry + (WIFI_RIJ_H - 16) / 2);
-        tft.print(WiFi.SSID(idx));
+        tft.print(wifi_lijst[idx].ssid);
 
         // Signaalsterkte (bars)
-        int rssi = WiFi.RSSI(idx);
+        int rssi = wifi_lijst[idx].rssi;
         uint16_t sc = (rssi > -50) ? C_GREEN : (rssi > -70) ? C_AMBER : C_RED_BRIGHT;
         int bars = (rssi > -50) ? 4 : (rssi > -65) ? 3 : (rssi > -80) ? 2 : 1;
         int bx = TFT_W - 60;
@@ -106,16 +171,18 @@ static void wifi_lijst_teken() {
             tft.fillRect(bx + b * 12, by + (20 - bh), 8, bh, bc);
         }
 
-        // Open of beveiligd
-#if PLATFORM_ESP32
-        bool open = (WiFi.encryptionType(idx) == WIFI_AUTH_OPEN);
-#else
-        bool open = (WiFi.encryptionType(idx) == CYW43_AUTH_OPEN);
-#endif
+        // Open of beveiligd + kanaal/aantal zenders/dBm
+        bool open = wifi_lijst[idx].open;
         tft.setTextSize(1);
         tft.setTextColor(open ? C_GREEN : C_TEXT_DIM);
         tft.setCursor(bx - 50, ry + (WIFI_RIJ_H - 8) / 2);
         tft.print(open ? "OPEN" : "WPA");
+        char inf[32];
+        if (wifi_lijst[idx].aantal > 1) snprintf(inf, sizeof(inf), "%d dBm  kan %d  %dx", rssi, (int)wifi_lijst[idx].ch, (int)wifi_lijst[idx].aantal);
+        else snprintf(inf, sizeof(inf), "%d dBm  kan %d", rssi, (int)wifi_lijst[idx].ch);
+        tft.setTextColor(C_TEXT_DIM);
+        tft.setCursor(bx - 50 - 8 - (int)strlen(inf) * 6 - 12, ry + (WIFI_RIJ_H - 8) / 2);
+        tft.print(inf);
     }
 
     // Scroll indicatie
@@ -151,11 +218,11 @@ static void pico_wifi_lijst_teken() {
                           (r % 2 == 0) ? C_SURFACE : C_BG);
         tft.setTextSize(1); tft.setTextColor(C_TEXT);
         tft.setCursor(10, ry + (PICO_WIFI_RIJ_H - 8) / 2);
-        String ssid = WiFi.SSID(idx);
+        String ssid = wifi_lijst[idx].ssid;
         if (ssid.length() > 18) ssid = ssid.substring(0, 17) + "~";
         tft.print(ssid);
 
-        int rssi = WiFi.RSSI(idx);
+        int rssi = wifi_lijst[idx].rssi;
         uint16_t sc = (rssi > -50) ? C_GREEN : (rssi > -70) ? C_AMBER : C_RED_BRIGHT;
         int bars = (rssi > -50) ? 4 : (rssi > -65) ? 3 : (rssi > -80) ? 2 : 1;
         int bx = TFT_W - 36; int by = ry + 6;
@@ -286,16 +353,18 @@ void screen_wifi_teken() {
 
 static void wifi_selecteer_netwerk(int idx) {
     wifi_geselecteerd = idx;
-    String ssid = WiFi.SSID(idx);
-    strncpy(wifi_ssid_buf, ssid.c_str(), 32); wifi_ssid_buf[32] = '\0';
+    strncpy(wifi_ssid_buf, wifi_lijst[idx].ssid, 32); wifi_ssid_buf[32] = '\0';
     wifi_pass_buf[0] = '\0';
+#if PLATFORM_ESP32
+    wifi_sel_kanaal = wifi_lijst[idx].ch;
+    memcpy(wifi_sel_bssid, wifi_lijst[idx].bssid, 6);
+    wifi_sel_heeft_bssid = wifi_sel_kanaal > 0;
+#else
+    wifi_sel_heeft_bssid = false;
+#endif
 
     // Open netwerk: direct verbinden zonder wachtwoord
-#if PLATFORM_ESP32
-    bool is_open = (WiFi.encryptionType(idx) == WIFI_AUTH_OPEN);
-#else
-    bool is_open = (WiFi.encryptionType(idx) == CYW43_AUTH_OPEN);
-#endif
+    bool is_open = wifi_lijst[idx].open;
     if (is_open) {
         wifi_verbind_uitvoeren();
         return;
@@ -341,8 +410,7 @@ void screen_wifi_run(int x, int y, bool aanraking) {
             tft.fillRect(0, CONTENT_Y, TFT_W, CONTENT_H, C_BG);
             tft.setTextSize(1); tft.setTextColor(C_CYAN);
             tft.setCursor(40, CONTENT_Y + 60); tft.print("Scannen...");
-            WiFi.mode(WIFI_STA);
-            wifi_n_netwerken = WiFi.scanNetworks();
+            wifi_scan_uitvoeren();
             wifi_scroll = 0; wifi_staat = WIFI_ST_LIJST;
             pico_wifi_lijst_teken(); return;
         }
@@ -439,8 +507,7 @@ void screen_wifi_run(int x, int y, bool aanraking) {
             tft.fillRect(0, CONTENT_Y, TFT_W, CONTENT_H, C_BG);
             tft.setTextSize(2); tft.setTextColor(C_CYAN);
             tft.setCursor(60, CONTENT_Y + 100); tft.print("Scannen...");
-            WiFi.mode(WIFI_STA);
-            wifi_n_netwerken = WiFi.scanNetworks();
+            wifi_scan_uitvoeren();
             wifi_scroll = 0;
             wifi_staat = WIFI_ST_LIJST;
             wifi_lijst_teken();

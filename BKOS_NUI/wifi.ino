@@ -272,8 +272,113 @@ const char* wifi_master_ap() { return _wv_ap(); }
 const char* wifi_master_ssid() { _wv_laad(); return _wv_master; }
 void wifi_naar_master_netwerk() { _wv_naar_master = true; wifi_verbind_aanvragen(); }   // maakt de netwerktaak wakker
 
+// ─── Kandidaten + diagnose (0.2.261202.1) ───────────────────────────────────
+// Struct en functies met alleen ints in de signatuur (Arduino-prototype-hoisting).
+struct WKand { char ssid[33]; char pass[65]; uint8_t bssid[6]; int ch; int rssi; int aantal; int prio; bool heeft_bssid; };
+static WKand* _wk = nullptr;
+static int    _wk_n = 0;
+// GUI (WIFI-scherm) scant/verbindt zelf: de achtergrondtaak blijft er 60 s tussenuit — twee taken die
+// door elkaar WiFi.begin() en scans doen, breken elkaars poging af (reden 201/8).
+static volatile unsigned long _wifi_handm_ms = 0;
+static bool _wifi_handm() { return _wifi_handm_ms && millis() - _wifi_handm_ms < 60000UL; }
+void wifi_handmatig_bezig() { _wifi_handm_ms = millis(); if (!_wifi_handm_ms) _wifi_handm_ms = 1; }
+
+static const char* _wifi_auth_naam(int a) {
+#if PLATFORM_ESP32
+    switch (a) {
+        case WIFI_AUTH_OPEN: return "open"; case WIFI_AUTH_WEP: return "WEP"; case WIFI_AUTH_WPA_PSK: return "WPA";
+        case WIFI_AUTH_WPA2_PSK: return "WPA2"; case WIFI_AUTH_WPA_WPA2_PSK: return "WPA/WPA2";
+        case WIFI_AUTH_WPA2_ENTERPRISE: return "WPA2-ENT"; case WIFI_AUTH_WPA3_PSK: return "WPA3";
+        case WIFI_AUTH_WPA2_WPA3_PSK: return "WPA2/WPA3"; default: return "?";
+    }
+#else
+    return a == 0 ? "open" : "beveiligd";
+#endif
+}
+
+// Kandidaat toevoegen met het sterkste AP uit de huidige scan. Geeft false als het SSID niet in de scan staat
+// (de kandidaat staat dan wel in _wk; de aanroeper beslist of hij blijft).
+static bool _wk_vul(const char* ssid, const char* pass, int prio, int n_zicht) {
+    WKand& k = _wk[_wk_n++];
+    memset(&k, 0, sizeof(k));
+    strncpy(k.ssid, ssid, 32); strncpy(k.pass, pass ? pass : "", 64);
+    k.prio = prio; k.rssi = -999;
+    int best = -1;
+    for (int s = 0; s < n_zicht; s++) {
+        if (WiFi.SSID(s) != ssid) continue;
+        k.aantal++;
+        if (best < 0 || WiFi.RSSI(s) > WiFi.RSSI(best)) best = s;
+    }
+    if (best < 0) return false;
+    k.rssi = WiFi.RSSI(best);
+#if PLATFORM_ESP32
+    k.ch = WiFi.channel(best);
+    uint8_t* b = WiFi.BSSID(best);
+    if (b) { memcpy(k.bssid, b, 6); k.heeft_bssid = true; }
+    logboek_log("WiFi-diag: kandidaat '%s' prio %d | %d AP | sterkste %d dBm kan %d %s %02X:%02X:%02X:%02X:%02X:%02X",
+                k.ssid, prio, k.aantal, k.rssi, k.ch, _wifi_auth_naam(WiFi.encryptionType(best)),
+                k.bssid[0], k.bssid[1], k.bssid[2], k.bssid[3], k.bssid[4], k.bssid[5]);
+#endif
+    return true;
+}
+
+// Eén scan samengevat in het logboek: aantal AP's/namen, eigen MAC's, (slave) MAC van de master.
+static void _wifi_diag_scan(int n_zicht) {
+#if PLATFORM_ESP32
+    int namen = 0;
+    for (int s = 0; s < n_zicht; s++) {
+        bool dubbel = false; String a = WiFi.SSID(s);
+        for (int t = 0; t < s && !dubbel; t++) if (WiFi.SSID(t) == a) dubbel = true;
+        if (!dubbel) namen++;
+    }
+    logboek_log("WiFi-diag: scan %d AP's, %d namen | modus %d | sta %s ap %s | master %02X:%02X:%02X:%02X:%02X:%02X | net '%s' hotspot '%s' voorkeur '%s'",
+                n_zicht, namen, (int)WiFi.getMode(), WiFi.macAddress().c_str(), WiFi.softAPmacAddress().c_str(),
+                net_master_mac[0], net_master_mac[1], net_master_mac[2], net_master_mac[3], net_master_mac[4], net_master_mac[5],
+                _wv_master, _wv_ap(), _wv_voorkeur);
+    // De sterkste 12 (los van naam), zodat we zien wat er echt in de lucht is
+    for (int r = 0; r < n_zicht && r < 12; r++) {
+        uint8_t* b = WiFi.BSSID(r);
+        logboek_log("WiFi-diag:  %2d %-20.20s %4d dBm kan %2d %-9s %02X:%02X:%02X:%02X:%02X:%02X", r, WiFi.SSID(r).c_str(), (int)WiFi.RSSI(r),
+                    (int)WiFi.channel(r), _wifi_auth_naam(WiFi.encryptionType(r)), b ? b[0] : 0, b ? b[1] : 0, b ? b[2] : 0, b ? b[3] : 0, b ? b[4] : 0, b ? b[5] : 0);
+    }
+#endif
+}
+
+static bool _wifi_wacht(int ms) {
+    for (int t = 0; t < ms && WiFi.status() != WL_CONNECTED; t += 200) {
+        if (_wifi_handm()) return false;
+        vTaskDelay(200 / portTICK_PERIOD_MS);
+    }
+    return WiFi.status() == WL_CONNECTED;
+}
+
+// Kandidaat k proberen: gericht (BSSID+kanaal uit de scan), bij mislukken (en 'tweede') nog eens zonder.
+static bool _wk_probeer(int k, bool tweede) {
+    WKand& c = _wk[k];
+    const char* pw = c.pass;
+    unsigned long t0 = millis();
+#if PLATFORM_ESP32
+    if (c.heeft_bssid && c.ch > 0) {
+        logboek_log("WiFi: verbinden met '%s' (prio %d) via %02X:%02X:%02X:%02X:%02X:%02X kan %d, %d dBm",
+                    c.ssid, c.prio, c.bssid[0], c.bssid[1], c.bssid[2], c.bssid[3], c.bssid[4], c.bssid[5], c.ch, c.rssi);
+        WiFi.begin(c.ssid, pw, c.ch, c.bssid);
+        if (_wifi_wacht(10000)) { logboek_log("WiFi: verbonden met '%s' na %lu ms", c.ssid, millis() - t0); return true; }
+        logboek_log("WiFi: '%s' gericht mislukt (status %d)", c.ssid, (int)WiFi.status());
+        if (!tweede || _wifi_handm()) return false;
+        WiFi.disconnect(false);
+        vTaskDelay(300 / portTICK_PERIOD_MS);
+    } else
+#endif
+    logboek_log("WiFi: verbinden met '%s' (prio %d, niet in scan)", c.ssid, c.prio);
+    WiFi.begin(c.ssid, pw);
+    if (_wifi_wacht(9000)) { logboek_log("WiFi: verbonden met '%s' na %lu ms", c.ssid, millis() - t0); return true; }
+    logboek_log("WiFi: '%s' mislukt (status %d)", c.ssid, (int)WiFi.status());
+    return false;
+}
+
 static void _wifi_verbinden_intern() {
     if (WiFi.status() == WL_CONNECTED) { wifi_verbonden = true; return; }
+    if (_wifi_handm()) return;   // het WIFI-scherm is zelf bezig
     WiFi.mode(wifi_hotspot_actief() ? WIFI_AP_STA : WIFI_STA);
 #if PLATFORM_ESP32
     // WiFi-modemslaap (standaard aan) laat de radio tussen beacons in slapen
@@ -304,53 +409,42 @@ static void _wifi_verbinden_intern() {
         if (WiFi.status() == WL_CONNECTED) { wifi_verbonden = true; return; }
     }
 
-    // 2. Eerst één keer scannen, dan alleen de opgeslagen netwerken proberen die er nu echt zijn,
-    //    sterkste eerst. Blind alle netwerken af kost per afwezig netwerk ~9 s, op een boot die
-    //    net in een haven aankomt is dat het verschil tussen seconden en minuten tot verbinding.
+    // 2. Eerst één keer scannen, dan alleen de opgeslagen netwerken proberen die er nu echt zijn.
+    //    0.2.261202.1: elke kandidaat krijgt prioriteit (zelf gekozen 3, netwerk van de master 2, hotspot van de
+    //    master 1, rest 0) en het sterkste access point uit DEZE scan (BSSID + kanaal): eerst gericht verbinden,
+    //    lukt dat niet dan nog één keer zonder BSSID. Voorheen kwam de hotspot vóór het masternetwerk (de drempel
+    //    "< 1000" ving 1000 + negatieve RSSI) en zocht de ESP zelf opnieuw → reden 201 bij zwakke/drukke netwerken.
     int n_zicht = WiFi.scanNetworks(false, true);   // true = ook verborgen netwerken
+    if (_wifi_handm()) return;
     {
         WifiCred wc[WIFI_MAX_CREDS];
         int cnt = _wc_laad(wc);
-        int sterkte[WIFI_MAX_CREDS], volg[WIFI_MAX_CREDS], nv = 0;
         bool verborgen = false;
         for (int s = 0; s < n_zicht; s++) if (WiFi.SSID(s).length() == 0) verborgen = true;
-        for (int n = 0; n < cnt; n++) {
-            int best = -999;
-            for (int s = 0; s < n_zicht; s++)
-                if (WiFi.SSID(s) == wc[n].ssid && WiFi.RSSI(s) > best) best = WiFi.RSSI(s);
-            // scan mislukt of verborgen netwerk in de buurt: dan toch proberen
-            if (best > -999 || n_zicht <= 0 || verborgen) {
-                // volgorde: zelf gekozen netwerk, dan (slave) dat van de master, dan het sterkste signaal
-                if (_wv_voorkeur[0] && !strcmp(wc[n].ssid, _wv_voorkeur)) best += 2000;
-                else if (net_modus == NET_SLAVE && _wv_master[0] && !strcmp(wc[n].ssid, _wv_master)) best += 1000;
-                sterkte[n] = best; volg[nv++] = n;
-            }
+        _wk_n = 0;
+        if (!_wk) _wk = (WKand*)malloc(sizeof(WKand) * (WIFI_MAX_CREDS + 1));
+        if (!_wk) { WiFi.scanDelete(); return; }
+        _wifi_diag_scan(n_zicht);
+        for (int n = 0; n < cnt && _wk_n < WIFI_MAX_CREDS; n++) {
+            int prio = 0;
+            if (_wv_voorkeur[0] && !strcmp(wc[n].ssid, _wv_voorkeur)) prio = 3;
+            else if (net_modus == NET_SLAVE && _wv_master[0] && !strcmp(wc[n].ssid, _wv_master)) prio = 2;
+            if (net_modus == NET_SLAVE && _wv_ap()[0] && !strcmp(wc[n].ssid, _wv_ap())) continue;   // hieronder (open)
+            // niet in de scan: alleen proberen als de scan mislukte of er verborgen netwerken zijn
+            if (!_wk_vul(wc[n].ssid, wc[n].pass, prio, n_zicht) && !(n_zicht <= 0 || verborgen)) _wk_n--;
         }
-        for (int a = 1; a < nv; a++) {          // sorteren: sterkste signaal eerst
-            int v = volg[a], b = a - 1;
-            while (b >= 0 && sterkte[volg[b]] < sterkte[v]) { volg[b + 1] = volg[b]; b--; }
-            volg[b + 1] = v;
+        // Slave: de hotspot van de master (open, zelfde kanaal → ESP-NOW) — alleen als hij in de scan staat
+        if (net_modus == NET_SLAVE && _wv_ap()[0] && _wk_n <= WIFI_MAX_CREDS)
+            if (!_wk_vul(_wv_ap(), "", 1, n_zicht)) _wk_n--;
+        for (int a = 1; a < _wk_n; a++) {          // sorteren: prioriteit, dan sterkste signaal
+            WKand v = _wk[a]; int b = a - 1;
+            while (b >= 0 && (_wk[b].prio < v.prio || (_wk[b].prio == v.prio && _wk[b].rssi < v.rssi))) { _wk[b + 1] = _wk[b]; b--; }
+            _wk[b + 1] = v;
         }
-        // Slave (0.2.261130.13): de hotspot van de master (open, zelfde kanaal → ESP-NOW werkt) komt na het
-        // zelf gekozen netwerk en het netwerk van de master, maar vóór de overige netwerken (bv. telefoonhotspot).
-        bool ap_zicht = false;
-        if (net_modus == NET_SLAVE && _wv_ap()[0])
-            for (int s = 0; s < n_zicht; s++) if (WiFi.SSID(s) == _wv_ap()) ap_zicht = true;
-        bool ap_gedaan = !ap_zicht;
-        auto ap_proberen = [&]() {
-            ap_gedaan = true;
-            logboek_log("WiFi: hotspot van de master (%s) voor ESP-NOW", _wv_ap());
-            WiFi.begin(_wv_ap());
-            for (int i = 0; i < 45 && WiFi.status() != WL_CONNECTED; i++) vTaskDelay(200 / portTICK_PERIOD_MS);
-        };
-        for (int k = 0; k < nv && WiFi.status() != WL_CONNECTED; k++) {
-            if (!ap_gedaan && sterkte[volg[k]] < 1000) { ap_proberen(); if (WiFi.status() == WL_CONNECTED) break; }
-            if (!strcmp(wc[volg[k]].ssid, _wv_ap())) continue;   // al geprobeerd (open, zonder wachtwoord)
-            WiFi.begin(wc[volg[k]].ssid, wc[volg[k]].pass);
-            for (int i = 0; i < 45 && WiFi.status() != WL_CONNECTED; i++)
-                vTaskDelay(200 / portTICK_PERIOD_MS);
+        for (int k = 0; k < _wk_n && WiFi.status() != WL_CONNECTED; k++) {
+            if (_wifi_handm()) return;
+            _wk_probeer(k, _wk[k].prio > 0);
         }
-        if (!ap_gedaan && WiFi.status() != WL_CONNECTED) ap_proberen();
     }
     if (WiFi.status() == WL_CONNECTED) { WiFi.scanDelete(); wifi_verbonden = true; return; }
 
@@ -358,7 +452,7 @@ static void _wifi_verbinden_intern() {
     //    Een open netwerk met internet gaat voor; zonder internet (bijv. havenportaal) blijft het
     //    een goede reserve, want de boordcomputer is dan nog steeds bereikbaar voor apparaten
     //    op datzelfde netwerk (bkos.local, bootkeuze).
-    if (wifi_open_auto && n_zicht > 0) {
+    if (wifi_open_auto && n_zicht > 0 && !_wifi_handm()) {
         String reserve = "";
         for (int i = 0; i < n_zicht && !wifi_verbonden; i++) {
             if (WiFi.encryptionType(i) != WIFI_AUTH_OPEN) continue;
@@ -490,7 +584,7 @@ void wifi_hotspot_stoppen() {
     // DNS/webapp/websocket stoppen gebeurt in wifi_hotspot_tick() (hoofdlus), zie wifi_hotspot_starten()
     WiFi.softAPdisconnect(true);
     _hs_actief = false;
-    WiFi.mode(wifi_verbonden ? WIFI_STA : WIFI_OFF);
+    WiFi.mode((wifi_verbonden || net_modus != NET_STANDALONE) ? WIFI_STA : WIFI_OFF);   // ESP-NOW heeft de radio nodig
 }
 
 void wifi_hotspot_tick() {
@@ -609,7 +703,7 @@ static void netwerk_taak(void* param) {
             _wv_naar_master = false;
             _wv_laad();
             String nu_ssid = WiFi.SSID();
-            if ((_wv_master[0] || _wv_ap()[0]) && WiFi.status() == WL_CONNECTED && nu_ssid != _wv_master && !wifi_ota_modus) {
+            if ((_wv_master[0] || _wv_ap()[0]) && WiFi.status() == WL_CONNECTED && nu_ssid != _wv_master && !wifi_ota_modus && !_wifi_handm()) {
                 bool bekend = false; WifiCred wc[WIFI_MAX_CREDS]; int cnt = _wc_laad(wc);
                 for (int i = 0; i < cnt; i++) if (_wv_master[0] && !strcmp(wc[i].ssid, _wv_master)) bekend = true;
                 bool sta_zicht = false, ap_zicht = false;
@@ -722,25 +816,45 @@ void getijdata_meer_laden_aanvragen(int station) {
 #endif
 }
 
-bool wifi_verbind(const char* ssid, const char* wachtwoord) {
+bool wifi_verbind(const char* ssid, const char* wachtwoord, int kanaal, const uint8_t* bssid) {
     // Eerst onthouden, pas dan verbinden: een zwakke of trage verbinding (bv.
     // repeater) mag het ingetypte wachtwoord niet kwijt laten raken. Een fout
     // wachtwoord wordt bij een nieuwe poging voor dezelfde SSID overschreven;
     // de achtergrondtaak probeert opgeslagen netwerken zelf opnieuw.
+    wifi_handmatig_bezig();   // achtergrondtaak niet ertussen (0.2.261202.1)
     wifi_creds_toevoegen(ssid, wachtwoord);
     _wv_laad();
     if (ssid && strcmp(ssid, _wv_voorkeur)) {   // zelf gekozen: dit netwerk gaat voortaan voor
         strncpy(_wv_voorkeur, ssid, sizeof(_wv_voorkeur) - 1); _wv_voorkeur[sizeof(_wv_voorkeur) - 1] = 0;
         _wv_bewaar("voorkeur", _wv_voorkeur);
     }
-    WiFi.disconnect(true);
-    vTaskDelay(200 / portTICK_PERIOD_MS);
+    WiFi.disconnect(false);
+    vTaskDelay(300 / portTICK_PERIOD_MS);
     _wifi_kies_sterkste_ap();
-    WiFi.begin(ssid, wachtwoord);
+    const char* pw = wachtwoord ? wachtwoord : "";
     unsigned long t = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t < 25000) delay(300);
+#if PLATFORM_ESP32
+    if (bssid && kanaal > 0) {   // gericht naar het sterkste access point uit de scan van het WIFI-scherm
+        logboek_log("WiFi: handmatig '%s' via %02X:%02X:%02X:%02X:%02X:%02X kan %d", ssid,
+                    bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], kanaal);
+        WiFi.begin(ssid, pw, kanaal, bssid);
+        while (WiFi.status() != WL_CONNECTED && millis() - t < 12000) { wifi_handmatig_bezig(); delay(300); }
+        if (WiFi.status() != WL_CONNECTED) {
+            logboek_log("WiFi: handmatig '%s' gericht mislukt (status %d), nu zonder BSSID", ssid, (int)WiFi.status());
+            WiFi.disconnect(false);
+            vTaskDelay(300 / portTICK_PERIOD_MS);
+        }
+    }
+#endif
+    if (WiFi.status() != WL_CONNECTED) {
+        if (!bssid) logboek_log("WiFi: handmatig '%s'", ssid);
+        WiFi.begin(ssid, pw);
+        while (WiFi.status() != WL_CONNECTED && millis() - t < 25000) { wifi_handmatig_bezig(); delay(300); }
+    }
     wifi_verbonden = (WiFi.status() == WL_CONNECTED);
+    logboek_log("WiFi: handmatig '%s' %s na %lu ms (status %d)", ssid, wifi_verbonden ? "VERBONDEN" : "MISLUKT", millis() - t, (int)WiFi.status());
     if (wifi_verbonden) {
+        _wifi_handm_ms = 0;
         ntp_forceer_hersync();  // nieuw netwerk kan een andere/betere NTP-route hebben
     }
     return wifi_verbonden;

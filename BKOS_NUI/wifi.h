@@ -49,7 +49,8 @@ void wifi_loop();
 bool wifi_check();
 void wifi_reset();
 bool wifi_verbind(const char* ssid, const char* wachtwoord, int kanaal = 0, const uint8_t* bssid = nullptr);
-void wifi_handmatig_bezig();   // WIFI-scherm scant/verbindt: achtergrondtaak 60 s niet ertussen
+void wifi_handmatig_bezig();
+bool wifi_verbinden_bezig();   // er loopt een verbindingspoging (ESP-NOW zendt dan even niet, max 30 s)   // WIFI-scherm scant/verbindt: achtergrondtaak 60 s niet ertussen
 // Netwerkkeuze (0.2.261130.11): zelf gekozen netwerk gaat voor, daarna (slave) het netwerk van de master,
 // daarna het sterkste signaal. Zo blijven master en slave op hetzelfde netwerk = zelfde kanaal (ESP-NOW).
 void wifi_master_ssid_zet(const char* ssid, const char* ap);   // slave: netwerk + hotspot van de master (via ESP-NOW)

@@ -78,7 +78,8 @@ static bool _rx_q_klaar() {
     return _rx_q_buf != nullptr;
 }
 static int              _rx_len_huidig = 0;   // ontvangen lengte van het pakket dat _verwerk nu behandelt
-NetDiag netd = {};   // netwerkdiagnose-tellers (bkos_net.h)
+NetDiag netd = {};
+volatile uint32_t net_tx_stil = 0;   // 0.2.261205.1: niet verzonden omdat wifi aan het verbinden was
 
 // Uitgaande commando-retry (slave → master): IO_TOGGLE/IO_NAAM zijn losse,
 // onbevestigde esp_now_send()-oproepen — als de master op dat moment sliep
@@ -86,11 +87,16 @@ NetDiag netd = {};   // netwerkdiagnose-tellers (bkos_net.h)
 // _stuur_io_toggle()/_stuur_io_naam() verstuurde opdracht krijgt daarom een
 // oplopend req_id mee en wordt hier ook gebufferd; zolang er geen NET_MSG_CMD_ACK
 // met datzelfde id terugkomt, wordt hij periodiek herhaald (tot een maximum).
-#define NET_TX_Q            4
+// 0.2.261205.1: eerste 8 herhalingen al na 300 ms (was elke 4 s: één verloren pakket = 4 s wachten op de
+// slave, precies de trage kleur/lampen die Brendan zag), daarna elke 4 s.
+#define NET_TX_Q            8
+#define NET_TX_RETRY_SNEL_MS 300UL
+#define NET_TX_SNEL_N       8
 #define NET_TX_RETRY_MS     4000UL
-#define NET_TX_MAX_POGINGEN 20   // ~80s, daarna opgeven
+#define NET_TX_MAX_POGINGEN 24   // ~2,4 s snel + ~64 s traag, daarna opgeven
 struct _NetTxItem {
     bool     actief;
+    uint8_t  req;        // req_id waarop de CMD_ACK wacht
     uint32_t volgende_ms;
     uint8_t  pogingen;
     int      data_len;
@@ -98,6 +104,7 @@ struct _NetTxItem {
 };
 static _NetTxItem _tx_q[NET_TX_Q];
 static uint8_t    _tx_req_id_teller = 0;
+static uint8_t _tx_req_nieuw() { if (++_tx_req_id_teller == 0) _tx_req_id_teller = 1; return _tx_req_id_teller; }
 
 static unsigned long _last_scherm_status = 0;  // slave: laatste NET_MSG_SCHERM_STATUS-broadcast
 #endif
@@ -316,6 +323,10 @@ static void _peer_registreren(const uint8_t* mac) {
 }
 
 static void _stuur(const uint8_t* mac, const NetPaket& pkt, int data_len = 0) {
+    // Test/oplossing: de slave vond open netwerken nooit (reden 201, ook gericht op een sterk AP) terwijl hij
+    // ondertussen ESP-NOW verstuurde — elk verzonden pakket trekt de radio terug naar het eigen kanaal, midden
+    // in de zoektocht van de verbindingspoging. Tijdens een poging (max 30 s) daarom niets versturen.
+    if (wifi_verbinden_bezig()) { net_tx_stil++; return; }
     _peer_registreren(mac);
     int len = (int)(sizeof(NetPaket) - sizeof(pkt.data)) + data_len;
     netd.tx++;
@@ -324,14 +335,19 @@ static void _stuur(const uint8_t* mac, const NetPaket& pkt, int data_len = 0) {
 
 
 // Bewaar een kopie van een net verstuurd commando voor retry (zie NET_TX_Q hierboven).
-static void _tx_q_toevoegen(const NetPaket& pkt, int data_len) {
+static void _tx_q_toevoegen(const NetPaket& pkt, int data_len, uint8_t req) {
+    // Een nieuwere vaarmodus/verlichtingsstand vervangt een oudere die nog herhaald wordt
+    // (anders kan een late herhaling de nieuwe keuze op de master terugzetten).
+    if (pkt.type == NET_MSG_APP_STATE)
+        for (int i = 0; i < NET_TX_Q; i++) if (_tx_q[i].actief && _tx_q[i].pkt.type == NET_MSG_APP_STATE) _tx_q[i].actief = false;
     for (int i = 0; i < NET_TX_Q; i++) {
         if (_tx_q[i].actief) continue;
         _tx_q[i].actief      = true;
+        _tx_q[i].req         = req;
         _tx_q[i].pogingen    = 0;
         _tx_q[i].data_len    = data_len;
         _tx_q[i].pkt         = pkt;
-        _tx_q[i].volgende_ms = millis() + NET_TX_RETRY_MS;
+        _tx_q[i].volgende_ms = millis() + NET_TX_RETRY_SNEL_MS;
         return;
     }
     // Queue vol (4 tegelijk onbevestigd, zeldzaam) — dit commando wordt niet herhaald
@@ -347,7 +363,7 @@ static void _tx_retry_verwerk() {
         if (!_tx_q[i].actief || nu < _tx_q[i].volgende_ms) continue;
         if (_tx_q[i].pogingen >= NET_TX_MAX_POGINGEN) { _tx_q[i].actief = false; continue; }
         _tx_q[i].pogingen++;
-        _tx_q[i].volgende_ms = nu + NET_TX_RETRY_MS;
+        _tx_q[i].volgende_ms = nu + (_tx_q[i].pogingen < NET_TX_SNEL_N ? NET_TX_RETRY_SNEL_MS : NET_TX_RETRY_MS);
         _stuur(net_master_mac, _tx_q[i].pkt, _tx_q[i].data_len);
     }
 }
@@ -355,7 +371,7 @@ static void _tx_retry_verwerk() {
 // Wis een retry-entry zodra de master 'm bevestigd heeft (NET_MSG_CMD_ACK).
 static void _tx_q_ack_verwerk(uint8_t req_id) {
     for (int i = 0; i < NET_TX_Q; i++)
-        if (_tx_q[i].actief && _tx_q[i].pkt.data[2] == req_id) _tx_q[i].actief = false;
+        if (_tx_q[i].actief && _tx_q[i].req == req_id) _tx_q[i].actief = false;
 }
 
 // Master → slave: bevestig ontvangst/verwerking van een IO_TOGGLE/IO_NAAM-commando.
@@ -417,9 +433,9 @@ void net_deel_naar_master(uint8_t type, const uint8_t* data, int len, bool betro
     NetPaket pkt = {};
     _deel_pkt(pkt, type, data, len);
     if (len > (int)sizeof(pkt.data)) len = sizeof(pkt.data);
-    if (betrouwbaar && len >= 3) pkt.data[2] = ++_tx_req_id_teller;   // zie _tx_q_ack_verwerk (data[2])
+    if (betrouwbaar && len >= 3) pkt.data[2] = _tx_req_nieuw();   // zie _tx_q_ack_verwerk (data[2])
     _stuur(net_master_mac, pkt, len);
-    if (betrouwbaar && len >= 3) _tx_q_toevoegen(pkt, len);
+    if (betrouwbaar && len >= 3) _tx_q_toevoegen(pkt, len, pkt.data[2]);
 #endif
 }
 
@@ -990,6 +1006,8 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
             if (actief_scherm == SCREEN_MAIN) scherm_bouwen = true;
         } else if (pkt.modus != NET_MASTER && net_modus == NET_MASTER &&
                    idx >= 0 && net_peers[idx].bevestigd) {
+            uint8_t req = (_rx_len_huidig >= (int)(sizeof(NetPaket) - sizeof(pkt.data)) + 8) ? pkt.data[7] : 0;
+            if (req) _stuur_cmd_ack(mac, req);   // 0.2.261205.1: slave herhaalt tot deze bevestiging
             if (_boot_sync_actief) {
                 // Boot-sync venster: neem staat over van peer met hoogste uptime
                 uint32_t peer_uptime = 0;
@@ -1002,6 +1020,7 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
                 }
             } else {
                 // Normale werking: verwerk slave-staat en broadcast naar alle slaves
+                if (vaar_modus == (byte)pkt.data[0] && licht_instelling == (byte)pkt.data[1] && licht_cfg_idx == (byte)pkt.data[2]) break;
                 vaar_modus       = (byte)pkt.data[0];
                 licht_instelling = (byte)pkt.data[1];
                 licht_cfg_idx    = (byte)pkt.data[2];
@@ -1199,9 +1218,9 @@ static void _stuur_io_toggle(int kanaal, uint8_t staat) {
     strncpy(pkt.naam, net_eigen_naam, NET_NAAM_LEN - 1);
     pkt.data[0] = (uint8_t)kanaal;
     pkt.data[1] = staat;
-    pkt.data[2] = ++_tx_req_id_teller;   // voor NET_MSG_CMD_ACK-correlatie, zie _tx_q_*
+    pkt.data[2] = _tx_req_nieuw();   // voor NET_MSG_CMD_ACK-correlatie, zie _tx_q_*
     _stuur(net_master_mac, pkt, 3);
-    _tx_q_toevoegen(pkt, 3);
+    _tx_q_toevoegen(pkt, 3, pkt.data[2]);
 }
 
 static void _stuur_io_naam(const char* naam, uint8_t staat, uint8_t match_type) {
@@ -1213,11 +1232,11 @@ static void _stuur_io_naam(const char* naam, uint8_t staat, uint8_t match_type) 
     strncpy(pkt.naam, net_eigen_naam, NET_NAAM_LEN - 1);
     pkt.data[0] = staat;
     pkt.data[1] = match_type;
-    pkt.data[2] = ++_tx_req_id_teller;
+    pkt.data[2] = _tx_req_nieuw();
     strncpy((char*)&pkt.data[3], naam, IO_NAAM_LEN - 1);
     int len = 3 + IO_NAAM_LEN;
     _stuur(net_master_mac, pkt, len);
-    _tx_q_toevoegen(pkt, len);
+    _tx_q_toevoegen(pkt, len, pkt.data[2]);
 }
 #endif
 
@@ -1278,8 +1297,12 @@ void net_app_staat_sturen() {
         for (int i = 0; i < net_peers_cnt; i++)
             if (net_peers[i].bevestigd) _stuur(net_peers[i].mac, pkt, 7);
     } else if (net_master_bekend()) {
-        // Altijd sturen als master-MAC bekend is — ook tijdens boot-sync vóór PAIR_ACK
-        _stuur(net_master_mac, pkt, 7);
+        // Altijd sturen als master-MAC bekend is — ook tijdens boot-sync vóór PAIR_ACK.
+        // 0.2.261205.1: met req_id in data[7] + snelle herhaling tot de master bevestigt. Was één los pakket:
+        // ging dat verloren, dan veranderde de vaarmodus op de master (en dus de lampen) nooit.
+        pkt.data[7] = _tx_req_nieuw();
+        _stuur(net_master_mac, pkt, 8);
+        if (net_gepaard) _tx_q_toevoegen(pkt, 8, pkt.data[7]);
     }
 #endif
 }

@@ -133,6 +133,7 @@ struct NetDiag {
     uint32_t verwerk_max_ms;  // langste verwerking van de ontvangstwachtrij in één ronde
 };
 extern NetDiag netd;
+extern volatile uint32_t net_tx_stil;   // ESP-NOW-pakketten niet verzonden tijdens een wifi-verbindingspoging
 
 // ─── Functies ─────────────────────────────────────────────────────────────────
 void        net_setup();

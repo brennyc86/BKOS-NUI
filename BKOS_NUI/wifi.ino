@@ -280,6 +280,7 @@ static int    _wk_n = 0;
 // GUI (WIFI-scherm) scant/verbindt zelf: de achtergrondtaak blijft er 60 s tussenuit — twee taken die
 // door elkaar WiFi.begin() en scans doen, breken elkaars poging af (reden 201/8).
 static volatile unsigned long _wifi_handm_ms = 0;
+static volatile unsigned long _wv_bezig_ms = 0;   // verbindingspoging loopt (zie wifi_verbinden_bezig)
 static bool _wifi_handm() { return _wifi_handm_ms && millis() - _wifi_handm_ms < 60000UL; }
 void wifi_handmatig_bezig() { _wifi_handm_ms = millis(); if (!_wifi_handm_ms) _wifi_handm_ms = 1; }
 
@@ -356,6 +357,7 @@ static bool _wifi_wacht(int ms) {
 static bool _wk_probeer(int k, bool tweede) {
     WKand& c = _wk[k];
     const char* pw = c.pass;
+    if (_wv_bezig_ms) _wv_bezig_ms = millis() | 1;   // per kandidaat opnieuw 30 s ESP-NOW-stilte
     unsigned long t0 = millis();
 #if PLATFORM_ESP32
     if (c.heeft_bssid && c.ch > 0) {
@@ -376,9 +378,32 @@ static bool _wk_probeer(int k, bool tweede) {
     return false;
 }
 
+// 0.2.261205.1: zolang een verbindingspoging loopt zendt ESP-NOW niets (zie _stuur in bkos_net.ino).
+bool wifi_verbinden_bezig() { unsigned long b = _wv_bezig_ms; return b && millis() - b < 30000UL; }
+static uint32_t _wv_tx_stil() {
+#if PLATFORM_ESP32
+    return net_tx_stil;
+#else
+    return 0;
+#endif
+}
+static uint32_t _wv_bezig_start() { _wv_bezig_ms = millis() | 1; return _wv_tx_stil(); }
+static void _wv_bezig_eind(uint32_t stil0) {
+    _wv_bezig_ms = 0;
+    logboek_log("WiFi: verbindingspoging klaar (%s), ESP-NOW %lu pakket(ten) opgehouden",
+                WiFi.status() == WL_CONNECTED ? "verbonden" : "niet verbonden", (unsigned long)(_wv_tx_stil() - stil0));
+}
+
+static void _wifi_verbinden_kern();
 static void _wifi_verbinden_intern() {
     if (WiFi.status() == WL_CONNECTED) { wifi_verbonden = true; return; }
     if (_wifi_handm()) return;   // het WIFI-scherm is zelf bezig
+    uint32_t s0 = _wv_bezig_start();
+    _wifi_verbinden_kern();
+    _wv_bezig_eind(s0);
+}
+
+static void _wifi_verbinden_kern() {
     WiFi.mode(wifi_hotspot_actief() ? WIFI_AP_STA : WIFI_STA);
 #if PLATFORM_ESP32
     // WiFi-modemslaap (standaard aan) laat de radio tussen beacons in slapen
@@ -822,6 +847,7 @@ bool wifi_verbind(const char* ssid, const char* wachtwoord, int kanaal, const ui
     // wachtwoord wordt bij een nieuwe poging voor dezelfde SSID overschreven;
     // de achtergrondtaak probeert opgeslagen netwerken zelf opnieuw.
     wifi_handmatig_bezig();   // achtergrondtaak niet ertussen (0.2.261202.1)
+    uint32_t stil0 = _wv_bezig_start();   // ESP-NOW even stil (0.2.261205.1)
     wifi_creds_toevoegen(ssid, wachtwoord);
     _wv_laad();
     if (ssid && strcmp(ssid, _wv_voorkeur)) {   // zelf gekozen: dit netwerk gaat voortaan voor
@@ -852,6 +878,7 @@ bool wifi_verbind(const char* ssid, const char* wachtwoord, int kanaal, const ui
         while (WiFi.status() != WL_CONNECTED && millis() - t < 25000) { wifi_handmatig_bezig(); delay(300); }
     }
     wifi_verbonden = (WiFi.status() == WL_CONNECTED);
+    _wv_bezig_eind(stil0);
     logboek_log("WiFi: handmatig '%s' %s na %lu ms (status %d)", ssid, wifi_verbonden ? "VERBONDEN" : "MISLUKT", millis() - t, (int)WiFi.status());
     if (wifi_verbonden) {
         _wifi_handm_ms = 0;

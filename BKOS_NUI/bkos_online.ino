@@ -29,6 +29,7 @@ static char  _code[8] = "";
 static unsigned long _code_tot = 0;
 static int   _leden = 0;
 static int   _slot_c[ONLINE_KLANTEN] = {0};          // relay-klantnummer per plek (0 = vrij)
+static unsigned long _slot_ms[ONLINE_KLANTEN] = {0};  // laatste bericht van die klant (oudste = verweesd)
 static QueueHandle_t _in_q = nullptr, _uit_q = nullptr;
 static uint32_t _weg = 0;                             // uitgaande berichten weggegooid (wachtrij vol)
 static const char* volatile _status = "UIT";   // altijd een vaste tekst (geen String: taak schrijft, GUI leest)
@@ -233,8 +234,18 @@ void online_verwerk() {
             int c = atoi(p + 1); const char* a = strchr(p, '|');
             int s = _slot_van(c);
             if (s < 0) s = _slot_van(0);
+            if (s < 0 && c > 0 && a) {
+                // .2 (6 dec): alle plekken bezet. Een telefoon die sliep of van netwerk wisselde laat bij de
+                // relay vaak een dode verbinding achter die nog een plek houdt; na drie keer werd een nieuwe
+                // app-verbinding stil genegeerd: wel gegevens (rondzendingen gaan naar elke app), maar geen
+                // auth_ok en geen bediening ("inlog kwijt"). Nu: de plek die het langst niets zei maakt plaats.
+                s = 0;
+                for (int i = 1; i < ONLINE_KLANTEN; i++) if ((long)(_slot_ms[i] - _slot_ms[s]) < 0) s = i;
+                logboek_log("online: plek van klant %d vrijgemaakt", _slot_c[s]);
+                _slot_c[s] = 0; bkos_online_dicht(s);
+            }
             if (c > 0 && s >= 0 && a) {
-                _slot_c[s] = c;
+                _slot_c[s] = c; _slot_ms[s] = millis();
                 const char* nm = strchr(a + 1, '|');
                 logboek_log("online: app-klant %d (%s)", c, nm ? nm + 1 : "?");
                 bkos_online_open(s, _niveau(a + 1));
@@ -244,7 +255,7 @@ void online_verwerk() {
             if (s >= 0 && _slot_c[s]) { _slot_c[s] = 0; bkos_online_dicht(s); }
         } else if (t == 'm') {                         // m<c>|<bericht>
             int s = _slot_van(atoi(p + 1)); const char* a = strchr(p, '|');
-            if (s >= 0 && _slot_c[s] && a) bkos_online_rx(s, String(a + 1));
+            if (s >= 0 && _slot_c[s] && a) { _slot_ms[s] = millis(); bkos_online_rx(s, String(a + 1)); }
         } else if (t == 'k') {                         // k<code>|<seconden>|<leden>
             const char* a = strchr(p, '|');
             if (a && a - p - 1 < (int)sizeof(_code)) {

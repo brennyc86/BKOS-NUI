@@ -47,11 +47,24 @@ n = html.count("_bkLs('bkos_weergave','klassiek')")
 if n < 1: sys.exit("bkos_weergave-standaard niet gevonden")
 html = html.replace("_bkLs('bkos_weergave','klassiek')", "_bkLs('bkos_weergave','bkos')")
 
+# Iconen (tools/maak_app_iconen.py): Brendans BK-logo, donkergroene ovaal met beige letters
+ICONEN = ["favicon.svg", "favicon-16.png", "favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png",
+          "icon-maskable-512.png", "logo.svg", "manifest.webmanifest"]
+for _f in ICONEN:
+    if not (root / "app" / _f).is_file():
+        sys.exit("app/" + _f + " ontbreekt: draai eerst tools/maak_app_iconen.py")
 css = r"""
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="favicon-16.png" type="image/png" sizes="16x16">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="BKOS Brug">
 <style>
 #bkosStart{position:fixed;inset:0;z-index:9999;background:#06131f;color:#e6f1f7;display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 #bkosStart .kaart{width:100%;max-width:420px}
-#bkosStart h1{margin:0 0 4px;font-size:28px;letter-spacing:.5px}
+#bkosStart h1{margin:0 0 4px;font-size:28px;letter-spacing:.5px;display:flex;align-items:center;gap:12px}
+#bkosStart h1 img{height:34px;width:auto}
 #bkosStart p{margin:0 0 18px;color:#8fb3c7;font-size:14px;line-height:1.4}
 #bkosStart button,#bkosStart a.knop{display:block;width:100%;box-sizing:border-box;margin:0 0 10px;padding:16px;border:0;border-radius:12px;background:#0e3a55;color:#7fe3ff;font-size:17px;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
 #bkosStart button.sec,#bkosStart a.sec{background:#0b2233;color:#9ec3d6}
@@ -75,6 +88,8 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
 #bkosOnline .rij{display:flex;gap:8px}
 #bkosOnline .rij input{flex:1;min-width:0;padding:12px;border-radius:10px;border:1px solid #1d4660;background:#06131f;color:#e6f1f7;font-size:17px;letter-spacing:3px;text-transform:uppercase}
 #bkosOnline .rij button{width:auto;margin:0;padding:12px 16px}
+#bkosStatus{display:none;position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:9998;background:rgba(15,36,25,.96);color:#efe6cf;border:1px solid #d8c48e;border-radius:12px;padding:10px 12px;font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,.5)}
+#bkosStatus a{color:#d8c48e;margin-left:8px;white-space:nowrap}
 #bkosStart button.klein{display:inline-block;width:auto;padding:6px 10px;font-size:12px;margin:0;background:transparent;color:#8fb3c7}
 </style>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
@@ -83,8 +98,9 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
 
 overlay = r"""
 <div id="bkosBanner"></div>
+<div id="bkosStatus" role="status"></div>
 <div id="bkosStart"><div class="kaart">
-  <h1>BKOS Brug</h1>
+  <h1><img src="logo.svg" alt="">BKOS Brug</h1>
   <p id="bkosSub">Je boordcomputers. Tik op een tegel om te verbinden.</p>
   <div id="bkosOnline">
     <h2>&#127760; Via internet</h2>
@@ -163,51 +179,160 @@ js = r"""
 
   // Via internet: echte WebSocket naar de relay, die de berichten met de boordcomputer uitwisselt.
   // Zelfde gedrag als een WebSocket naar de boordcomputer zelf; relay-statusberichten worden hier afgevangen.
+  //
+  // Zelfherstellend (6 dec 2026): na lang openstaan, slaapstand of een netwerkwissel viel de app vroeger terug
+  // naar het startscherm ("inlog kwijt"): één mislukte poging (token verversen zonder netwerk, /check,
+  // boot even offline, 15 s geen gegevens) = terug() zonder nieuwe poging. Nu blijft de app bij de boot en
+  // probeert hij stil opnieuw (oplopende wachttijd tot 30 s, meteen bij terugkomen in beeld of weer internet),
+  // met een balk onderin die zegt wat er aan de hand is. Alleen als het echt niet kan (account niet gekoppeld,
+  // uitgelogd bij Google, of de allereerste verbinding lukt 3x niet) terug naar het startscherm.
+  var relay={reden:'', fouten:0, tokenVers:false, wekker:null, wekTimer:null, ooitVerbonden:false, authKlaar:false, parkTimer:null};
+  function startZichtbaar(){ return $('bkosStart').style.display!=='none'; }
+  function relayStatus(t, klaar){
+    var b=$('bkosStatus'); if(!b) return;
+    if(!t || !online){ b.style.display='none'; return; }
+    if(startZichtbaar()){ b.style.display='none'; melding(t); return; }
+    melding('');
+    b.innerHTML='<span>'+esc(t)+'</span>'
+      +(klaar?'':' <a href="#" onclick="BKOS_UI.nuProberen();return false;">nu proberen</a>')
+      +' <a href="#" onclick="BKOS_UI.terug();return false;">overzicht</a>';
+    b.style.display='block';
+  }
+  relay.wek=function(){   // wachtende poging meteen doen (terug in beeld, weer internet, "nu proberen")
+    var f=relay.wekker; if(!f) return;
+    relay.wekker=null; clearTimeout(relay.wekTimer); f();
+  };
   function RelaySocket(boot){
     window.BKOS_VIA_INTERNET=true;   // webapp: geen pincode, geen BERICHT (ingelogd met Google)
     var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null;
-    var w=null, dicht=false, geopend=false, gegevens=false;
+    var w=null, dicht=false, gemeld=false, geopend=false, gegevens=false, authOk=false, timers=[];
+    var naam=boot.naam||'De boot';
+    function na(ms,f){ timers.push(setTimeout(f,ms)); }
+    function stopTimers(){ timers.forEach(clearTimeout); timers=[]; }
     s.send=function(t){ if(w&&w.readyState===1) w.send(t); };
-    s.close=function(){ dicht=true; if(w) try{w.close();}catch(e){} };
-    melding('Verbinden met '+(boot.naam||'de boot')+' via internet…');
-    var token=null;
-    fbAuth.currentUser.getIdToken().then(function(tok){
-      token=tok;
-      // Eerst controleren (gewone https-aanvraag): bij een weigering zie je de echte reden
-      return fetchEcht(RELAY+'/check?boot='+encodeURIComponent(boot.id),{headers:{'Authorization':'Bearer '+tok}}).then(function(r){ return r.json(); });
-    }).then(function(c){
+    function meldDicht(){ if(gemeld) return; gemeld=true; s.readyState=3; if(s.onclose) s.onclose({}); }   // precies één keer
+    s.close=function(){
+      dicht=true; stopTimers(); if(relay.wekker===start) relay.wekker=null;
+      if(w && w.onclose){ try{w.close();}catch(e){ meldDicht(); } }   // w.onclose meldt het
+      else setTimeout(meldDicht,0);                                     // nog geen WebSocket (wachten/token/check)
+    };
+    // Poging mislukt: definitief = terug naar het startscherm, anders sluiten → de webapp verbindt opnieuw
+    // (connect() na 2 s) en de volgende RelaySocket wacht de oplopende tijd af.
+    function mislukt(tekst, definitief){
       if(dicht) return;
-      if(!c||!c.ok){ throw new Error((c&&c.fout)||'controle mislukt'); }
-      var tok=token;
-      w=new WebSocket(RELAY.replace('https','wss')+'/verbind?boot='+encodeURIComponent(boot.id)+'&token='+encodeURIComponent(tok));
-      w.onopen=function(){ geopend=true; };
-      // Komt er na "online" binnen 15 s niets van de boordcomputer, dan hangt zijn verbinding (bv. net van netwerk gewisseld)
-      setTimeout(function(){ if(!dicht && geopend && !gegevens){
-        BKOS_UI.terug();
-        melding((boot.naam||'De boot')+' reageert niet via internet. Staat ONLINE TOEGANG op de boordcomputer op VERBONDEN? Na een netwerkwissel kan dat tot 2 minuten duren.');
-      } }, 15000);
-      w.onmessage=function(ev){
-        if(typeof ev.data==='string' && ev.data.indexOf('{"t":"relay"')===0){
-          try{ var r=JSON.parse(ev.data);
-            if(r.status==='online'){ melding(''); if(s.readyState!==1){ s.readyState=1; $('bkosStart').style.display='none'; banner(); if(s.onopen) s.onopen({}); } }
-            else if(r.status==='offline'){ melding(esc(boot.naam||'De boot')+' is nu niet online (geen internet aan boord, of ONLINE TOEGANG staat uit).'); }
-          }catch(e){}
-          return;
+      dicht=true; stopTimers();
+      if(w){ w.onclose=null; try{w.close();}catch(e){} }
+      relay.fouten++; relay.reden=tekst;
+      if(definitief || (!relay.ooitVerbonden && relay.fouten>=3)){
+        gemeld=true; s.readyState=3; BKOS_UI.terug(); melding(tekst); return;
+      }
+      relayStatus(tekst+' Opnieuw proberen…');
+      meldDicht();
+    }
+    function start(){
+      if(dicht) return;
+      // In de achtergrond of zonder internet niet proberen: wachten tot het weer kan (scheelt accu en foute meldingen)
+      if(document.hidden){ relay.wekker=start; return; }
+      if(!navigator.onLine){ relay.wekker=start; relayStatus('Geen internet op dit apparaat. Wacht tot het terug is…', true); return; }
+      if(!fbAuth || !relay.authKlaar){ relay.wekker=start; return; }   // Google-inlog wordt nog ingelezen
+      if(!fbAuth.currentUser){ mislukt('Je bent niet (meer) ingelogd met Google. Log opnieuw in.', true); return; }
+      relayStatus(relay.fouten?(relay.reden+' Opnieuw verbinden…'):'Verbinden met '+naam+' via internet…', true);
+      var token=null, vers=relay.tokenVers;
+      fbAuth.currentUser.getIdToken(vers).then(function(tok){
+        token=tok;
+        // Eerst controleren (gewone https-aanvraag): bij een weigering zie je de echte reden
+        return fetchEcht(RELAY+'/check?boot='+encodeURIComponent(boot.id),{headers:{'Authorization':'Bearer '+tok}}).catch(function(){
+          throw new Error('Geen verbinding met de BKOS-server'+(navigator.onLine?' (internet hapert?).':' (geen internet).'));
+        }).then(function(r){
+          return r.json().catch(function(){ return {ok:false, fout:'server antwoordt niet goed ('+r.status+')'}; }).then(function(c){ c=c||{}; c._status=r.status; return c; });
+        });
+      }, function(e){
+        var code=(e&&e.code)||'';
+        // Verversen van de Google-inlog mislukt. Netwerk = gewoon later opnieuw; verlopen/ingetrokken = echt uitgelogd.
+        if(/network|internal|timeout/.test(code) || !navigator.onLine) throw new Error('Google-inlog verversen lukt nu niet (geen internet?).');
+        var fout=new Error('Je Google-inlog is verlopen ('+(code||(e&&e.message)||e)+'). Log opnieuw in.'); fout.definitief=true; throw fout;
+      }).then(function(c){
+        if(dicht) return;
+        if(c._status===401){
+          // Token geweigerd: eerst één keer een vers token halen; lukt dat ook niet, dan blijven proberen met de reden erbij
+          var eerder=relay.tokenVers; relay.tokenVers=true;
+          var f4=new Error('Aanmelding bij de BKOS-server geweigerd: '+(c.fout||'onbekend')+'.'); f4.snel=!eerder; throw f4;
         }
-        if(!gegevens){ gegevens=true; melding(''); }
-        if(s.onmessage) s.onmessage(ev);
-      };
-      w.onclose=function(ev){
-        if(!geopend && !dicht) melding('Geen verbinding met de BKOS-server: '+(navigator.onLine?'geen toegang tot deze boot of inloggen verlopen (log opnieuw in).':'geen internet.'));
-        s.readyState=3; if(s.onclose) s.onclose({});
-      };
-      w.onerror=function(e){ if(s.onerror) s.onerror(e); };
-    }).catch(function(e){
-      dicht=true; s.readyState=3;
-      BKOS_UI.terug();
-      melding('Verbinden lukt niet: '+((e&&e.message)||e));
-    });
+        if(c._status===403){ var f=new Error(c.fout||'Geen toegang tot deze boot.'); f.definitief=true; throw f; }
+        if(!c.ok) throw new Error('BKOS-server: '+(c.fout||'controle mislukt')+'.');
+        relay.tokenVers=false;
+        w=new WebSocket(RELAY.replace('https','wss')+'/verbind?boot='+encodeURIComponent(boot.id)+'&token='+encodeURIComponent(token));
+        w.onopen=function(){ geopend=true; };
+        w.onmessage=function(ev){
+          if(dicht) return;
+          if(typeof ev.data==='string' && ev.data.indexOf('{"t":"relay"')===0){
+            try{ var r=JSON.parse(ev.data);
+              if(r.status==='online'){
+                if(s.readyState!==1){
+                  s.readyState=1; relay.ooitVerbonden=true;
+                  $('bkosStart').style.display='none'; banner(); if(s.onopen) s.onopen({});
+                  relayStatus(naam+' is online, gegevens ophalen…', true);
+                  // Komt er daarna niets van de boordcomputer, dan hangt zijn kant (bv. net van netwerk gewisseld)
+                  na(15000,function(){ if(!gegevens && !document.hidden) mislukt(naam+' reageert niet via internet (na een netwerkwissel aan boord kan dat tot 2 minuten duren).'); });
+                }
+              } else if(r.status==='offline'){
+                // Niet opnieuw verbinden: de relay meldt vanzelf "online" zodra de boot terug is
+                relayStatus(naam+' is nu niet online (geen internet aan boord, of ONLINE TOEGANG staat uit). Wachten tot hij terugkomt…', true);
+              }
+            }catch(e){}
+            return;
+          }
+          if(!gegevens){
+            gegevens=true;
+            // Gegevens maar geen auth_ok = de boordcomputer kent deze verbinding niet (bericht kwijt of al zijn
+            // plekken bezet door oude verbindingen): je ziet alles maar bedienen kan niet. Opnieuw aanmelden.
+            na(12000,function(){ if(!authOk && !document.hidden) mislukt('De boordcomputer heeft deze verbinding niet aangemeld.'); });
+          }
+          if(!authOk && typeof ev.data==='string' && ev.data.indexOf('{"t":"auth_ok"')===0){
+            authOk=true; relay.fouten=0; relayStatus('');
+          }
+          if(s.onmessage) s.onmessage(ev);
+        };
+        w.onclose=function(){
+          if(dicht){ meldDicht(); return; }   // zelf gesloten (terug, hartslag, parkeren, nu proberen)
+          if(!geopend){ mislukt('Geen verbinding met de BKOS-server'+(navigator.onLine?'.':' (geen internet).')); return; }
+          dicht=true; stopTimers();
+          relayStatus('Verbinding met '+naam+' weggevallen. Opnieuw verbinden…', true);
+          meldDicht();
+        };
+        w.onerror=function(e){ if(s.onerror) s.onerror(e); };
+      }).catch(function(e){
+        mislukt((e&&e.message)||String(e), !!(e&&e.definitief));
+        if(e&&e.snel) relay.fouten=Math.max(0, relay.fouten-1);   // vers token: meteen herkansen
+      });
+    }
+    // Oplopende wachttijd na mislukte pogingen (bovenop de 2 s van de webapp): 0, 2, 4, 8, 16, 30 s
+    var wacht=relay.fouten ? Math.min(30000, 1000*Math.pow(2, relay.fouten)) : 0;
+    if(wacht && !document.hidden){
+      relayStatus(relay.reden+' Nieuwe poging over '+Math.round(wacht/1000)+' s.');
+      relay.wekker=start; relay.wekTimer=setTimeout(function(){ if(relay.wekker===start){ relay.wekker=null; start(); } }, wacht);
+    } else start();
   }
+  // Terug in beeld / weer internet: wachtende poging meteen, en een verbinding die tijdens de slaap stil is
+  // gevallen meteen vervangen (de hartslag van de webapp zou er anders tot 15 s over doen).
+  function relayWakker(){
+    if(!online) return;
+    clearTimeout(relay.parkTimer); relay.parkTimer=null;
+    if(document.hidden) return;
+    relay.fouten=Math.min(relay.fouten,1);
+    if(relay.wekker){ relay.wek(); return; }
+    var stil=Date.now()-(window.wsLaatste||0);
+    if(huidigSocket && huidigSocket.readyState===1 && stil>10000){ relay.fouten=0; huidigSocket.close(); }
+  }
+  document.addEventListener('visibilitychange',function(){
+    if(!document.hidden){ relayWakker(); if(fbAuth&&fbAuth.currentUser&&startZichtbaar()) onlineLaad(); return; }
+    // Lang op de achtergrond: verbinding netjes sluiten (anders blijft er bij de relay een dode verbinding
+    // hangen die bij de boordcomputer een plek bezet); bij terugkomen verbindt de app vanzelf opnieuw.
+    clearTimeout(relay.parkTimer);
+    relay.parkTimer=setTimeout(function(){ if(document.hidden && online && huidigSocket && huidigSocket.readyState===1) huidigSocket.close(); }, 60000);
+  });
+  window.addEventListener('online', relayWakker);
+  window.addEventListener('pageshow', function(ev){ if(ev.persisted) relayWakker(); });
   function relayVraag(pad,body){
     return fbAuth.currentUser.getIdToken().then(function(tok){
       return fetchEcht(RELAY+pad,{method:body?'POST':'GET',headers:{'Authorization':'Bearer '+tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
@@ -336,9 +461,13 @@ js = r"""
     openOnline:function(id){
       var b=null; onlineBoten.forEach(function(x){ if(x.id===id) b=x; });
       if(!b) return;
+      var oud=huidigSocket; huidigSocket=null;
+      if(oud){ oud.onclose=null; oud.close(); }   // anders draait een oude poging (bv. andere boot) stil door
+      relay.fouten=0; relay.tokenVers=false; relay.ooitVerbonden=false; relay.wekker=null;
       melding(''); device=null; info=null; online=b; fetchUit(); connect();
       try{ localStorage.setItem('bkos_app_laatste',b.id); }catch(e){}
     },
+    nuProberen:function(){ relay.fouten=0; if(relay.wekker) relay.wek(); else if(huidigSocket) huidigSocket.close(); },
     inloggen:function(){
       melding('');
       fbAuth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(function(e){
@@ -359,6 +488,7 @@ js = r"""
     },
     terug:function(){
       var s=huidigSocket; device=null; huidigSocket=null; online=null;
+      relay.wekker=null; clearTimeout(relay.wekTimer); relay.fouten=0; relayStatus(''); melding('');
       if(s) s.close();
       $('bkosStart').style.display='flex'; $('bkosBanner').style.display='none'; $('botenBalk').style.display='none';
       teken();
@@ -384,6 +514,11 @@ js = r"""
       firebase.initializeApp(FB); fbAuth=firebase.auth();
       if(linkCode && $('bkosCode')){ $('bkosCode').value=linkCode; melding('Log in met Google om deze boot aan je account te koppelen.'); }
       fbAuth.onAuthStateChanged(function(u){
+        relay.authKlaar=true;
+        if(online){
+          if(u) relay.wek();   // verbinding wachtte op het inlezen van de Google-inlog
+          else { BKOS_UI.terug(); melding('Je bent uitgelogd bij Google. Log opnieuw in om via internet te verbinden.'); }
+        }
         $('bkosUit').style.display=u?'none':''; $('bkosIn').style.display=u?'':'none';
         if(u && linkCode){ var c=linkCode; linkCode=''; $('bkosCode').value=c; BKOS_UI.koppel(); }
         if(u){ $('bkosWie').textContent='Ingelogd als '+(u.email||u.displayName||''); onlineLaad(); }
@@ -421,4 +556,6 @@ if STARTPAGINA.is_dir():
     (doel / "fotos").mkdir(exist_ok=True)
     for f in (root / "app" / "fotos").glob("*.jpg"):
         shutil.copyfile(f, doel / "fotos" / f.name)
+    for f in ICONEN:
+        shutil.copyfile(root / "app" / f, doel / f)
     print("ook naar", doel)

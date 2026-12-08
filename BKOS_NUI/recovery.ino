@@ -1,4 +1,5 @@
 #include "fout_log.h"
+#include <Preferences.h>
 #include "logboek.h"
 #include "platform_fs.h"
 #include "recovery.h"
@@ -669,14 +670,26 @@ void recovery_crashrapport_auto() {
     _rc_layout();
     _rc_titel("CRASHRAPPORT");
     _rc_regel(0, "Onverwachte herstart: rapport naar Claude sturen...", C_TEXT, 1);
-    if (!wifi_verbind_opgeslagen()) { _rc_auto_bezig = 0; return; }
-
     char kop[200];
     {
         char k2[1200];
         snprintf(k2, sizeof(k2), "AUTOMATISCH NA HERSTART | %s | reden: %s | sporen bij herstart: %s\n%s\nBEWAKER: %s\nTIK-MONSTER: %s\n",
                  BKOS_NUI_VERSIE, reden, bkos_sporen_rtc(), paniek[0] ? paniek : "CRASH: -", bewaker[0] ? bewaker : "-", bkos_tik_rapport());
-        if (_rc_auto_deel(k2, "", 0)) recovery_crash_kort[0] = 0;   // aangekomen: niet meer doorsturen
+        // 0.2.261208.2: geen WiFi bij de herstart (bv. telefoon-hotspot weg terwijl niemand aan boord is) -> het
+        // rapport ging tot nu toe VERLOREN: de crashfoto werd later in het opstarten gewist en er werd nooit meer
+        // iets verstuurd (8 dec: 2 crashes van de master, niets binnengekomen). Nu: kop in NVS bewaren, crashfoto
+        // laten staan; slaap_diag_loop() verstuurt alles zodra er wel WiFi (en genoeg geheugen) is.
+        if (!wifi_verbind_opgeslagen()) {
+            Preferences pr;
+            if (pr.begin("diag", false)) { pr.putString("uitgesteld", k2); pr.putUChar("uitg_pog", 0); pr.end(); }
+            _rc_auto_bezig = 0;
+            return;
+        }
+        if (_rc_auto_deel(k2, "", 0)) {
+            recovery_crash_kort[0] = 0;   // aangekomen: niet meer doorsturen
+            Preferences pr;               // een ouder, uitgesteld rapport is hiermee achterhaald
+            if (pr.begin("diag", false)) { pr.remove("uitgesteld"); pr.end(); }
+        }
     }
 
     // Logboek van de vastgelopen start (nog niet geroteerd: index 0 + RTC-staart)

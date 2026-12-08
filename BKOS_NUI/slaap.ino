@@ -133,6 +133,7 @@ static RTC_NOINIT_ATTR uint32_t _auto_stuur_bezig;
 static bool _auto_sturen   = false;
 static bool _cd_aanwezig   = false;
 static char _herstart_kop[200] = "";
+static char* _uitgesteld_kop = nullptr;   // 0.2.261208.2: kop van een crashrapport dat bij de herstart niet weg kon (PSRAM)
 
 void bkos_spoor(const char* stap) {
 #if PLATFORM_ESP32
@@ -243,8 +244,16 @@ static void _auto_stuur_coredump() {
 static void _auto_stuur_taak(void*) {
     _auto_stuur_bezig = AUTO_STUUR_MAGIC;
     char kop[260];
-    snprintf(kop, sizeof(kop), "AUTOMATISCH NA HERSTART | %s | %s\n", BKOS_NUI_VERSIE, _herstart_kop);
-    _auto_stuur_deel(kop, "", 0);
+    if (_uitgesteld_kop) {
+        snprintf(kop, sizeof(kop), "UITGESTELD (bij de herstart geen WiFi; nu %s, %lu s in bedrijf) | ", BKOS_NUI_VERSIE, (unsigned long)(millis() / 1000UL));
+        if (_auto_stuur_deel(kop, _uitgesteld_kop, strlen(_uitgesteld_kop))) {
+            Preferences pr;
+            if (pr.begin("diag", false)) { pr.remove("uitgesteld"); pr.end(); }
+        }
+    } else {
+        snprintf(kop, sizeof(kop), "AUTOMATISCH NA HERSTART | %s | %s\n", BKOS_NUI_VERSIE, _herstart_kop);
+        _auto_stuur_deel(kop, "", 0);
+    }
     _auto_stuur_logboek(1, "LOGBOEK vorige start", false);
     _auto_stuur_logboek(0, "LOGBOEK huidige start (begin)", true);
     if (_cd_aanwezig) _auto_stuur_coredump();
@@ -258,7 +267,8 @@ void slaap_diag_loop() {
 #if PLATFORM_ESP32
     {   // automatisch versturen na een onverwachte herstart: 90 s na het opstarten, met WiFi, in een eigen taak
         static bool gestart = false;
-        if (_auto_sturen && !gestart && wifi_verbonden && millis() > 90000UL) {
+        if (_auto_sturen && !gestart && wifi_verbonden && millis() > 120000UL &&
+            heap_caps_get_free_size(MALLOC_CAP_INTERNAL) > 30000) {   // .2: TLS ±10-15 KB intern; niet als het krap is
             gestart = true;
             logboek_log("automatisch versturen na herstart: start");
             xTaskCreatePinnedToCore(_auto_stuur_taak, "auto_stuur", 8192, nullptr, 1, nullptr, 1);
@@ -540,6 +550,30 @@ void slaap_reset_reden_verwerken() {
     uint32_t stuur_vorig = _auto_stuur_bezig;
     _auto_stuur_bezig = 0;
 
+    // 0.2.261208.2: uitgesteld crashrapport (bij de herstart was er geen WiFi, zie recovery_crashrapport_auto()).
+    // Crashfoto dan laten staan en later versturen (slaap_diag_loop). Eindigde de vorige verzendpoging zelf in
+    // een herstart, dan telt dat als poging; na 2 mislukte pogingen opgeven (nooit een zelfversterkende lus).
+    bool uitgesteld = false;
+    {
+        Preferences pr;
+        if (pr.begin("diag", false)) {
+            String u = pr.getString("uitgesteld", "");
+            uint8_t pog = pr.getUChar("uitg_pog", 0);
+            if (u.length() && stuur_vorig == AUTO_STUUR_MAGIC) { pog++; pr.putUChar("uitg_pog", pog); }
+            if (u.length() && pog >= 2) {
+                pr.remove("uitgesteld");
+                logboek_log("uitgesteld crashrapport opgegeven: 2 verzendpogingen eindigden in een herstart");
+            } else if (u.length()) {
+                uitgesteld = true;
+                size_t n = u.length();
+                if (!_uitgesteld_kop) _uitgesteld_kop = (char*)heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                if (_uitgesteld_kop) { memcpy(_uitgesteld_kop, u.c_str(), n + 1); }
+                logboek_log("uitgesteld crashrapport wacht op WiFi (%u tekens)", (unsigned)n);
+            }
+            pr.end();
+        }
+    }
+
     // Crashfoto: bij een waakhond-/panic-herstart schrijft de chip zelf een coredump naar flash. Daarin staat welke
     // taak de processor op dat moment bezet hield, met zijn aanroepketen (PC-adressen; te ontleden met de ELF uit CI).
     if (esp_core_dump_image_check() == ESP_OK) {
@@ -555,8 +589,11 @@ void slaap_reset_reden_verwerken() {
             logboek_log("%s", r);
         } else logboek_log("crashfoto aanwezig, samenvatting niet leesbaar");
         free(cs);
-        esp_core_dump_image_erase();   // 0.2.261113.9: oude foto weg, zodat een volgende echt van de volgende crash is
+        // 0.2.261113.9: oude foto weg, zodat een volgende echt van de volgende crash is — behalve als het rapport
+        // nog niet verstuurd is (geen WiFi bij de herstart): dan gaat hij later mee (_auto_stuur_taak).
+        if (!uitgesteld) esp_core_dump_image_erase();
     }
+    if (uitgesteld) _auto_sturen = true;
     if (bkos_bewaker_rapport()[0]) logboek_log("vorige start herstart door BEWAKER: %s", bkos_bewaker_rapport());
     if (bkos_tik_rapport()[0]) logboek_log("tik-monster vorige start: %s", bkos_tik_rapport());
     if (bkos_paniek_rapport()[0]) logboek_log("vorige start: %s", bkos_paniek_rapport());

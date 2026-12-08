@@ -555,6 +555,13 @@ void hw_setup() {
 #if PLATFORM_ESP32 && CONFIG_IDF_TARGET_ESP32S3
     logboek_log("geheugen: malloc >= 256 B naar PSRAM: %s | intern vrij %u", _extmem ? "ja" : "NEE",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    {   // 0.2.261208.2: controle geheugen_wrap.cpp — kleine MALLOC_CAP_DEFAULT-aanvragen (GDMA-slot) horen intern
+        void* t = heap_caps_calloc(1, 44, MALLOC_CAP_DEFAULT);
+        uint32_t a = (uint32_t)(uintptr_t)t;
+        logboek_log("geheugen: kleine DEFAULT-aanvraag op 0x%08lx (%s)", (unsigned long)a,
+                    (a >= 0x3FC80000UL && a < 0x3FD00000UL) ? "intern" : "PSRAM");
+        free(t);
+    }
 #endif
     test_opties_laden();
     boot_log_reset();

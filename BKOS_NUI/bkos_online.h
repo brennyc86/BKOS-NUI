@@ -11,6 +11,8 @@
 extern bool online_aan;
 
 void        online_tls_psram();                // mbedTLS-geheugen naar PSRAM (zo vroeg mogelijk in hw_setup)
+uint32_t    online_tls_intern_nu();            // bytes intern RAM die mbedTLS nu vasthoudt (alle TLS: online, OTA, meldingen)
+uint32_t    online_tls_intern_piek();          // hoogste stand daarvan sinds de start
 void        online_setup();                    // instellingen laden + taak starten (na net_setup)
 void        online_zet(bool aan);              // + opslaan
 bool        online_verbonden();

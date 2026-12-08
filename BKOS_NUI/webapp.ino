@@ -15,6 +15,7 @@
 #include "haven_achtergrond.h"
 #include "screen_config.h"  // pin_lezen_pub()
 #include "screen_info.h"    // info_boot_naam/type, info_eigenaar_naam — openbaar tonen
+#include "dns_veilig.h"     // /status: DNS via de lwIP-taak
 #include "bericht.h"        // bericht_preset/bericht_verzend — "iets is los"-berichtje, openbaar
 #include "melding.h"        // melding_aan — BERICHT-scherm in de webapp toont of berichten aan staan
 #include "hw_scherm.h"      // helderheid (per apparaat behouden bij import)
@@ -331,6 +332,7 @@ void webapp_setup() {
         s += ", min. vrije loopstack toen: "; s += (unsigned long)bkos_stack_min_vorig(); s += " B\n";
         s += "vrije loopstack nu: "; s += (unsigned long)uxTaskGetStackHighWaterMark(NULL); s += " B, vrij intern RAM: ";
         s += (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL); s += " B (min "; s += (unsigned long)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL); s += ")\n";
+        s += "dns: "; s += (unsigned long)dns_veilig_vragen(); s += " opvragingen via lwIP-taak, "; s += (unsigned long)dns_veilig_te_laat(); s += " te late antwoorden weggegooid\n";
         bkos_diag_tekst(s);
         _http.send(200, "text/plain; charset=utf-8", s);
     });

@@ -6,6 +6,7 @@
 #include "bkos_client.h"
 #include "hw_scherm.h"
 #include "ota.h"
+#include "bkos_online.h"   // online_tls_intern_*() — geheugendieptepunt
 #include <stdarg.h>
 #if PLATFORM_ESP32 && CONFIG_IDF_TARGET_ESP32S3
 #include "hal/wdt_hal.h"
@@ -182,6 +183,16 @@ static void _lb_schrijftaak(void*) {
             double a8_ = isnan(chip_temp_nu()) ? 0.0 : (double)chip_temp_nu();
             if (naar_bestand) logboek_log(LB_STATUS_FMT, a1_, a2_, a3_, a4_, a5_, a6_, a7_, a8_, bkos_spoor_nu(), bkos_gui_spoor_nu());
             else              _lb_log_rtc(LB_STATUS_FMT, a1_, a2_, a3_, a4_, a5_, a6_, a7_, a8_, bkos_spoor_nu(), bkos_gui_spoor_nu());
+            // 0.2.261208.1: intern geheugen zakte op de master tot 172 B zonder dat te zien was waardoor.
+            // Elk nieuw dieptepunt onder 12 KB krijgt een eigen regel: wat er op dat moment liep + TLS-aandeel.
+            static unsigned laagste = 0xFFFFFFFFu;
+            if (a7_ < laagste) {
+                if (a7_ < 12288u)
+                    logboek_log("geheugen: nieuw dieptepunt intern %u B (nu %u) | TLS intern %u B (piek %u) | hotspot %d ws %d online %d | lus %.23s | gui %.23s",
+                                a7_, a6_, (unsigned)online_tls_intern_nu(), (unsigned)online_tls_intern_piek(), a3_, a4_,
+                                online_verbonden() ? 1 : 0, bkos_spoor_nu(), bkos_gui_spoor_nu());
+                laagste = a7_;
+            }
         }
         // RTC-waakhond voeden zolang het scherm leeft (of een OTA bezig is). Staat alles stil — ook als
         // beide kernen vastzitten — dan herstart de RTC-waakhond na 30 s; RTC-geheugen (logboek-staart)

@@ -1,4 +1,5 @@
 #include "hw_scherm.h"
+#include "scherm_rgb.h"   // BkosRGBDisplay: juiste cache-wegschrijving bij 180 graden draaien
 #include "hw_touch.h"
 #include "ui_colors.h"
 #include "platform_fs.h"   // SPIFFS voor de instelbare scherm-PCLK
@@ -142,7 +143,7 @@ void tft_setup() {
         0, 210, 30, 16, 0, 22, 13, 23, 1, // sync parameters + pclk_active_neg
         (uint32_t)_pclk_mhz * 1000000UL);  // prefer_speed uit instelling
 #endif
-    _tft_echt_display = new BkosTekst<Arduino_RGB_Display>(800, 480, rgbpanel, 0, true);   // lettertype.h
+    _tft_echt_display = new BkosTekst<BkosRGBDisplay>(800, 480, rgbpanel, 0, true);   // lettertype.h; BkosRGBDisplay: scherm_rgb.h
 #if ESP_ARDUINO_VERSION_MAJOR < 3
     // Dubbele buffering alleen zinvol op het core-2.x-pad (core 3.x lost
     // dezelfde PSRAM-bus-contentie al op met de bounce buffer hierboven).

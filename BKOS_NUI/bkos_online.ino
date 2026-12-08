@@ -6,6 +6,11 @@
 #include <esp_heap_caps.h>
 #include "online_ca.h"
 #include "mbedtls/platform.h"   // mbedtls_platform_set_calloc_free
+#if __has_include("esp_memory_utils.h")
+#include "esp_memory_utils.h"     // esp_ptr_internal (IDF 5)
+#else
+#include "soc/soc_memory_layout.h"   // esp_ptr_internal (IDF 4.4)
+#endif
 #include "bkos_client.h"
 #include "bkos_net.h"
 #include "logboek.h"
@@ -42,6 +47,7 @@ static char _status_ram[40];
 // IDF's eigen CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC — kleine blijven intern. Geldt voor alle TLS (ook OTA en
 // meldingen). Vrijgeven met free(): werkt voor beide geheugensoorten, dus omschakelen terwijl er al een
 // verbinding loopt is veilig.
+static volatile int32_t _tls_intern_nu = 0, _tls_intern_piek = 0;   // bytes intern in gebruik door mbedTLS
 static void* _tls_calloc(size_t n, size_t grootte) {
     size_t t = n * grootte;
     // .16: ALLEEN grote blokken (recordbuffers ±16 en ±4 KB) naar PSRAM, uitgelijnd op 64 B en afgerond op 64 B.
@@ -55,8 +61,21 @@ static void* _tls_calloc(size_t n, size_t grootte) {
         void* p = heap_caps_aligned_calloc(64, 1, r, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (p) return p;
     }
-    return heap_caps_calloc(n, grootte, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    void* p = heap_caps_calloc(n, grootte, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (p) {   // 0.2.261208.1: meten hoeveel intern geheugen TLS vasthoudt (logboek bij een geheugendieptepunt)
+        int32_t nu = __atomic_add_fetch(&_tls_intern_nu, (int32_t)heap_caps_get_allocated_size(p), __ATOMIC_RELAXED);
+        if (nu > _tls_intern_piek) _tls_intern_piek = nu;
+    }
+    return p;
 }
+
+static void _tls_free(void* p) {
+    if (!p) return;
+    if (esp_ptr_internal(p)) __atomic_sub_fetch(&_tls_intern_nu, (int32_t)heap_caps_get_allocated_size(p), __ATOMIC_RELAXED);
+    free(p);
+}
+uint32_t online_tls_intern_nu()   { int32_t v = _tls_intern_nu; return v > 0 ? (uint32_t)v : 0; }   // <0 kan als iets van vóór het omzetten wordt vrijgegeven
+uint32_t online_tls_intern_piek() { int32_t v = _tls_intern_piek; return v > 0 ? (uint32_t)v : 0; }
 
 static char* _ps_kopie(const char* s, size_t n) {
     char* p = (char*)heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -228,7 +247,7 @@ void online_tls_psram() {
     static bool gedaan = false;
     if (gedaan || !psramFound()) return;
     gedaan = true;
-    mbedtls_platform_set_calloc_free(_tls_calloc, free);
+    mbedtls_platform_set_calloc_free(_tls_calloc, _tls_free);
 }
 
 void online_setup() {
@@ -339,6 +358,8 @@ int         online_leden()      { return _leden; }
 #else   // andere platforms: geen internetbediening
 bool online_aan = false;
 void online_tls_psram() {}
+uint32_t online_tls_intern_nu()   { return 0; }
+uint32_t online_tls_intern_piek() { return 0; }
 void online_setup() {}
 void online_zet(bool aan) {}
 bool online_verbonden() { return false; }

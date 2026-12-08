@@ -1277,10 +1277,30 @@ static int  _niet_beste_bkos = 0, _niet_beste_boot = 0;   // opeenvolgende scans
 // 0.2.261130.9: mDNS veilig stoppen. Crashes in de mdns-taak (LoadProhibited, adres 0/3) bij MDNS.end()
 // terwijl er nog gedelegeerde namen (bkos/<boot>.local) actief waren of de bootzoektaak nog liep.
 // Eerst de zoektaak laten afronden (max 3 s), dan de gedelegeerde namen netjes weghalen, dan pas end().
+//
+// 0.2.261208.1: dát was nog niet genoeg. mdns_delegate_hostname_remove() zet alleen een opdracht in de
+// wachtrij van de mdns-taak; MDNS.end() (mdns_free) gooit daarna METEEN zelf alle gedelegeerde namen weg,
+// zonder op die taak te wachten. Draaide de mdns-taak de verwijderopdracht net op dat moment, dan werd
+// hetzelfde geheugen twee keer vrijgegeven: crash in de mdns-taak (assert multi_heap_free, head != NULL),
+// 2x op 7 dec (coredump: loopTask in mdns_free <- _mdns_stop_veilig, mdns-taak in free_address_list).
+// Nu: verwijderen, wachten tot de mdns-taak de namen echt kwijt is (mdns_hostname_exists), en pas dan end().
 static void _mdns_stop_veilig() {
     for (int i = 0; i < 30 && _boten_bezig; i++) delay(100);
+    char bid_weg[sizeof(_claim_bid)]; strncpy(bid_weg, _claim_bid, sizeof(bid_weg)); bid_weg[sizeof(bid_weg) - 1] = 0;
+    bool bkos_weg = _claim_bkos;
     if (_claim_bkos) { mdns_delegate_hostname_remove("bkos"); _claim_bkos = false; }
     if (_claim_bid[0]) { mdns_delegate_hostname_remove(_claim_bid); _claim_bid[0] = 0; }
+    // Ook een toevoeg-opdracht van de bootzoektaak die nog in de wachtrij stond eerst laten afhandelen.
+    // Eerst even wachten: het opvragen leest de namenlijst zonder slot, dus liefst pas als de taak klaar is.
+    delay(100);
+    int ms = 0;
+    for (; ms < 2000; ms += 20) {
+        bool nog = (bkos_weg && mdns_hostname_exists("bkos")) || (bid_weg[0] && mdns_hostname_exists(bid_weg));
+        if (!nog) break;
+        delay(20);
+    }
+    if (ms >= 2000) logboek_log("mDNS: gedelegeerde naam na 2 s nog niet weg, toch stoppen");
+    delay(50);   // de mdns-taak de opdracht helemaal laten afronden (bye-pakket, vrijgeven)
     MDNS.end();
     _mdns_gestart = false;
 }

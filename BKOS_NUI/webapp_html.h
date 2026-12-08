@@ -725,7 +725,7 @@ function connect(){
 // samen (bv. "verbonden · Eigenaar" / "verbonden · Uitgelogd").
 var connected = false;
 function _hdrSubRender(){
-  var loginTekst = (typeof unlocked !== 'undefined' && unlocked) ? (NIVEAU_NAMEN[niveau] || 'Ingelogd') : 'Uitgelogd';
+  var loginTekst = (typeof unlocked !== 'undefined' && unlocked) ? (NIVEAU_NAMEN[niveau] || 'Ingelogd') : (viaInternet() ? 'aanmelden…' : 'Uitgelogd');
   document.getElementById('hdrSub').textContent = (connected ? 'verbonden' : 'verbinden…') + ' · ' + loginTekst;
 }
 function setConn(on){
@@ -752,7 +752,7 @@ function setLock(on, niv){
   var b = document.getElementById('lockBtn');
   b.className = 'lock' + (on ? ' open' : '');
   b.innerHTML = on ? '&#128275;' : '&#128274;';
-  document.getElementById('lockedHint').style.display = on ? 'none' : '';
+  document.getElementById('lockedHint').style.display = (on || viaInternet()) ? 'none' : '';
   // Ingelogd: het berichtje-blok is dan niet meer de enige manier om iets
   // te melden, dus mag ingeklapt — uitgelogd blijft het vanzelf open (de
   // enige publieke functie op deze pagina).
@@ -2453,6 +2453,12 @@ function bkosToon(s){
   if (geen && !connected) {
     document.getElementById('bkToegKop').textContent = 'Verbinden\u2026';
     document.getElementById('bkToegTekst').textContent = 'De verbinding met de boordcomputer wordt opgebouwd. Even geduld.';
+    document.getElementById('bkToegKnop').style.display = 'none';
+  } else if (geen && viaInternet() && !unlocked) {
+    // BKOS Brug: je bent met je Google-account aangemeld; een pincode bestaat hier niet. Zolang de
+    // boordcomputer de verbinding nog niet heeft bevestigd (bv. net herstart) is het wachten, geen inloggen.
+    document.getElementById('bkToegKop').textContent = 'Aanmelden\u2026';
+    document.getElementById('bkToegTekst').textContent = 'Je bent aangemeld met je Google-account. Wachten tot de boordcomputer de verbinding bevestigt (na een herstart kan dat even duren); dit gaat vanzelf.';
     document.getElementById('bkToegKnop').style.display = 'none';
   } else if (geen) {
     var metPin = unlocked && niveau >= NIVEAU_GAST;   // ingelogd, maar deze pincode geeft geen toegang

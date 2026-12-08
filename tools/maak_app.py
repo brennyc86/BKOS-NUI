@@ -205,7 +205,7 @@ js = r"""
   function RelaySocket(boot){
     window.BKOS_VIA_INTERNET=true;   // webapp: geen pincode, geen BERICHT (ingelogd met Google)
     var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null;
-    var w=null, dicht=false, gemeld=false, geopend=false, gegevens=false, authOk=false, timers=[];
+    var w=null, dicht=false, gemeld=false, geopend=false, gegevens=false, authOk=false, wasOffline=false, timers=[];
     var naam=boot.naam||'De boot';
     function na(ms,f){ timers.push(setTimeout(f,ms)); }
     function stopTimers(){ timers.forEach(clearTimeout); timers=[]; }
@@ -268,6 +268,13 @@ js = r"""
           if(typeof ev.data==='string' && ev.data.indexOf('{"t":"relay"')===0){
             try{ var r=JSON.parse(ev.data);
               if(r.status==='online'){
+                if(s.readyState===1 && wasOffline){
+                  // De boot was weg (herstart, internet aan boord weg) en is terug: hij meldt deze verbinding opnieuw
+                  // aan. Komt er geen auth_ok, dan na 12-15 s zelf opnieuw verbinden (zie hieronder).
+                  wasOffline=false; gegevens=false; authOk=false; stopTimers();   // oude controles van vóór de herstart weg
+                  relayStatus(naam+' is weer online, aanmelden…', true);
+                  na(15000,function(){ if(!gegevens && !document.hidden) mislukt(naam+' reageert niet via internet.'); });
+                }
                 if(s.readyState!==1){
                   s.readyState=1; relay.ooitVerbonden=true;
                   $('bkosStart').style.display='none'; banner(); if(s.onopen) s.onopen({});
@@ -276,7 +283,10 @@ js = r"""
                   na(15000,function(){ if(!gegevens && !document.hidden) mislukt(naam+' reageert niet via internet (na een netwerkwissel aan boord kan dat tot 2 minuten duren).'); });
                 }
               } else if(r.status==='offline'){
-                // Niet opnieuw verbinden: de relay meldt vanzelf "online" zodra de boot terug is
+                // Niet opnieuw verbinden: de relay meldt vanzelf "online" zodra de boot terug is.
+                // Wel de inlog loslaten: na een herstart kent de boordcomputer deze verbinding pas weer na zijn
+                // eigen aanmelding (auth_ok). Tot dan "aanmelden…" in plaats van knoppen die niets doen.
+                if(s.readyState===1 && !wasOffline){ wasOffline=true; if(typeof setLock==='function') try{ setLock(false,0); }catch(e){} }
                 relayStatus(naam+' is nu niet online (geen internet aan boord, of ONLINE TOEGANG staat uit). Wachten tot hij terugkomt…', true);
               }
             }catch(e){}
@@ -287,6 +297,10 @@ js = r"""
             // Gegevens maar geen auth_ok = de boordcomputer kent deze verbinding niet (bericht kwijt of al zijn
             // plekken bezet door oude verbindingen): je ziet alles maar bedienen kan niet. Opnieuw aanmelden.
             na(12000,function(){ if(!authOk && !document.hidden) mislukt('De boordcomputer heeft deze verbinding niet aangemeld.'); });
+          }
+          if(typeof ev.data==='string' && ev.data.indexOf('{"t":"opnieuw_aanmelden"')===0){
+            // Boordcomputer kent deze verbinding niet (meer), bv. na een herstart: meteen opnieuw verbinden
+            relay.fouten=0; mislukt('De boordcomputer kende deze verbinding niet meer.'); relay.fouten=0; return;
           }
           if(!authOk && typeof ev.data==='string' && ev.data.indexOf('{"t":"auth_ok"')===0){
             authOk=true; relay.fouten=0; relayStatus('');

@@ -25,6 +25,7 @@ static char  _hdr[200];
 static volatile bool _verbonden = false, _code_vraag = false;
 static volatile unsigned long _pong_ms = 0;   // laatste "pong" van de relay (half-dode verbinding herkennen)
 static volatile uint16_t _mislukt = 0;
+static volatile unsigned long _los_ms = 0;    // sinds wanneer niet verbonden (start of verbinding weg); 0 = verbonden
 static char  _code[8] = "";
 static unsigned long _code_tot = 0;
 static int   _leden = 0;
@@ -97,16 +98,20 @@ static bool _nodig() { return online_aan && net_modus != NET_SLAVE; }
 // .4: de taak (10 KB stack, intern geheugen) bestaat alleen zolang ONLINE TOEGANG aan staat op de master;
 // anders stopt hij zichzelf en geeft alles terug (de slave had die stack voor niets).
 static void _online_taak(void*) {
-    WebSocketsClient* ws = new WebSocketsClient();
-    bool gestart = false;
-    unsigned long ping_ms = 0;
-    ws->onEvent([](WStype_t type, uint8_t* data, size_t len) {
+    auto bij_event = [](WStype_t type, uint8_t* data, size_t len) {
         if (type == WStype_CONNECTED) {
-            _verbonden = true; _mislukt = 0; _pong_ms = millis();
+            _verbonden = true; _mislukt = 0; _pong_ms = millis(); _los_ms = 0;
             logboek_log("online: verbonden | RAM %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
         } else if (type == WStype_DISCONNECTED) {
-            if (_verbonden) logboek_log("online: verbinding weg");
-            else _mislukt++;
+            if (_verbonden) { logboek_log("online: verbinding weg"); _los_ms = millis(); }
+            else {
+                _mislukt++;
+                // .261207.1: mislukte pogingen waren onzichtbaar (na een herstart bleef de master een uur
+                // offline zonder één regel in het logboek). Eerste twee per periode loggen, met het geheugen.
+                if (_mislukt <= 2) logboek_log("online: verbinden mislukt (%u) | RAM %u", (unsigned)_mislukt,
+                                               (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+            }
+            if (!_los_ms) _los_ms = millis();
             _verbonden = false;
             char* p = _ps_kopie("X", 1);                    // alle app-klanten weg
             if (p && xQueueSend(_in_q, &p, 0) != pdTRUE) free(p);
@@ -115,7 +120,30 @@ static void _online_taak(void*) {
             char* p = _ps_kopie((const char*)data, len);
             if (p && xQueueSend(_in_q, &p, 0) != pdTRUE) free(p);
         }
-    });
+    };
+    WebSocketsClient* ws = new WebSocketsClient();
+    ws->onEvent(bij_event);
+    bool gestart = false;
+    unsigned long ping_ms = 0, ram_log_ms = 0;
+    uint8_t herbouw_n = 0;
+    // Verbinding helemaal opnieuw opbouwen: nieuwe client, en via het gewone startpad (geheugencheck + logregel).
+    // De bibliotheek probeert zelf elke 15 s opnieuw, maar na een half-dode verbinding of een netwerkwissel bleef
+    // dat soms eindeloos mislukken (0.2.261205.1: na "geen antwoord van de relay" een uur lang offline).
+    auto herbouw = [&](const char* reden) {
+        logboek_log("online: opnieuw opbouwen (%s, %u mislukt) | RAM %u", reden, (unsigned)_mislukt,
+                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        bool was = _verbonden;
+        if (gestart) ws->disconnect();
+        delete ws;
+        ws = new WebSocketsClient();
+        ws->onEvent(bij_event);
+        gestart = false; _verbonden = false; _mislukt = 0; _los_ms = millis();
+        if (herbouw_n < 4) herbouw_n++;
+        if (was) {   // alle app-klanten weg (bij een gewone disconnect doet het event dat)
+            char* x = _ps_kopie("X", 1);
+            if (x && xQueueSend(_in_q, &x, 0) != pdTRUE) free(x);
+        }
+    };
     unsigned long niet_nodig_sinds = 0;
     for (;;) {
         if (!_nodig()) {   // uitgezet of slave geworden: na 3 s alles opruimen en stoppen
@@ -145,8 +173,13 @@ static void _online_taak(void*) {
             size_t vrij = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
             if (vrij < ONLINE_RAM_MIN) {
                 snprintf(_status_ram, sizeof(_status_ram), "TE WEINIG GEHEUGEN: %u KB", (unsigned)(vrij / 1024));
-                _status = _status_ram; vTaskDelay(pdMS_TO_TICKS(5000)); continue;
+                _status = _status_ram;
+                if (!ram_log_ms || millis() - ram_log_ms > 60000UL) {   // zichtbaar in het logboek (max 1x per minuut)
+                    ram_log_ms = millis(); logboek_log("online: wacht op geheugen | RAM %u", (unsigned)vrij);
+                }
+                vTaskDelay(pdMS_TO_TICKS(5000)); continue;
             }
+            ram_log_ms = 0;
             char naam[48]; const char* bn = info_boot_naam();
             int k = 0;   // scheepsnaam %-gecodeerd (header mag alleen ASCII)
             for (const char* s = bn ? bn : ""; *s && k < (int)sizeof(naam) - 4; s++) {
@@ -162,7 +195,7 @@ static void _online_taak(void*) {
             ws->beginSslWithClientKey(ONLINE_HOST, 443, ONLINE_PAD, ONLINE_CA, nullptr, nullptr);
             ws->setExtraHeaders(_hdr);
             ws->setReconnectInterval(15000);
-            gestart = true;
+            gestart = true; _los_ms = millis();
             logboek_log("online: verbinden | RAM %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
         }
         ws->loop();
@@ -175,13 +208,12 @@ static void _online_taak(void*) {
         if (_verbonden && _code_vraag) { _code_vraag = false; ws->sendTXT("k", 1); }
         if (_verbonden && millis() - ping_ms > 30000UL) { ping_ms = millis(); ws->sendTXT("ping", 4); }
         // .6: na een netwerkwissel kan de oude verbinding "half dood" blijven (relay denkt dat we online zijn,
-        // er komt niets meer aan). Drie pings zonder antwoord → opnieuw verbinden.
-        if (_verbonden && millis() - _pong_ms > 95000UL) {
-            logboek_log("online: geen antwoord van de relay, opnieuw verbinden");
-            ws->disconnect(); _verbonden = false;
-            char* x = _ps_kopie("X", 1);
-            if (x && xQueueSend(_in_q, &x, 0) != pdTRUE) free(x);
-        }
+        // er komt niets meer aan). Twee pings zonder antwoord → helemaal opnieuw opbouwen (.261207.1: was
+        // disconnect() en de bibliotheek laten herverbinden; dat lukte na een herstart soms een uur lang niet).
+        if (_verbonden && millis() - _pong_ms > 70000UL) { herbouw("geen antwoord van de relay"); herbouw_n = 0; }
+        else if (_verbonden) herbouw_n = 0;
+        // Lukt opnieuw verbinden niet binnen 1-4 minuten (oplopend): client weggooien en vers beginnen
+        else if (gestart && _los_ms && millis() - _los_ms > (60000UL << (herbouw_n > 2 ? 2 : herbouw_n))) herbouw("lukt niet");
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
@@ -254,8 +286,24 @@ void online_verwerk() {
             int s = _slot_van(atoi(p + 1));
             if (s >= 0 && _slot_c[s]) { _slot_c[s] = 0; bkos_online_dicht(s); }
         } else if (t == 'm') {                         // m<c>|<bericht>
-            int s = _slot_van(atoi(p + 1)); const char* a = strchr(p, '|');
+            int c = atoi(p + 1);
+            int s = _slot_van(c); const char* a = strchr(p, '|');
             if (s >= 0 && _slot_c[s] && a) { _slot_ms[s] = millis(); bkos_online_rx(s, String(a + 1)); }
+            else if (c > 0 && _verbonden) {
+                // .261207.1: een app die de boordcomputer niet kent (aanmelding na een herstart gemist, of plek
+                // verdrongen) kreeg vroeger geen enkel antwoord: wel gegevens, geen bediening. Nu: "meld je opnieuw
+                // aan" → de app verbindt opnieuw en de relay stuurt een verse aanmelding (o). Max 1x per 10 s per klant.
+                static int vorige_c = 0; static unsigned long vorige_ms = 0;
+                if (c != vorige_c || millis() - vorige_ms > 10000UL) {
+                    vorige_c = c; vorige_ms = millis();
+                    char* q = (char*)heap_caps_malloc(48, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                    if (q) {
+                        snprintf(q, 48, "m%d|{\"t\":\"opnieuw_aanmelden\"}", c);
+                        if (xQueueSend(_uit_q, &q, 0) != pdTRUE) { free(q); _weg++; }
+                    }
+                    logboek_log("online: onbekende app-klant %d, opnieuw aanmelden gevraagd", c);
+                }
+            }
         } else if (t == 'k') {                         // k<code>|<seconden>|<leden>
             const char* a = strchr(p, '|');
             if (a && a - p - 1 < (int)sizeof(_code)) {

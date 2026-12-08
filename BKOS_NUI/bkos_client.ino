@@ -1528,8 +1528,10 @@ void bkos_online_rx(int slot, const String& json) {
 void bkos_client_setup() {
     if (_ws_gestart) return;
     _prev_reset();
-    memset(_ws_klanten, 0, sizeof(_ws_klanten));
-    for (int i = 0; i < BKOS_KLANT_N; i++) _ws_niveau[i] = NIVEAU_GEEN;
+    // .261207.1: alleen de eigen WebSocket-plekken wissen. Dit wiste ook de BLE- en internetklanten (BKOS Brug):
+    // de server start pas met de hotspot (±2 min na opstarten, en opnieuw bij elke hotspot-start), dus een app
+    // die net via internet was aangemeld verloor zijn Google-niveau → "log in met een pincode", geen bediening.
+    for (int i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX; i++) { _ws_klanten[i] = false; _ws_init_nodig[i] = false; _ws_niveau[i] = NIVEAU_GEEN; }
     _ws_lamp_scan();
     _ws.begin();
     if (!_ws_handler_klaar) {

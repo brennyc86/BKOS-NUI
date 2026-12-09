@@ -1,6 +1,6 @@
 {
-  "name": "BKOS Brug",
-  "short_name": "BKOS Brug",
+  "name": "BKOS Online connect",
+  "short_name": "BKOS Online",
   "description": "Je boordcomputer overal bedienen",
   "start_url": "./",
   "scope": "./",

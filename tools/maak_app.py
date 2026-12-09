@@ -25,7 +25,7 @@ if oud not in html:
     sys.exit("connect() in webapp_html.h is gewijzigd: pas tools/maak_app.py aan")
 html = html.replace(oud, nieuw, 1)
 
-html = html.replace("<title>BKOS Afstandsbediening</title>", "<title>BKOS Brug</title>", 1)
+html = html.replace("<title>BKOS Afstandsbediening</title>", "<title>BKOS Online connect</title>", 1)
 STARTPAGINA = pathlib.Path("/mnt/claude-data/projecten/startpagina")   # repo brennyc86.github.io → /bkos
 
 # 2. BKOS-weergave zit in de app zelf (geen /bkos_scherm.js van de boordcomputer): via internet gaat er
@@ -59,7 +59,7 @@ css = r"""
 <link rel="icon" href="favicon-16.png" type="image/png" sizes="16x16">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="apple-mobile-web-app-title" content="BKOS Brug">
+<meta name="apple-mobile-web-app-title" content="BKOS Online">
 <style>
 #bkosStart{position:fixed;inset:0;z-index:9999;background:#06131f;color:#e6f1f7;display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 #bkosStart .kaart{width:100%;max-width:420px}
@@ -100,8 +100,9 @@ overlay = r"""
 <div id="bkosBanner"></div>
 <div id="bkosStatus" role="status"></div>
 <div id="bkosStart"><div class="kaart">
-  <h1><img src="logo.svg" alt="">BKOS Brug</h1>
+  <h1><img src="logo.svg" alt="">BKOS Online connect</h1>
   <p id="bkosSub">Je boordcomputers. Tik op een tegel om te verbinden.</p>
+  <button class="lbStart" onclick="BKOS_LB.toon()">&#128214; Logboek</button>
   <div id="bkosOnline">
     <h2>&#127760; Via internet</h2>
     <div id="bkosUit"><button onclick="BKOS_UI.inloggen()">Inloggen met Google</button>
@@ -158,7 +159,7 @@ js = r"""
     function ontvang(ev){
       var v=new Uint8Array(ev.target.value.buffer); if(!v.length) return;
       for(var i=1;i<v.length;i++) buf.push(v[i]);
-      if(v[0]===0){ var tekst=dec.decode(new Uint8Array(buf)); buf=[]; if(s.onmessage) s.onmessage({data:tekst}); }
+      if(v[0]===0){ var tekst=dec.decode(new Uint8Array(buf)); buf=[]; if(window.BKOS_LB) BKOS_LB.bericht(tekst,s); if(s.onmessage) s.onmessage({data:tekst}); }
     }
     dev.addEventListener('gattserverdisconnected', sluit);
     dev.gatt.connect().then(function(srv){ return srv.getPrimaryService(SVC); }).then(function(svc){
@@ -305,6 +306,7 @@ js = r"""
           if(!authOk && typeof ev.data==='string' && ev.data.indexOf('{"t":"auth_ok"')===0){
             authOk=true; relay.fouten=0; relayStatus('');
           }
+          if(window.BKOS_LB) BKOS_LB.bericht(ev.data,s);
           if(s.onmessage) s.onmessage(ev);
         };
         w.onclose=function(){
@@ -377,6 +379,8 @@ js = r"""
     }).catch(function(){});
   }
   var fetchEcht=window.fetch.bind(window);
+  window.BKOS_FETCH_ECHT=fetchEcht;   // logboek (Google Drive) ook als fetchUit actief is
+  window.BKOS_BOOT=function(){ return (online&&online.naam)||(info&&(info.boot||info.naam))||''; };
 
   function banner(){
     var b=$('botenBalk'); if(!b) return;
@@ -388,6 +392,7 @@ js = r"""
     if(adr) t+=' <a href="http://'+adr+'/">Open via WiFi ('+adr+')</a>';
     t+=' &middot; <a href="#" onclick="BKOS_UI.foto();return false;">'+(window.BKOS_FOTO()?'andere foto':'eigen foto')+'</a>';
     if(window.BKOS_FOTO()) t+=' &middot; <a href="#" onclick="BKOS_UI.fotoWeg();return false;">geen foto</a>';
+    t+=' &middot; <a href="#" onclick="BKOS_LB.toon();return false;">logboek</a>';
     x.innerHTML=t; x.style.display='block';
   }
 
@@ -546,8 +551,19 @@ js = r"""
 </script>
 """
 
-html = html.replace("</head>", css + js + "</head>", 1)
-html = re.sub(r"(<body[^>]*>)", lambda mo: mo.group(1) + overlay, html, count=1)
+lb_css = (root / "tools" / "app_logboek.css").read_text(encoding="utf-8")
+lb_js  = (root / "tools" / "app_logboek.js").read_text(encoding="utf-8")
+lb_html = """
+<div id="bkosLogboek">
+  <div class="lbKop"><button onclick="BKOS_LB.sluit()" aria-label="terug">&larr;</button><b>Logboek</b><button onclick="BKOS_LB.nieuw()">+ Tocht</button></div>
+  <div class="lbTabs"><button class="lbTab akt" data-tab="tochten" onclick="BKOS_LB.tab('tochten')">Tochten</button><button class="lbTab" data-tab="gebeurtenissen" onclick="BKOS_LB.tab('gebeurtenissen')">Gebeurtenissen</button></div>
+  <div class="lbStatusRij"><span id="lbStatus"></span><button id="lbKoppel" onclick="BKOS_LB.koppel()" style="display:none">Google Drive koppelen</button></div>
+  <div id="lbInhoud"></div>
+  <div id="lbToast"></div>
+</div>
+"""
+html = html.replace("</head>", css + "<style>\n" + lb_css + "</style>\n" + js + "<script>\n" + lb_js + "</script>\n</head>", 1)
+html = re.sub(r"(<body[^>]*>)", lambda mo: mo.group(1) + overlay + lb_html, html, count=1)
 
 (root / "app").mkdir(exist_ok=True)
 # Standaardfoto's (haven_fotos.h, de ingebakken voorbeelden van de boordcomputer) als app/fotos/N.jpg

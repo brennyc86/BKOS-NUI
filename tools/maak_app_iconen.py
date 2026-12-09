@@ -44,8 +44,8 @@ for naam, inh in svgs.items():
     (app / naam).write_text(inh, encoding="utf-8")
 
 (app / "manifest.webmanifest").write_text(json.dumps({
-    "name": "BKOS Brug",
-    "short_name": "BKOS Brug",
+    "name": "BKOS Online connect",
+    "short_name": "BKOS Online",
     "description": "Je boordcomputer overal bedienen",
     "start_url": "./",
     "scope": "./",

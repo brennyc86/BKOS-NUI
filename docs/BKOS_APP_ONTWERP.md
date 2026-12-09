@@ -94,3 +94,27 @@ De lokale webapp (op de boot) kan daarna ook "Inloggen met Google" aanbieden als
 - **Veiligheid**: bediening van de boot via internet. Apparaatgeheim alleen als hash in D1; koppelcode
   alleen op het scherm aan boord zichtbaar; elke app-verbinding met een geldig Google-token; de
   boordcomputer vertrouwt alleen zijn eigen relay-verbinding.
+
+## Logboek in BKOS Online connect (9 dec 2026)
+
+Namen (besluit Brendan): **BKOS Online connect** (via internet, voorheen BKOS Brug) en **BKOS Offline connect**
+(via het netwerk van de boot). URL's, repo en Worker-namen blijven ongewijzigd.
+
+- Alleen in de app op github.io (`tools/app_logboek.js/.css`, ingevoegd door `tools/maak_app.py`): Google Drive
+  kan niet vanaf de http-pagina op de boordcomputer. Te openen via de knop *Logboek* op het startscherm, de link
+  *logboek* in de balk als er een boot verbonden is, of `…/bkos/#logboek`.
+- **Opslag**: Google Drive van de ingelogde gebruiker, scope `drive.file` (de app ziet alleen wat hij zelf
+  maakte). Map `BKOS Logboek` met `logboek.json`; media per tocht in een submap `tocht <datum> <uid>`.
+  Drive-toegang via Firebase Google-login met extra scope (`reauthenticateWithPopup`); het toegangstoken geldt
+  ±1 uur, daarna één tik op *Google Drive koppelen*.
+- **logboek.json**: `{versie:1, gewijzigd, tochten:{uid:{uid, boot, bron:'boot'|'hand', fwId, vertrek, aankomst
+  (epoch s), motor_min, van:{ssid,plaats,open}, naar:{…}, tussen:[{t,ssid,plaats}], titel, notitie, media:[{id,
+  naam,type,grootte,link}], map, aangepast, verwijderd, gewijzigd (ms)}}, gebeurtenissen:{"t_s_ssid":{t,s,ssid,p,boot}}}`.
+  uid van een boottocht = `t<vertrek>_<aankomst>` (dezelfde tocht via Bluetooth en internet = één record).
+  Samenvoegen: per tocht wint de nieuwste `gewijzigd`, media en gebeurtenissen worden opgeteld (max 600).
+- **Boot**: na `auth_ok` met niveau eigenaar stuurt de app `{"t":"tocht_get"}`; `tochten` en `tocht_nieuw`
+  (firmware `tocht.cpp`) worden op uid toegevoegd. Tussenstops = gebeurtenissen 1/6/8 tussen vertrek en aankomst.
+  Een door de gebruiker aangepaste boottocht (`aangepast`) wordt niet meer door de boot overschreven.
+- **Offline**: IndexedDB `bkos_logboek` (kv: logboek + vuil-vlag; wachtrij: uploads ≤ 200 MB; cache: foto's
+  ≤ 15 MB). Uploads: resumable in stukken van 8 MB met voortgang, waarschuwing boven 300 MB, maximaal 5 GB.
+- Test: `tools/test_logboek/test.js` (headless, nagebootste boot + Drive).

@@ -455,6 +455,9 @@ static void _boot_stap(const char* stap_naam, bool teken_op_scherm) {
     unsigned long nu = millis();
     unsigned long duur = _boot_stap_vorige_ms ? (nu - _boot_stap_vorige_ms) : 0;
     _boot_stap_vorige_ms = nu;
+#if PLATFORM_ESP32
+    esp_task_wdt_reset();   // 0.2.261209.2: waakhond loopt al tijdens het opstarten (zie hw_setup)
+#endif
     boot_log_stap(stap_naam, duur);
     if (!teken_op_scherm) return;
     tft.fillRect(TFT_W / 2 - 100, TFT_H / 2 + 70, 200, 10, C_BG);
@@ -552,6 +555,7 @@ void hw_setup() {
     online_tls_psram();
 #endif
     logboek_begin();       // RTC-staart van de vorige start veiligstellen (zie logboek.h)
+    bkos_reset_historie_bij();   // 0.2.261209.2: herstartreden (o.a. spanningsdip) + duur vorige start → NVS, mee in elk rapport
 #if PLATFORM_ESP32 && CONFIG_IDF_TARGET_ESP32S3
     logboek_log("geheugen: malloc >= 256 B naar PSRAM: %s | intern vrij %u", _extmem ? "ja" : "NEE",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
@@ -571,6 +575,7 @@ void hw_setup() {
     ts_setup();
     hw_io_setup();
     state_load();
+    io_warm_herstel();   // 0.2.261209.2: na een herstart uitgangen + verlichtingsstand van vóór de herstart (RTC) terug
     tft_rotatie_toepassen();  // 180°-instelling toepassen (nu geladen)
     slaap_setup();  // deep sleep wake detectie (na state_load)
     palette_toepassen(kleurenschema);
@@ -594,6 +599,13 @@ void hw_setup() {
             recovery_menu();   // blokkerend; keert alleen terug bij "gewoon opstarten"
             _splash_teken();   // herstelmenu overschreef het scherm
         }
+#if PLATFORM_ESP32
+        // 0.2.261209.2: taak-waakhond al VANAF HIER (na het herstelmenu, dat op de gebruiker wacht). Tot nu toe pas
+        // aan het eind van hw_setup: bleef het opstarten hangen (crashrapport versturen, IO, SPIFFS), dan stond
+        // het opstartscherm voor altijd stil zonder herstart. _boot_stap() en het rapport voeden hem.
+        esp_task_wdt_init(120, true);
+        esp_task_wdt_add(NULL);
+#endif
         recovery_crashrapport_auto();   // alleen na een waakhond-/crashherstart (zie recovery.ino)
         _splash_teken();
         // Klok resetten: het herstelvenster (2s, of langer bij een bezoek aan
@@ -631,6 +643,7 @@ void hw_setup() {
     // ingangsstand te geven vóór de rest van hw_setup() verdergaat.
     io_cyclus(true);
     _boot_stap("IO stil ingelezen", splash);
+    if (!io_warm_hersteld())    // warme herstart: de vaarmodus van vóór de herstart is al terug (niet opnieuw afleiden)
     io_boot_vaarmodus_bepalen(); // opstart-vaarmodus evt. overrulen a.d.h.v. actieve ingangen (prioriteit motor>zeilen>anker>haven)
     io_verlichting_update(); // verlichting instellen op basis van opgestart modus
     _boot_stap("vaarmodus+verlichting", splash);

@@ -277,12 +277,24 @@ void slaap_diag_loop() {
     // ── GUI-waakhond ──
     {
         static uint32_t vorige_tik = 0; static unsigned long stil_sinds = 0;
+        // 0.2.261209.2: "bewust lang bezig" (OTA-check/download in de GUI-taak) pauzeerde de waakhond ZONDER
+        // grens: bleef zo'n aanroep hangen, dan reageerde het scherm nooit meer en volgde er geen herstart.
+        // Nu hooguit 15 min pauze. En geen stille esp_restart() meer maar abort(): dan maakt de chip een
+        // crashfoto met de aanroepketen van ALLE taken (dus ook waar de GUI-taak vastzat), en gaat die mee in
+        // het automatische rapport (recovery_crashrapport_auto / uitgesteld als er geen WiFi is).
+        static unsigned long lang_sinds = 0;
+        bool lang = bkos_gui_lang_bezig;
+        if (!lang) lang_sinds = 0;
+        else if (!lang_sinds) lang_sinds = millis();
+        bool lang_ok = lang && (millis() - lang_sinds < 900000UL);
         uint32_t t = _gui_tikken;
-        if (t != vorige_tik || t == 0 || wifi_ota_modus || bkos_gui_lang_bezig) { vorige_tik = t; stil_sinds = millis(); }
+        if (t != vorige_tik || t == 0 || wifi_ota_modus || lang_ok) { vorige_tik = t; stil_sinds = millis(); }
         else if (millis() - stil_sinds > 30000UL) {
             _gui_hang = GUI_HANG_MAGIC;            // gspoor staat al in RTC
-            delay(50);
-            esp_restart();
+            logboek_log("GUI-WAAKHOND: GUI-taak %lu s stil (gui=%.23s%s): herstart met crashfoto",
+                        (unsigned long)((millis() - stil_sinds) / 1000UL), _gspoor, lang ? ", lang bezig > 15 min" : "");
+            delay(300);
+            abort();
         }
     }
     static bool gezond_gestuurd = false;
@@ -383,7 +395,7 @@ static void _bw_taak(void*) {
                 _bw_magic = BW_MAGIC;
                 logboek_log("BEWAKER: %s", _bw_rtc);
                 vTaskDelay(pdMS_TO_TICKS(300));
-                esp_restart();
+                abort();   // 0.2.261209.2: crashfoto met alle taken (was esp_restart: geen aanroepketen)
             }
         }
         uint32_t t = _lus_tikken;
@@ -410,7 +422,7 @@ static void _bw_taak(void*) {
         _bw_magic = BW_MAGIC;
         logboek_log("BEWAKER: %s", _bw_rtc);
         vTaskDelay(pdMS_TO_TICKS(300));
-        esp_restart();
+        abort();   // 0.2.261209.2: crashfoto met de aanroepketen van de vastgelopen hoofdlus (was esp_restart)
     }
 }
 #endif
@@ -624,6 +636,73 @@ void slaap_reset_reden_verwerken() {
     snprintf(_herstart_kop, sizeof(_herstart_kop), "%s", _crash_tekst);
     if (stuur_vorig == AUTO_STUUR_MAGIC) logboek_log("automatisch versturen overgeslagen: de vorige poging eindigde zelf in een herstart");
     // 0.2.261113.8: niet meer vanuit een achtergrondtaak (bleef hangen, zie recovery_crashrapport_auto()).
+#endif
+}
+
+// ─── Herstartgeschiedenis (0.2.261209.2) ───────────────────────────────────────────────────────────
+// Elke start: reden (esp_reset_reason, met GUI-waakhond/bewaker apart) + hoe lang de vorige start liep, als korte
+// regel in NVS (laatste 6). Gaat mee in elk automatisch rapport, zodat ook herstarts zonder crash (spanningsdip,
+// software-herstart, stroom eraf) zichtbaar worden. Vroeg in hw_setup aanroepen (vóór recovery_crashrapport_auto).
+static char _rh_tekst[200] = "";
+static bool _rh_dip = false;
+const char* bkos_reset_historie() { return _rh_tekst; }
+bool bkos_reset_was_spanningsdip() { return _rh_dip; }
+bool bkos_gui_hang_vorige() {
+#if PLATFORM_ESP32
+    return _spoor_magic == SPOOR_MAGIC && _gui_hang == GUI_HANG_MAGIC;
+#else
+    return false;
+#endif
+}
+void bkos_reset_historie_bij() {
+#if PLATFORM_ESP32
+    esp_reset_reason_t r = esp_reset_reason();
+    char nm[24];
+    switch (r) {
+        case ESP_RST_POWERON:   strcpy(nm, "stroom aan"); break;
+        case ESP_RST_SW:        strcpy(nm, "software"); break;
+        case ESP_RST_PANIC:     strcpy(nm, "crash"); break;
+        case ESP_RST_INT_WDT:   strcpy(nm, "int-waakhond"); break;
+        case ESP_RST_TASK_WDT:  strcpy(nm, "taak-waakhond"); break;
+        case ESP_RST_WDT:       strcpy(nm, "waakhond"); break;
+        case ESP_RST_BROWNOUT:  strcpy(nm, "SPANNINGSDIP"); break;
+        case ESP_RST_EXT:       strcpy(nm, "resetknop"); break;
+        case ESP_RST_DEEPSLEEP: strcpy(nm, "deep sleep"); break;
+        default:                snprintf(nm, sizeof(nm), "reden %d", (int)r); break;
+    }
+    if (r != ESP_RST_POWERON) {
+        if (bkos_gui_hang_vorige())         strcpy(nm, "GUI-waakhond");
+        else if (bkos_bewaker_rapport()[0]) strcpy(nm, "bewaker");
+    }
+    _rh_dip = (r == ESP_RST_BROWNOUT);
+    char tijd[16] = "?";
+    time_t nu = time(nullptr);
+    if (nu > 1700000000L) { struct tm tm; gmtime_r(&nu, &tm); snprintf(tijd, sizeof(tijd), "%02d-%02d %02d:%02dZ", tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min); }
+    char liep[24] = "";
+    uint32_t vorig_s = _bw_leeft_s;   // RTC: laatste seconde waarop de bewaker van de vorige start draaide
+    if (r != ESP_RST_POWERON && _tk_magic == TK_MAGIC && vorig_s > 0 && vorig_s < 40UL * 86400UL) snprintf(liep, sizeof(liep), " na %lus", (unsigned long)vorig_s);
+    char nieuw[64];
+    snprintf(nieuw, sizeof(nieuw), "%s %s%s", tijd, nm, liep);
+    Preferences pr;
+    String oud = "";
+    if (pr.begin("diag", false)) {
+        oud = pr.getString("resets", "");
+        String h = String(nieuw);
+        int delen = 1, pos = 0;
+        while (pos < (int)oud.length() && delen < 6) {   // oudste regels vallen eraf
+            int e = oud.indexOf("; ", pos);
+            String d = (e < 0) ? oud.substring(pos) : oud.substring(pos, e);
+            if (d.length() && h.length() + 2 + d.length() < sizeof(_rh_tekst) - 1) { h += "; "; h += d; delen++; }
+            if (e < 0) break;
+            pos = e + 2;
+        }
+        pr.putString("resets", h);
+        pr.end();
+        strlcpy(_rh_tekst, h.c_str(), sizeof(_rh_tekst));
+    } else strlcpy(_rh_tekst, nieuw, sizeof(_rh_tekst));
+    logboek_log("herstart-reden: %s | recent: %s", nm, _rh_tekst);
+    if (_rh_dip) logboek_log("LET OP: de vorige start eindigde door een SPANNINGSDIP (brownout, voeding zakte onder ±2,7 V). "
+                             "Uitgangen zijn hersteld; controleer voeding/accu en zware verbruikers die net aangingen.");
 #endif
 }
 

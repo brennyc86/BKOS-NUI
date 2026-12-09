@@ -41,6 +41,11 @@ bool io_walstroom_ergens();      // een **walstroom-ingang is actief
 int  licht_dagfase();            // 0 = dag, 1 = schemer (navigatielicht aan, interieur nog wit), 2 = nacht
 
 void io_boot();
+// Warme herstart (0.2.261209.2): na een onverwachte/software-herstart de uitgangs- en verlichtingsstand van vóór
+// de herstart uit RTC-geheugen terugzetten. Aanroepen ná hw_io_setup() en state_load(), vóór io_boot().
+void io_warm_herstel();
+bool io_warm_hersteld();        // deze start is de stand van vóór de herstart teruggezet
+bool io_warm_lamp_behouden();   // lamp_laden(): eenmalig true = lamp_aan[] niet op de opstartstand zetten
 void io_setup_taak();
 void io_bkoss_check();
 void io_detect();

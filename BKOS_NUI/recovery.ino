@@ -15,6 +15,7 @@
 #include "esp_core_dump.h"   // 0.2.261113.8: crashfoto mee in het automatische crashrapport
 #include "esp_flash.h"
 #include "mbedtls/base64.h"
+#include "esp_task_wdt.h"   // 0.2.261209.2: waakhond voeden tijdens het versturen
 #endif
 
 #define RC_VENSTER_MS  2000UL   // hoe lang het opstartlogo zichtbaar blijft vóór normaal opstarten
@@ -642,7 +643,8 @@ static bool _rc_auto_deel(const char* kop, const char* data, size_t n) {
     if (!b) return false;
     memcpy(b, kop, kl); memcpy(b + kl, data, n); b[kl + n] = '\0';
     int r = -1;
-    for (int p = 0; p < 3 && r != 200; p++) { if (p) delay(3000); r = fout_log_stuur_direct("suggestie", b); }
+    for (int p = 0; p < 3 && r != 200; p++) { esp_task_wdt_reset(); if (p) delay(3000); r = fout_log_stuur_direct("suggestie", b); }
+    esp_task_wdt_reset();   // 0.2.261209.2: taak-waakhond loopt nu al tijdens het opstarten (hardware.ino)
     free(b);
     delay(250);
     return r == 200;
@@ -656,11 +658,17 @@ void recovery_crashrapport_auto() {
     esp_reset_reason_t r = esp_reset_reason();
     const char* bewaker = bkos_bewaker_rapport();
     const char* paniek = bkos_paniek_rapport();
-    bool onverwacht = (r == ESP_RST_TASK_WDT || r == ESP_RST_INT_WDT || r == ESP_RST_WDT || r == ESP_RST_PANIC || bewaker[0] || paniek[0]);
+    // 0.2.261209.2: ook een spanningsdip (brownout) en de GUI-waakhond (nu abort() met crashfoto) tellen mee:
+    // die herstarts bleven tot nu toe onzichtbaar (alleen een regel in het logboek aan boord).
+    bool gui_hang = bkos_gui_hang_vorige();
+    bool onverwacht = (r == ESP_RST_TASK_WDT || r == ESP_RST_INT_WDT || r == ESP_RST_WDT || r == ESP_RST_PANIC ||
+                       r == ESP_RST_BROWNOUT || bewaker[0] || paniek[0] || gui_hang);
     if (!onverwacht || vorig == RC_AUTO_MAGIC) return;
     _rc_auto_bezig = RC_AUTO_MAGIC;
 
-    const char* reden = bewaker[0] ? "hoofdlus-bewaker" : r == ESP_RST_TASK_WDT ? "taak-waakhond" : r == ESP_RST_INT_WDT ? "interrupt-waakhond"
+    const char* reden = gui_hang ? "GUI-waakhond (GUI-taak hing, scherm reageerde niet)" : bewaker[0] ? "hoofdlus-bewaker"
+                      : r == ESP_RST_BROWNOUT ? "SPANNINGSDIP (brownout)"
+                      : r == ESP_RST_TASK_WDT ? "taak-waakhond" : r == ESP_RST_INT_WDT ? "interrupt-waakhond"
                       : r == ESP_RST_WDT ? "waakhond" : "crash (panic)";
     // .17: korte samenvatting voor doorsturen via de master (een slave op de hotspot van de master heeft geen
     // internet; zijn crashes bleven daardoor onzichtbaar). Wordt gewist zodra het rapport zelf aankomt.
@@ -673,8 +681,9 @@ void recovery_crashrapport_auto() {
     char kop[200];
     {
         char k2[1200];
-        snprintf(k2, sizeof(k2), "AUTOMATISCH NA HERSTART | %s | reden: %s | sporen bij herstart: %s\n%s\nBEWAKER: %s\nTIK-MONSTER: %s\n",
-                 BKOS_NUI_VERSIE, reden, bkos_sporen_rtc(), paniek[0] ? paniek : "CRASH: -", bewaker[0] ? bewaker : "-", bkos_tik_rapport());
+        snprintf(k2, sizeof(k2), "AUTOMATISCH NA HERSTART | %s | reden: %s | sporen bij herstart: %s\n%s\nBEWAKER: %s\nTIK-MONSTER: %s\nHERSTARTS: %s\n",
+                 BKOS_NUI_VERSIE, reden, bkos_sporen_rtc(), paniek[0] ? paniek : "CRASH: -", bewaker[0] ? bewaker : "-", bkos_tik_rapport(),
+                 bkos_reset_historie());
         // 0.2.261208.2: geen WiFi bij de herstart (bv. telefoon-hotspot weg terwijl niemand aan boord is) -> het
         // rapport ging tot nu toe VERLOREN: de crashfoto werd later in het opstarten gewist en er werd nooit meer
         // iets verstuurd (8 dec: 2 crashes van de master, niets binnengekomen). Nu: kop in NVS bewaren, crashfoto

@@ -135,7 +135,38 @@ void ts_gezondheid() {
     laatste = millis();
     Wire.beginTransmission(GT911_ADDR1);
     ts_i2c_fout = Wire.endTransmission();
-    if (ts_i2c_fout == 0) { fout_op_rij = 0; return; }
+    if (ts_i2c_fout == 0) {
+        // 0.2.261209.2: alleen "antwoordt op I2C" bleek niet genoeg (9 dec: scherm reageerde niet, geen herstart).
+        // Ook controleren dat hij zich nog als GT911 meldt (product-ID "911" op 0x8140) en dat hij niet met INT
+        // laag (= aanraking) blijft hangen zonder dat er ooit een aanraking uitkomt. Beide 3x op rij → opnieuw starten.
+        static int raar_op_rij = 0, int_laag_op_rij = 0, int_herstarts = 0;
+        char pid[5] = {0};
+        Wire.beginTransmission(GT911_ADDR1);
+        Wire.write(0x81); Wire.write(0x40);
+        bool id_ok = false;
+        if (Wire.endTransmission() == 0 && Wire.requestFrom((uint8_t)GT911_ADDR1, (uint8_t)4) == 4) {
+            for (int i = 0; i < 4; i++) pid[i] = (char)Wire.read();
+            id_ok = (pid[0] == '9' && pid[1] == '1' && pid[2] == '1');
+        }
+        // Hooguit 3 keer op grond van INT: is INT op deze hardware gewoon altijd laag, dan niet eindeloos resetten.
+        bool int_hangt = int_herstarts < 3 && (digitalRead(18) == LOW) && (millis() - scherm_touched > 5000UL);
+        raar_op_rij     = id_ok ? 0 : raar_op_rij + 1;
+        int_laag_op_rij = int_hangt ? int_laag_op_rij + 1 : 0;
+        if (raar_op_rij == 1 || int_laag_op_rij == 1)
+            logboek_log("touch: GT911 vreemd (product-ID %02x%02x%02x%02x, INT %s)", (uint8_t)pid[0], (uint8_t)pid[1],
+                        (uint8_t)pid[2], (uint8_t)pid[3], int_hangt ? "laag zonder aanraking" : "ok");
+        if (raar_op_rij >= 3 || int_laag_op_rij >= 3) {
+            if (id_ok) int_herstarts++;
+            raar_op_rij = int_laag_op_rij = 0;
+            ts_herstarts++;
+            ts.begin();
+            ts.setRotation(0);
+            _gt911_int_level_mode();
+            logboek_log("touch: GT911 opnieuw gestart (%d, %s)", ts_herstarts, id_ok ? "INT bleef laag" : "product-ID onjuist");
+        }
+        fout_op_rij = 0;
+        return;
+    }
     logboek_log("touch: GT911 antwoordt niet (i2c %d, %d keer op rij)", ts_i2c_fout, fout_op_rij + 1);
     if (++fout_op_rij >= 3) {   // ±15 s geen antwoord
         fout_op_rij = 0;

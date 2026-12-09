@@ -12,6 +12,10 @@
 #include "io_diag.h" // flikker-diagnoselog — io_diag_log_drive()/_log_input() hieronder in io_cyclus()
 #include "paneel.h"      // paneel_knop[]/paneel_aantal() — vaarpaneel-vinkje/migratie
 #include "huispaneel.h"  // huispaneel_knop[]/huispaneel_aantal() — huispaneel-vinkje/migratie
+#include "logboek.h"     // logboek_log() — warme herstart van de uitgangen
+#if PLATFORM_ESP32
+#include "esp_system.h"  // esp_reset_reason() — warme herstart
+#endif
 
 byte licht_cfg_idx = 0;
 bool interieur_kleur_rood = false;  // laatst berekende interieurkleur (true=rood, wit anders) — voor UI
@@ -57,6 +61,19 @@ static inline bool _io_actief_claim() {
     IO_ACTIEF_UNLOCK();
     return gelukt;
 }
+
+// ─── Warme herstart: uitgangen meteen terug naar de laatst bekende stand (0.2.261209.2) ─────────
+// Na elke IO-cyclus gaat de uitgangsstand (plus de verlichtingsstand waaruit io_verlichting_update() hem
+// berekent) naar RTC-geheugen, dat een herstart overleeft (geen koude start). Na een onverwachte
+// herstart (crash, waakhond, spanningsdip, software-herstart/OTA) wordt die stand teruggezet VÓÓR de
+// eerste IO-verkeer, zodat lampen en bv. de TV niet eerst uit en daarna weer aan gaan.
+// Ingangen blijven veilig: de drive loopt nog steeds uitsluitend via io_drijf_hoog().
+static inline bool io_drijf_hoog(int kanaal);   // verderop gedefinieerd (enige drive-beslispunt)
+static bool    _iw_hersteld    = false;   // deze start is de stand uit het RTC-geheugen teruggezet
+static int     _iw_voorloop_n  = 0;       // aantal eigen kanalen in die stand (voor io_warm_voorloop)
+static uint8_t _iw_auto_bekend = 0, _iw_nav_auto = 0, _iw_int_auto = 0;   // laatste "donker?"-uitkomst met bekende tijd
+static void    _io_warm_bewaar(int n);
+bool io_warm_hersteld() { return _iw_hersteld; }
 
 // ─── HC GPIO helpers (Pico + WROOM) ──────────────────────────────────────
 #if PLATFORM_PICO || PLATFORM_WROOM
@@ -113,7 +130,32 @@ void io_bkoss_check() {
 #endif
 }
 
+// Warme herstart: stond de ATtiny bij de herstart nog midden in een IO-cyclus (de ESP viel weg tussen "IO" en
+// de afsluitende '\n'), dan schuift het volgende teken dat hij ziet ('?' van io_bkoss_check, of bootruis) een
+// half register in de uitgangen (zichtbaar als knipperende lampen). Daarom eerst het volledige, herstelde
+// patroon sturen plus '\n': zat hij midden in een cyclus, dan staan de laatste n bits goed en zet de afsluitende
+// klokpuls precies de oude stand vast. Stond hij gewoon te wachten, dan leest hij "0101..." als onbekend
+// commando en negeert hij het.
+static void io_warm_voorloop() {
+#if !(PLATFORM_PICO || PLATFORM_WROOM)
+    int n = _iw_voorloop_n;
+    if (!_iw_hersteld || n <= 0) return;
+    while (IO_SERIAL.available()) IO_SERIAL.read();
+    for (int i = 0; i < n; i++) {
+        IO_SERIAL.print(io_drijf_hoog(n - 1 - i) ? '1' : '0');   // zelfde volgorde en beslispunt als io_cyclus()
+        IO_SERIAL.flush();
+        delay(io_tune_sck_ms);
+        if ((i & 7) == 7) { delay(70); while (IO_SERIAL.available()) IO_SERIAL.read(); }   // ATtiny-buffer niet laten overlopen
+    }
+    IO_SERIAL.print('\n');
+    IO_SERIAL.flush();
+    delay(io_tune_pck_ms + 100);
+    while (IO_SERIAL.available()) IO_SERIAL.read();
+#endif
+}
+
 void io_boot() {
+    io_warm_voorloop();
     io_bkoss_check();
     // io_detect() ALTIJD uitvoeren. Het heeft eigen timeouts (~0,5s) en breekt
     // direct af als er geen ATtiny antwoordt — het kan dus niet hangen, ook niet
@@ -339,6 +381,29 @@ void io_detect() {
 
         tmp_aparaten[tmp_aparaten_cnt++] = id;
         tmp_kanalen_cnt += (id == MODULE_LOGICA16 || id == MODULE_SCHAKEL16) ? 16 : 8;
+    }
+
+    // 0.2.261209.2: de detectie schuift via de uitgangslijn alleen nullen door ("00000000" per module), en de
+    // afsluitende '\n' laat de ATtiny een klokpuls geven die dat register vastzet: ALLE uitgangen gingen dan even
+    // uit tot de eerstvolgende io_cyclus (bij elke herstart en elke herscan: lampen knipperen, TV valt weg).
+    // Daarom vóór de '\n' het actuele uitgangspatroon nog doorschuiven, precies zoals io_cyclus() het stuurt:
+    // de laatste n bits in de keten zijn dan de gewenste stand. Ingangen: io_drijf_hoog() (altijd laag).
+    if (tmp_kanalen_cnt > 0) {
+        int n = (io_kanalen_cfg > 0) ? max(tmp_kanalen_cnt, io_kanalen_cfg) : tmp_kanalen_cnt;
+        if (io_kanalen_max > 0) n = min(n, io_kanalen_max);
+        if (io_ext_begrensd && n > io_ext_basis) n = io_ext_basis;
+        n = min(n, MAX_IO_KANALEN);
+        for (int i = 0; i < n; i += 8) {
+            int stuk = min(8, n - i);
+            for (int j = 0; j < stuk; j++) IO_SERIAL.print(io_drijf_hoog(n - 1 - (i + j)) ? '1' : '0');
+            IO_SERIAL.flush();
+            unsigned long t = millis();
+            int got = 0;
+            while (got < stuk && millis() - t < 400) {
+                if (IO_SERIAL.available()) { IO_SERIAL.read(); got++; }
+                else vTaskDelay(pdMS_TO_TICKS(1));
+            }
+        }
     }
 
     IO_SERIAL.print('\n');
@@ -576,6 +641,7 @@ void io_cyclus(bool stil) {
     while (IO_SERIAL.available()) { IO_SERIAL.read(); if (diag_extra < 255) diag_extra++; }
     io_diag_cyclus_einde(diag_t0, diag_tmo, diag_extra, diag_stale, n, diag_uit, diag_in);
 
+    _io_warm_bewaar(n);   // stand die nu fysiek op de uitgangen staat → RTC (warme herstart)
     io_runned = true;
     io_actief = false;
     io_gecheckt = millis();
@@ -1139,16 +1205,23 @@ byte io_licht_staat(int kanaal) {
 // seconden of epoch 0), dus die vergelijking mag dan sowieso niet gebeuren.
 static bool _tijd_onbekend() { return !ntp_synced() || meteo_zonsondergang <= 0; }
 
+// Zonder bekende tijd "neem donker aan" — behalve na een warme herstart: dan de laatste uitkomst van vóór de
+// herstart aanhouden tot tijd en zonsondergang weer bekend zijn (anders sprongen navigatie-/rode lampen na elke
+// herstart overdag even aan).
 static bool _nav_licht_auto_aan() {
-    if (_tijd_onbekend()) return true;
+    if (_tijd_onbekend()) return (_iw_hersteld && _iw_auto_bekend) ? (_iw_nav_auto != 0) : true;
     time_t nu = time(nullptr);
-    return !meteo_is_dag && (nu >= meteo_zonsondergang + (long)licht_nav_offset_min * 60L);
+    bool r = !meteo_is_dag && (nu >= meteo_zonsondergang + (long)licht_nav_offset_min * 60L);
+    _iw_nav_auto = r; _iw_auto_bekend = 1;
+    return r;
 }
 
 static bool _int_rood_auto_aan() {
-    if (_tijd_onbekend()) return true;
+    if (_tijd_onbekend()) return (_iw_hersteld && _iw_auto_bekend) ? (_iw_int_auto != 0) : true;
     time_t nu = time(nullptr);
-    return !meteo_is_dag && (nu >= meteo_zonsondergang + (long)licht_int_offset_min * 60L);
+    bool r = !meteo_is_dag && (nu >= meteo_zonsondergang + (long)licht_int_offset_min * 60L);
+    _iw_int_auto = r; _iw_auto_bekend = 1;
+    return r;
 }
 
 // Tijdelijke handmatige kleuroverrule op INTERIEUR_AUTO — voor het HAVEN-
@@ -1159,6 +1232,115 @@ static bool _int_rood_auto_aan() {
 // lopen via dezelfde vaar_modus-toewijzing.
 static int  _int_overrule            = -1;   // -1 = geen overrule, 0 = wit, 1 = rood
 static byte _int_overrule_vaarmodus  = 255;  // vaar_modus toen de overrule werd gezet
+
+// ─── Warme herstart: opslaan/terugzetten (zie het blok bovenaan dit bestand) ──────────────────────
+#if PLATFORM_ESP32
+#define IO_WARM_MAGIC 0xB0057A7EUL
+#define IO_WARM_NIB   (MAX_IO_KANALEN / 2)
+#define IO_WARM_LAMP  ((LAMP_MAX + 8) / 8)
+struct IoWarm {
+    uint32_t magic, volgnr;
+    uint16_t n, reserve;
+    uint8_t  vaar_modus, interieur_modus, licht_instelling, licht_cfg_idx;
+    int8_t   int_overrule;
+    uint8_t  int_overrule_vm, auto_bekend, nav_auto, int_auto;
+    uint8_t  out[IO_WARM_NIB];      // io_output[] per kanaal, 4 bits (waarden 0..5)
+    uint8_t  lamp[IO_WARM_LAMP];    // lamp_aan[] als bits
+    uint32_t crc;
+    // Als lidfuncties (niet als losse functies met IoWarm in de signatuur: de Arduino-prototypegenerator zet die
+    // bovenaan het bestand, vóór deze struct, en dan breekt de build).
+    uint32_t bereken_crc() const {
+        const uint8_t* p = (const uint8_t*)this;
+        uint32_t h = 2166136261UL;
+        for (size_t i = 0; i < offsetof(IoWarm, crc); i++) { h ^= p[i]; h *= 16777619UL; }
+        return h;
+    }
+    bool geldig() const { return magic == IO_WARM_MAGIC && n <= MAX_IO_KANALEN && crc == bereken_crc(); }
+};
+static RTC_NOINIT_ATTR IoWarm   _iw[2];          // twee vakken om en om: een herstart midden in het schrijven laat het andere heel
+static RTC_NOINIT_ATTR uint32_t _iw_reeks_magic;
+static RTC_NOINIT_ATTR uint32_t _iw_reeks;       // warme herstellingen op rij zonder 10 min stabiel draaien
+static uint32_t _iw_volg = 0;
+static IoWarm   _iw_laatst;                      // laatst geschreven inhoud (RAM), om niet onnodig te schrijven
+static portMUX_TYPE _iw_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void _io_warm_bewaar(int n) {
+    if (n < 0) n = 0;
+    if (n > MAX_IO_KANALEN) n = MAX_IO_KANALEN;
+    if (_iw_reeks && millis() > 600000UL) _iw_reeks = 0;   // 10 min stabiel: reeks voorbij
+    IoWarm w;
+    memset(&w, 0, sizeof(w));
+    w.magic = IO_WARM_MAGIC;
+    w.n = (uint16_t)n;
+    w.vaar_modus = vaar_modus; w.interieur_modus = interieur_modus;
+    w.licht_instelling = licht_instelling; w.licht_cfg_idx = licht_cfg_idx;
+    w.int_overrule = (int8_t)_int_overrule; w.int_overrule_vm = _int_overrule_vaarmodus;
+    w.auto_bekend = _iw_auto_bekend; w.nav_auto = _iw_nav_auto; w.int_auto = _iw_int_auto;
+    for (int i = 0; i < n; i++) w.out[i >> 1] |= (uint8_t)((io_output[i] & 0x0F) << ((i & 1) * 4));
+    for (int i = 0; i <= LAMP_MAX; i++) if (lamp_aan[i]) w.lamp[i >> 3] |= (uint8_t)(1 << (i & 7));
+    portENTER_CRITICAL(&_iw_mux);
+    bool zelfde = (_iw_volg != 0 && memcmp(&w.n, &_iw_laatst.n, offsetof(IoWarm, crc) - offsetof(IoWarm, n)) == 0);
+    if (!zelfde) {
+        w.volgnr = ++_iw_volg;
+        w.crc = w.bereken_crc();
+        _iw_laatst = w;
+    }
+    portEXIT_CRITICAL(&_iw_mux);
+    if (!zelfde) _iw[w.volgnr & 1] = w;
+}
+
+void io_warm_herstel() {
+    esp_reset_reason_t r = esp_reset_reason();
+    bool warm = (r == ESP_RST_SW || r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT ||
+                 r == ESP_RST_WDT || r == ESP_RST_BROWNOUT || r == ESP_RST_EXT);
+    if (_iw_reeks_magic != IO_WARM_MAGIC) { _iw_reeks_magic = IO_WARM_MAGIC; _iw_reeks = 0; }
+    const IoWarm* w = nullptr;
+    bool g0 = _iw[0].geldig(), g1 = _iw[1].geldig();
+    if (g0 && g1) w = (_iw[1].volgnr > _iw[0].volgnr) ? &_iw[1] : &_iw[0];
+    else if (g0)  w = &_iw[0];
+    else if (g1)  w = &_iw[1];
+    _iw_volg = w ? w->volgnr : 0;   // nieuwe vakken altijd met een hoger volgnummer (anders wint later een oude stand)
+    if (!warm) w = nullptr;
+    if (!w) {
+        _iw_reeks = 0;
+        if (warm) logboek_log("IO: herstart zonder bruikbare stand in RTC-geheugen: opstartstand per kanaal");
+        return;
+    }
+    if (_iw_reeks >= 4) {   // nooit een zelfversterkende lus (bv. een uitgang die zelf de spanningsdip veroorzaakt)
+        logboek_log("IO: %lu herstarts op rij binnen 10 min: uitgangen NIET hersteld, opstartstand per kanaal", (unsigned long)_iw_reeks);
+        return;
+    }
+    _iw_reeks++;
+    int n = w->n, aan = 0;
+    for (int i = 0; i < n; i++) {
+        uint8_t v = (w->out[i >> 1] >> ((i & 1) * 4)) & 0x0F;
+        if (v > IO_INV_GEBLOKKEERD) v = IO_UIT;
+        io_output[i] = v;
+        if (v == IO_AAN || v == IO_INV_AAN) aan++;
+    }
+    vaar_modus = w->vaar_modus; interieur_modus = w->interieur_modus;
+    licht_instelling = w->licht_instelling; licht_cfg_idx = w->licht_cfg_idx;
+    _int_overrule = w->int_overrule; _int_overrule_vaarmodus = w->int_overrule_vm;
+    _iw_auto_bekend = w->auto_bekend; _iw_nav_auto = w->nav_auto; _iw_int_auto = w->int_auto;
+    for (int i = 0; i <= LAMP_MAX; i++) lamp_aan[i] = (w->lamp[i >> 3] >> (i & 7)) & 1;
+    _iw_voorloop_n = n;
+    _iw_hersteld = true;
+    logboek_log("IO: warme herstart: %d uitgangen (%d aan) + verlichtingsstand teruggezet (reeks %lu)",
+                n, aan, (unsigned long)_iw_reeks);
+}
+
+// lamp_laden() zet lamp_aan[] normaal op de opstartstand; na een warme herstart één keer niet (die stand is hersteld).
+bool io_warm_lamp_behouden() {
+    static bool gebruikt = false;
+    if (!_iw_hersteld || gebruikt) return false;
+    gebruikt = true;
+    return true;
+}
+#else
+static void _io_warm_bewaar(int) {}
+void io_warm_herstel() {}
+bool io_warm_lamp_behouden() { return false; }
+#endif
 
 void interieur_kleur_overrulen(bool rood) {
     int gewenst = rood ? 1 : 0;

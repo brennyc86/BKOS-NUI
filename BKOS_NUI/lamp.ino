@@ -1,5 +1,6 @@
 #include "lamp.h"
 #include "platform_fs.h"
+#include "io.h"   // io_warm_lamp_behouden()
 
 bool lamp_aan[LAMP_MAX + 1];
 bool lamp_boot_aan[LAMP_MAX + 1];
@@ -36,7 +37,9 @@ void lamp_laden() {
     }
     // Opstartstand meteen toepassen; io_verlichting_update() zet dit door naar
     // de fysieke **IL_wit<N>/**IL_rood<N>-kanalen zodra die bekend zijn.
-    for (int i = 0; i <= LAMP_MAX; i++) lamp_aan[i] = lamp_boot_aan[i];
+    // Na een warme herstart (io_warm_herstel) is lamp_aan[] al de stand van vóór de herstart: die één keer laten staan.
+    if (!io_warm_lamp_behouden())
+        for (int i = 0; i <= LAMP_MAX; i++) lamp_aan[i] = lamp_boot_aan[i];
 }
 
 bool lamp_opslaan() {

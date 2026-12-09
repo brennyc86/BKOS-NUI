@@ -87,6 +87,10 @@ const char* bkos_gui_spoor_nu();   // huidige stap van de GUI-taak
 // overleeft de herstart (RTC) en gaat mee in het automatische crashrapport (recovery.ino).
 void        bkos_lus_tik();
 void        bkos_bewaker_start(TaskHandle_t lus, TaskHandle_t gui);
+void        bkos_reset_historie_bij();     // 0.2.261209.2: herstartreden + duur vorige start in NVS (vroeg in hw_setup)
+const char* bkos_reset_historie();         // "dd-mm uu:mmZ reden na Ns; ..." (laatste 6), "" vóór bkos_reset_historie_bij()
+bool        bkos_reset_was_spanningsdip(); // deze start volgt op een brownout
+bool        bkos_gui_hang_vorige();        // vorige start eindigde door de GUI-waakhond (vroeg in de boot leesbaar)
 const char* bkos_bewaker_rapport();   // "" als er geen rapport van de vorige start is
 const char* bkos_sporen_rtc();
 // 0.2.261113.10: tik-monster. In de FreeRTOS-tick (IRAM, loopt ook als beide kernen 'bevroren' zijn door een

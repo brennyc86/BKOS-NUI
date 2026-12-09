@@ -177,8 +177,7 @@ static void _verstuur_allen(const String& tekst, uint8_t cat) {
     }
 }
 
-void melding_netwerk_verwerk() {
-    if (!wifi_verbonden) return;
+static void _melding_wachtrij_leeg() {
     while (_q_head != _q_tail) {
         char buf[MELDING_TEKST_LEN]; uint8_t cat;
         Q_LOCK();
@@ -188,6 +187,19 @@ void melding_netwerk_verwerk() {
         Q_UNLOCK();
         _verstuur_allen(String(buf), cat);
     }
+}
+
+void melding_netwerk_verwerk() {
+    if (!wifi_verbonden) return;
+    _melding_wachtrij_leeg();
+}
+
+// Meteen versturen over de huidige STA-verbinding, ook als wifi_verbonden (nog) niet staat: de
+// open-WiFi-plaatsmelding (wifi_locatie.cpp) verbindt even zonder het 'verbonden'-vlag te zetten,
+// zodat andere taken (relay-TLS e.d.) er niet op aanslaan. Alleen vanuit de netwerktaak.
+void melding_verstuur_nu() {
+    if (WiFi.status() != WL_CONNECTED) return;
+    _melding_wachtrij_leeg();
 }
 
 // ─── Triggers ─────────────────────────────────────────────────────────────────

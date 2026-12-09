@@ -60,6 +60,7 @@ void melding_laden();
 void melding_opslaan();
 void melding_stuur(const String& tekst, uint8_t categorie);  // in de wachtrij (elke core)
 void melding_netwerk_verwerk();                              // verwerk wachtrij (netwerk-taak)
+void melding_verstuur_nu();                                  // idem, ook zonder wifi_verbonden (open-WiFi-locatie)
 bool melding_wacht();
 void melding_io_trigger(int kanaal, bool aan);               // IO-alert -> categorie ALARM
 void melding_hartslag_check();                               // categorie STATUS

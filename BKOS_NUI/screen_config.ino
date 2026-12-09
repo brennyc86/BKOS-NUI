@@ -1,3 +1,4 @@
+#include "wifi_locatie.h"   // LOCATIE-knop + laatst bekende plaats
 #include "lettertype.h"   // LETTERTYPE-rij in WEERGAVE & ENERGIE
 #include "bkos_online.h"  // ONLINE TOEGANG in TOEGANG
 #if PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD
@@ -662,11 +663,19 @@ static void pico_cfg_instellingen_teken() {
     {
         uint16_t obg  = (ontg && wifi_open_auto) ? RGB565(20, 4, 0) : C_SURFACE2;
         uint16_t oacc = (ontg && wifi_open_auto) ? C_AMBER           : C_TEXT_DIM;
-        tft.fillRoundRect(4, y, TFT_W - 8, 26, 5, ontg ? obg : C_SURFACE);
-        tft.drawRoundRect(4, y, TFT_W - 8, 26, 5, oacc);
+        int hw = (TFT_W - 12) / 2;   // 0.2.261209.1: links OPEN WIFI, rechts LOCATIE
+        tft.fillRoundRect(4, y, hw, 26, 5, ontg ? obg : C_SURFACE);
+        tft.drawRoundRect(4, y, hw, 26, 5, oacc);
         tft.setTextSize(1); tft.setTextColor(ontg ? oacc : C_DARK_GRAY);
         tft.setCursor(10, y + (26 - 8) / 2);
         tft.print(wifi_open_auto ? "OPEN WIFI: AAN" : "OPEN WIFI: UIT");
+        uint16_t lbg  = (ontg && wifi_locatie_aan) ? RGB565(0, 16, 28) : C_SURFACE2;
+        uint16_t lacc = (ontg && wifi_locatie_aan) ? C_CYAN : C_TEXT_DIM;
+        tft.fillRoundRect(8 + hw, y, hw, 26, 5, ontg ? lbg : C_SURFACE);
+        tft.drawRoundRect(8 + hw, y, hw, 26, 5, lacc);
+        tft.setTextColor(ontg ? lacc : C_DARK_GRAY);
+        tft.setCursor(14 + hw, y + (26 - 8) / 2);
+        tft.print(wifi_locatie_aan ? "LOCATIE: AAN" : "LOCATIE: UIT");
     }
     y += 30;
 
@@ -951,7 +960,8 @@ static void pico_cfg_instellingen_run(int x, int y) {
     // Open netwerken toggle (PIN vereist)
     if (y >= y0 && y < y0 + 26) {
         if (!ontg) { pin_vereist_tonen(); return; }
-        wifi_open_auto = !wifi_open_auto;
+        if (x < 6 + (TFT_W - 12) / 2) wifi_open_auto = !wifi_open_auto;
+        else                          wifi_locatie_aan = !wifi_locatie_aan;
         state_save(); pico_cfg_instellingen_teken(); return;
     }
     y0 += 30;
@@ -1718,17 +1728,32 @@ static void cfg_we_teken() {
             ontg ? C_SURFACE2 : C_SURFACE, ontg ? C_CYAN : C_TEXT_DIM);
     y += 44;
 
-    // Open netwerken toggle (PIN vereist)
+    // Open netwerken | Locatiemelding (PIN vereist). 0.2.261209.1: rij gedeeld — links OPEN WIFI (blijft
+    // verbonden met open netwerken), rechts LOCATIE (open netwerk even gebruiken voor plaats + bericht).
     {
+        int hw = (TFT_W - 24) / 2, rx = 16 + hw;
         uint16_t obg  = (ontg && wifi_open_auto) ? RGB565(20, 4, 0) : C_SURFACE2;
         uint16_t oacc = (ontg && wifi_open_auto) ? C_AMBER : C_TEXT_DIM;
-        tft.fillRoundRect(8, y, TFT_W - 16, 30, 6, ontg ? obg : C_SURFACE);
-        tft.drawRoundRect(8, y, TFT_W - 16, 30, 6, ontg ? oacc : C_SURFACE3);
+        tft.fillRoundRect(8, y, hw, 30, 6, ontg ? obg : C_SURFACE);
+        tft.drawRoundRect(8, y, hw, 30, 6, ontg ? oacc : C_SURFACE3);
         tft.setTextSize(1); tft.setTextColor(ontg ? oacc : C_DARK_GRAY);
         const char* olbl = (ontg && wifi_open_auto)
-            ? "OPEN WIFI AAN  (verbindt automatisch met open netwerken — tracking)"
-            : "OPEN WIFI UIT  (verbindt niet automatisch met open netwerken)";
+            ? "OPEN WIFI AAN  (blijft verbonden met open netwerk)"
+            : "OPEN WIFI UIT  (blijft niet op open netwerken)";
         tft.setCursor(16, y + (30 - 8) / 2); tft.print(olbl);
+
+        bool la = wifi_locatie_aan;
+        uint16_t lbg  = (ontg && la) ? RGB565(0, 16, 28) : C_SURFACE2;
+        uint16_t lacc = (ontg && la) ? C_CYAN : C_TEXT_DIM;
+        tft.fillRoundRect(rx, y, hw, 30, 6, ontg ? lbg : C_SURFACE);
+        tft.drawRoundRect(rx, y, hw, 30, 6, ontg ? lacc : C_SURFACE3);
+        tft.setTextColor(ontg ? lacc : C_DARK_GRAY);
+        const char* lt = wifi_locatie_laatst();
+        char lb[72];
+        snprintf(lb, sizeof(lb), "LOCATIE %s  %s%.40s", la ? "AAN" : "UIT", lt[0] ? "laatst: " : "(nog onbekend)", lt);
+        int maxc = hw / 6 - 2;   // past in de knop (6 px per teken)
+        if (maxc > 0 && maxc < (int)sizeof(lb)) lb[maxc] = 0;
+        tft.setCursor(rx + 8, y + (30 - 8) / 2); tft.print(lb);
     }
     y += 34;
 
@@ -2338,7 +2363,8 @@ static void cfg_we_run(int x, int y) {
 
     if (y >= ow_y && y < ow_y + 34) {
         if (!ontg) { pin_vereist_tonen(); return; }
-        wifi_open_auto = !wifi_open_auto;
+        if (x < 12 + (TFT_W - 24) / 2) wifi_open_auto = !wifi_open_auto;
+        else                            wifi_locatie_aan = !wifi_locatie_aan;
         state_save(); cfg_we_teken(); return;
     }
 

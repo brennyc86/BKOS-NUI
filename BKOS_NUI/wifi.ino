@@ -14,6 +14,10 @@
 #include "bkos_client.h"    // bkos_client_setup/stop() — alleen actief tijdens de tijdelijke hotspot
 #include "webapp.h"         // webapp_setup/stop()
 #include "mac_record.h"     // mac_record_opschonen() — dagelijkse opruiming
+#include "wifi_locatie.h"   // plaatsmelding via open WiFi + IP-locatie (0.2.261209.1)
+#if PLATFORM_ESP32
+#include <esp_wifi.h>       // esp_wifi_set_storage/get_config: open-WiFi-poging alleen in RAM
+#endif
 #if PLATFORM_ESP32
 #include <esp_heap_caps.h>
 #define _NET_RAM() ((unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL))
@@ -473,27 +477,73 @@ static void _wifi_verbinden_kern() {
     }
     if (WiFi.status() == WL_CONNECTED) { WiFi.scanDelete(); wifi_verbonden = true; return; }
 
-    // 3. Geen bekend netwerk: auto-verbinden met open netwerken (instelling OPEN WIFI, PIN-beveiligd).
-    //    Een open netwerk met internet gaat voor; zonder internet (bijv. havenportaal) blijft het
-    //    een goede reserve, want de boordcomputer is dan nog steeds bereikbaar voor apparaten
-    //    op datzelfde netwerk (bkos.local, bootkeuze).
-    if (wifi_open_auto && n_zicht > 0 && !_wifi_handm()) {
-        String reserve = "";
-        for (int i = 0; i < n_zicht && !wifi_verbonden; i++) {
+    // 3. Geen bekend netwerk: open netwerken (auth OPEN), sterkste eerst, nooit de eigen hotspot of die
+    //    van de master.
+    //    - OPEN WIFI aan (instelling, PIN): verbonden blijven, zoals voorheen. Een open netwerk met internet
+    //      gaat voor; zonder internet (bv. havenportaal) blijft het een reserve, want de boordcomputer is
+    //      dan nog bereikbaar voor apparaten op datzelfde netwerk (bkos.local, bootkeuze).
+    //    - LOCATIE aan (0.2.261209.1, wifi_locatie.cpp): alleen een ECHT open netwerk (HTTP 204, geen
+    //      inlogpagina) → IP-locatie + bericht, daarna weer los. Zelfde netwerk pas na 6 uur opnieuw (na
+    //      een mislukte poging 2 uur). Niet bij de opstart of in het herstelmenu (_wifi_boot_klaar).
+    //      wifi_verbonden blijft daarbij uit, zodat andere taken (relay-TLS, downloads) niet aanslaan, en
+    //      de STA-instellingen gaan alleen in RAM: het snelle pad (WiFi.begin() zonder argumenten) moet
+    //      daarna weer het bekende netwerk pakken, niet het open netwerk.
+    bool loc = _wifi_boot_klaar && !wifi_ota_modus && wifi_locatie_mag();
+    if ((wifi_open_auto || loc) && n_zicht > 0 && !_wifi_handm()) {
+        int kand[6]; int nk = 0;
+        const char* eigen_hs = wifi_hotspot_naam();
+        const char* bn = info_boot_naam();
+        for (int i = 0; i < n_zicht; i++) {
             if (WiFi.encryptionType(i) != WIFI_AUTH_OPEN) continue;
             if (WiFi.RSSI(i) < -85) continue;  // signaal te zwak, overslaan
-            String ssid_s = WiFi.SSID(i);
-            if (ssid_s.length() == 0) continue;
-            WiFi.begin(ssid_s.c_str());
-            for (int j = 0; j < 20 && WiFi.status() != WL_CONNECTED; j++)
-                vTaskDelay(200 / portTICK_PERIOD_MS);
-            if (WiFi.status() == WL_CONNECTED) {
-                if (wifi_internet_ok()) { wifi_verbonden = true; break; }
-                if (reserve.length() == 0) reserve = ssid_s;
-                WiFi.disconnect(true);
-                vTaskDelay(500 / portTICK_PERIOD_MS);
-                WiFi.mode(wifi_hotspot_actief() ? WIFI_AP_STA : WIFI_STA);
+            String s = WiFi.SSID(i);
+            if (s.length() == 0) continue;
+            if ((eigen_hs && eigen_hs[0] && s == eigen_hs) || (_wv_ap()[0] && s == _wv_ap()) || (bn && bn[0] && s == bn)) continue;
+            int d = -1;
+            for (int k = 0; k < nk; k++) if (WiFi.SSID(kand[k]) == s) d = k;
+            if (d >= 0) { if (WiFi.RSSI(i) > WiFi.RSSI(kand[d])) kand[d] = i; continue; }
+            if (nk < 6) { kand[nk++] = i; continue; }
+            int z = 0;
+            for (int k = 1; k < nk; k++) if (WiFi.RSSI(kand[k]) < WiFi.RSSI(kand[z])) z = k;
+            if (WiFi.RSSI(i) > WiFi.RSSI(kand[z])) kand[z] = i;
+        }
+        for (int a = 1; a < nk; a++) {             // sterkste eerst
+            int v = kand[a], b = a - 1;
+            while (b >= 0 && WiFi.RSSI(kand[b]) < WiFi.RSSI(v)) { kand[b + 1] = kand[b]; b--; }
+            kand[b + 1] = v;
+        }
+        wifi_config_t oud_cfg;
+        bool alleen_ram = !wifi_open_auto;
+        bool oud_ok = alleen_ram && esp_wifi_get_config(WIFI_IF_STA, &oud_cfg) == ESP_OK;
+        if (alleen_ram) esp_wifi_set_storage(WIFI_STORAGE_RAM);
+        String reserve = "";
+        for (int k = 0; k < nk && !wifi_verbonden; k++) {
+            if (_wifi_handm()) break;
+            int i = kand[k];
+            String s = WiFi.SSID(i);
+            bool loc_hier = loc && wifi_locatie_open_proberen(s.c_str());
+            if (!wifi_open_auto && !loc_hier) continue;
+            if (_wv_bezig_ms) _wv_bezig_ms = millis() | 1;
+            logboek_log("WiFi: open netwerk '%s' (%d dBm kan %d) proberen%s | RAM %u", s.c_str(), (int)WiFi.RSSI(i),
+                        (int)WiFi.channel(i), loc_hier ? " voor locatie" : "", _NET_RAM());
+            WiFi.begin(s.c_str(), nullptr, WiFi.channel(i), WiFi.BSSID(i));
+            bool verb = _wifi_wacht(8000);
+            bool internet = verb && wifi_locatie_internet_ok();
+            if (loc_hier) {
+                bool ok = internet && wifi_locatie_open_meld(s.c_str());
+                wifi_locatie_open_poging(s.c_str(), ok);
             }
+            if (verb && wifi_open_auto) {
+                if (internet) { wifi_verbonden = true; break; }
+                if (reserve.length() == 0) reserve = s;
+            }
+            WiFi.disconnect(false);
+            for (int j = 0; j < 10 && WiFi.status() == WL_CONNECTED; j++) vTaskDelay(100 / portTICK_PERIOD_MS);
+            vTaskDelay(300 / portTICK_PERIOD_MS);
+        }
+        if (alleen_ram) {
+            if (oud_ok) esp_wifi_set_config(WIFI_IF_STA, &oud_cfg);   // bekend netwerk terug als 'laatste'
+            esp_wifi_set_storage(WIFI_STORAGE_FLASH);
         }
         if (!wifi_verbonden && reserve.length() > 0) {
             WiFi.begin(reserve.c_str());
@@ -771,6 +821,7 @@ static void netwerk_taak(void* param) {
                 if (ota_versie_github.length() > 0 && ota_versie_github != BKOS_NUI_VERSIE)
                     ota_nieuwer_beschikbaar = true;
                 mac_record_opschonen();   // meegelift op deze ~30-minutencyclus, hoeft niet exact dagelijks
+                wifi_locatie_bekend_check(WiFi.SSID().c_str());   // hooguit elke 3 uur / bij ander netwerk: IP-plaats
             } else if (ota_gevraagd) {
                 ota_git_check();
                 if (ota_versie_github.length() > 0 && ota_versie_github != BKOS_NUI_VERSIE)

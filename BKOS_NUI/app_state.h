@@ -95,6 +95,7 @@ extern int    ota_check_tijd_uur;     // uur voor dagelijkse check (0–23)
 extern String klok_tijd;
 extern volatile bool wifi_verbonden;  // geschreven door Core 0, gelezen door Core 1
 extern bool wifi_open_auto;           // auto-verbinden met open netwerken (tracking)
+extern bool wifi_locatie_aan;         // plaatsmelding via open WiFi + IP-locatie (wifi_locatie.cpp), standaard AAN
 
 // Apparaat lokale staat (fallback als geen IO module) — één per VAARPANEEL-
 // resp. HUISPANEEL-knop. Twee losse arrays sinds huis/vaarpaneel onafhankelijke

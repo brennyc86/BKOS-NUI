@@ -94,6 +94,7 @@ void state_save() {
     f.printf("ota_int=%d\n",  ota_check_interval_min);
     f.printf("ota_tijd=%d\n", ota_check_tijd_uur);
     f.printf("wifi_open=%d\n", (int)wifi_open_auto);
+    f.printf("wifi_loc=%d\n",  (int)wifi_locatie_aan);
     f.printf("slaap_m=%d\n",  (int)slaap_modus);
     f.printf("slaap_t=%lu\n", (unsigned long)slaap_tijd);
     f.printf("slaap_i=%lu\n", (unsigned long)slaap_interval);
@@ -133,6 +134,7 @@ void state_load() {
     boot_haven_naar_dashboard = true;
     boot_app_id[0]        = '\0';
     wifi_open_auto        = false;
+    wifi_locatie_aan      = true;
     dynamo_puls_min       = 0;
     tijdzone_idx          = 0;   // Midden-Europa (CET/CEST)
     tijdzone_vast_uur     = 0;
@@ -212,6 +214,7 @@ void state_load() {
         if (key == "ota_int")   ota_check_interval_min = val.toInt();
         if (key == "ota_tijd")  ota_check_tijd_uur     = val.toInt();
         if (key == "wifi_open") wifi_open_auto         = (val.toInt() != 0);
+        if (key == "wifi_loc")  wifi_locatie_aan       = (val.toInt() != 0);
         // Bereik 0-1 (SLAAP_GEEN/SLAAP_LIGHT) — DEEP(2)/HIBERN(3) uit een oudere
         // firmwareversie vallen hiermee automatisch terug op LIGHT, zie slaap.h
         if (key == "slaap_m")  slaap_modus    = (uint8_t)constrain(val.toInt(), 0, 1);

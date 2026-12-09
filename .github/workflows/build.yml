@@ -84,13 +84,18 @@ jobs:
 
       - name: Compile ESP32-S3 firmware
         run: |
+          # Compilefouten ook als annotatie (leesbaar via de openbare check-runs-API, zonder login)
+          set -o pipefail
           arduino-cli compile \
             --fqbn "esp32:esp32:esp32s3:CDCOnBoot=default,PartitionScheme=default_8MB,FlashSize=16M,FlashMode=dio,PSRAM=opi" \
             --library BKOS_NUI/libraries/LuaBKOS \
             --build-property "compiler.cpp.extra_flags=-DBKOS_PANIEK_WRAP=1 -DBKOS_DNS_WRAP=1 -DBKOS_HEAP_WRAP=1" \
             --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=esp_panic_handler -Wl,--wrap=dns_gethostbyname -Wl,--wrap=heap_caps_calloc" \
             --output-dir build_esp32s3/ \
-            BKOS_NUI/
+            BKOS_NUI/ 2>&1 | tee compile_s3.log || {
+              grep -E "error|Error|undefined reference" compile_s3.log | head -15 | while IFS= read -r l; do echo "::error::${l}"; done
+              exit 1
+            }
 
       - name: Bewaar ELF (crashfoto/coredump ontleden)
         uses: actions/upload-artifact@v4

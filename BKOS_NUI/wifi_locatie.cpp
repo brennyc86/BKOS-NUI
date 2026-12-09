@@ -1,11 +1,11 @@
 // wifi_locatie.cpp — zie wifi_locatie.h
+#include <Arduino.h>      // eerst: melding.h gebruikt String, platform.h haalt Arduino.h niet binnen
+#include <time.h>
 #include "wifi_locatie.h"
 #include "platform.h"
 #include "logboek.h"
 #include "melding.h"
 #include "bkos_net.h"     // net_modus
-#include <Arduino.h>
-#include <time.h>
 
 bool wifi_locatie_aan = true;   // standaard aan: het doel is terugvinden bij diefstal (uit te zetten in CONFIG)
 

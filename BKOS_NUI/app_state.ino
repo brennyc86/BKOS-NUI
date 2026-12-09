@@ -95,6 +95,8 @@ void state_save() {
     f.printf("ota_tijd=%d\n", ota_check_tijd_uur);
     f.printf("wifi_open=%d\n", (int)wifi_open_auto);
     f.printf("wifi_loc=%d\n",  (int)wifi_locatie_aan);
+    f.printf("wifi_zmin=%d\n", (int)wifi_zoek_min);
+    f.printf("wifi_dief=%d\n", (int)wifi_diefstal_melding);
     f.printf("slaap_m=%d\n",  (int)slaap_modus);
     f.printf("slaap_t=%lu\n", (unsigned long)slaap_tijd);
     f.printf("slaap_i=%lu\n", (unsigned long)slaap_interval);
@@ -135,6 +137,8 @@ void state_load() {
     boot_app_id[0]        = '\0';
     wifi_open_auto        = false;
     wifi_locatie_aan      = true;
+    wifi_zoek_min         = 5;
+    wifi_diefstal_melding = false;
     dynamo_puls_min       = 0;
     tijdzone_idx          = 0;   // Midden-Europa (CET/CEST)
     tijdzone_vast_uur     = 0;
@@ -215,6 +219,8 @@ void state_load() {
         if (key == "ota_tijd")  ota_check_tijd_uur     = val.toInt();
         if (key == "wifi_open") wifi_open_auto         = (val.toInt() != 0);
         if (key == "wifi_loc")  wifi_locatie_aan       = (val.toInt() != 0);
+        if (key == "wifi_zmin") { int z = val.toInt(); wifi_zoek_min = (z == 1 || z == 10) ? (uint8_t)z : 5; }
+        if (key == "wifi_dief") wifi_diefstal_melding  = (val.toInt() != 0);
         // Bereik 0-1 (SLAAP_GEEN/SLAAP_LIGHT) — DEEP(2)/HIBERN(3) uit een oudere
         // firmwareversie vallen hiermee automatisch terug op LIGHT, zie slaap.h
         if (key == "slaap_m")  slaap_modus    = (uint8_t)constrain(val.toInt(), 0, 1);

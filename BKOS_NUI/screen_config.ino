@@ -1,4 +1,6 @@
-#include "wifi_locatie.h"   // LOCATIE-knop + laatst bekende plaats
+#include "wifi_locatie.h"   // ZOEKEN/DIEFSTAL-knoppen + laatst bekende plaats
+#include "tocht.h"          // privé-hotspot + tochtstatus
+#include "wifi.h"           // WiFi.SSID() voor PRIVÉ HOTSPOT
 #include "lettertype.h"   // LETTERTYPE-rij in WEERGAVE & ENERGIE
 #include "bkos_online.h"  // ONLINE TOEGANG in TOEGANG
 #if PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD
@@ -102,6 +104,14 @@ static int   pin_stap               = 0;   // 0=unlock, 1=nieuw PIN, 2=bevestig 
 static char  pin_invoer[5]          = "";
 static char  pin_nieuw[5]           = "";
 static bool  pin_na_unlock_wijzigen = false;
+// Instellingen die ALTIJD de pincode vragen, ook als het menu al ontgrendeld is (0.2.261209.3)
+#define PIN_ACTIE_OPEN_WIFI  1
+#define PIN_ACTIE_ZOEKEN     2
+#define PIN_ACTIE_INTERVAL   3
+#define PIN_ACTIE_DIEFSTAL   4
+#define PIN_ACTIE_PRIVE      5
+static uint8_t pin_na_actie = 0, pin_na_arg = 0;
+static void pin_bevestig_actie(uint8_t actie, uint8_t arg);   // forward
 
 // PIN overlay layout (gecentreerd, geschaald vanuit S3 800×480 referentie)
 #define PIN_OV_X   UI_SCX(150)
@@ -675,7 +685,7 @@ static void pico_cfg_instellingen_teken() {
         tft.drawRoundRect(8 + hw, y, hw, 26, 5, lacc);
         tft.setTextColor(ontg ? lacc : C_DARK_GRAY);
         tft.setCursor(14 + hw, y + (26 - 8) / 2);
-        tft.print(wifi_locatie_aan ? "LOCATIE: AAN" : "LOCATIE: UIT");
+        tft.print(wifi_locatie_aan ? "ZOEKEN: AAN" : "ZOEKEN: UIT");
     }
     y += 30;
 
@@ -959,10 +969,9 @@ static void pico_cfg_instellingen_run(int x, int y) {
 #endif  // PLATFORM_ESP32
     // Open netwerken toggle (PIN vereist)
     if (y >= y0 && y < y0 + 26) {
-        if (!ontg) { pin_vereist_tonen(); return; }
-        if (x < 6 + (TFT_W - 12) / 2) wifi_open_auto = !wifi_open_auto;
-        else                          wifi_locatie_aan = !wifi_locatie_aan;
-        state_save(); pico_cfg_instellingen_teken(); return;
+        // altijd pincode (0.2.261209.3), ook als het menu ontgrendeld is
+        pin_bevestig_actie(x < 6 + (TFT_W - 12) / 2 ? PIN_ACTIE_OPEN_WIFI : PIN_ACTIE_ZOEKEN, 0);
+        return;
     }
     y0 += 30;
     // Modus onthouden (PIN vereist)
@@ -1152,7 +1161,7 @@ bool pin_overlay_run(int x, int y) {
     if (y >= btn_y && y < btn_y + PICO_PIN_KH) {
         if (x >= kx && x < kx + btn_w) {
             pin_invoer[0]='\0'; pin_nieuw[0]='\0'; pin_overlay_actief=false; pin_stap=0;
-            pin_na_unlock_wijzigen=false; return true;
+            pin_na_unlock_wijzigen=false; pin_na_actie=0; return true;
         }
         if (x >= kx + btn_w + PICO_PIN_KGAP) return pin_verwerk_ok();
     }
@@ -1207,7 +1216,7 @@ bool pin_overlay_run(int x, int y) {
         if (x >= kx && x < kx + btn_w) {  // ANNUL
             pin_invoer[0] = '\0'; pin_nieuw[0] = '\0';
             pin_overlay_actief = false; pin_stap = 0;
-            pin_na_unlock_wijzigen = false;
+            pin_na_unlock_wijzigen = false; pin_na_actie = 0;
             return true;
         }
         if (x >= kx + btn_w + PIN_KGAP) {  // OK
@@ -1218,6 +1227,23 @@ bool pin_overlay_run(int x, int y) {
 #endif
 }
 
+static void _pin_actie_uitvoeren() {
+    uint8_t a = pin_na_actie; pin_na_actie = 0;
+    switch (a) {
+        case PIN_ACTIE_OPEN_WIFI: wifi_open_auto = !wifi_open_auto; break;
+        case PIN_ACTIE_ZOEKEN:    wifi_locatie_aan = !wifi_locatie_aan; break;
+        case PIN_ACTIE_INTERVAL:  if (pin_na_arg == 1 || pin_na_arg == 5 || pin_na_arg == 10) wifi_zoek_min = pin_na_arg; break;
+        case PIN_ACTIE_DIEFSTAL:  wifi_diefstal_melding = !wifi_diefstal_melding; break;
+        case PIN_ACTIE_PRIVE: {
+            String ss = WiFi.SSID();
+            if (WiFi.status() == WL_CONNECTED && ss.length()) tocht_prive_wissel(ss.c_str());
+            break;
+        }
+        default: return;
+    }
+    state_save();
+}
+
 static bool pin_verwerk_ok() {
     char opgeslagen[5]; pin_lezen(opgeslagen, sizeof(opgeslagen));
 
@@ -1225,6 +1251,7 @@ static bool pin_verwerk_ok() {
         if (strcmp(pin_invoer, opgeslagen) == 0) {
             config_ontgrendeld = true;
             pin_invoer[0] = '\0';
+            if (pin_na_actie) _pin_actie_uitvoeren();
             if (pin_na_unlock_wijzigen) {
                 pin_na_unlock_wijzigen = false;
                 pin_stap = 1;
@@ -1274,8 +1301,15 @@ void pin_vereist_tonen() {
     pin_stap = 0;
     pin_invoer[0] = '\0';
     pin_na_unlock_wijzigen = false;
+    pin_na_actie = 0;
     pin_overlay_actief = true;
     pin_overlay_teken();
+}
+
+// Pincode vragen en daarna (alleen bij de juiste code) de instelling wijzigen — ook als het menu al open is.
+static void pin_bevestig_actie(uint8_t actie, uint8_t arg) {
+    pin_vereist_tonen();
+    pin_na_actie = actie; pin_na_arg = arg;
 }
 
 // ─── Tab balk ───────────────────────────────────────────────────────────
@@ -1687,9 +1721,9 @@ static void cfg_boot_teken() {
   // opstart-naar-haven(34) opstart-verlichting(44) slaap(44) slaap-na(44) io+net(44) scherm-pclk(44)
   // dubbele-buffering(44,S3) scherm-180(44) helderheid-auto(44) overdag(44) nacht-anker(44) nacht-varend(44)
   // lettertype(44,S3)
-  #define CFG_WE_INHOUD_H (62+44+34+42+44+34+44+44+44+44+44+44+44+44+44+44+44+44)
+  #define CFG_WE_INHOUD_H (62+44+34+34+34+42+44+34+44+44+44+44+44+44+44+44+44+44+44+44)
 #else
-  #define CFG_WE_INHOUD_H (62+44+34+42+44+34+44+44+44+44+44+44+44+44+44)
+  #define CFG_WE_INHOUD_H (62+44+34+34+34+42+44+34+44+44+44+44+44+44+44+44+44)
 #endif
 #define CFG_WE_MAX_SCROLL max(0, CFG_SUB_Y0 + CFG_WE_INHOUD_H - (int)NAV_Y)
 
@@ -1728,32 +1762,65 @@ static void cfg_we_teken() {
             ontg ? C_SURFACE2 : C_SURFACE, ontg ? C_CYAN : C_TEXT_DIM);
     y += 44;
 
-    // Open netwerken | Locatiemelding (PIN vereist). 0.2.261209.1: rij gedeeld — links OPEN WIFI (blijft
-    // verbonden met open netwerken), rechts LOCATIE (open netwerk even gebruiken voor plaats + bericht).
+    // WiFi zoeken / open netwerken / tochten (0.2.261209.3). ALTIJD pincode, ook als het menu al ontgrendeld
+    // is (Brendan 9 dec: hiermee wordt WiFi heel belangrijk) — zie pin_bevestig_actie().
+    // Rij 1: OPEN WIFI (blijft verbonden) | ZOEKEN AAN/UIT + interval 1m/5m/10m
+    // Rij 2: DIEFSTAL-MELDING | PRIVÉ-HOTSPOT (tik = huidig netwerk erbij/eraf)
+    // Rij 3: info — laatste plaats, haven, laatste tocht
     {
         int hw = (TFT_W - 24) / 2, rx = 16 + hw;
-        uint16_t obg  = (ontg && wifi_open_auto) ? RGB565(20, 4, 0) : C_SURFACE2;
-        uint16_t oacc = (ontg && wifi_open_auto) ? C_AMBER : C_TEXT_DIM;
-        tft.fillRoundRect(8, y, hw, 30, 6, ontg ? obg : C_SURFACE);
-        tft.drawRoundRect(8, y, hw, 30, 6, ontg ? oacc : C_SURFACE3);
-        tft.setTextSize(1); tft.setTextColor(ontg ? oacc : C_DARK_GRAY);
-        const char* olbl = (ontg && wifi_open_auto)
-            ? "OPEN WIFI AAN  (blijft verbonden met open netwerk)"
-            : "OPEN WIFI UIT  (blijft niet op open netwerken)";
-        tft.setCursor(16, y + (30 - 8) / 2); tft.print(olbl);
+        bool oa = wifi_open_auto;
+        tft.fillRoundRect(8, y, hw, 30, 6, oa ? RGB565(20, 4, 0) : C_SURFACE2);
+        tft.drawRoundRect(8, y, hw, 30, 6, oa ? C_AMBER : C_SURFACE3);
+        tft.setTextSize(1); tft.setTextColor(oa ? C_AMBER : C_TEXT_DIM);
+        tft.setCursor(16, y + (30 - 8) / 2);
+        tft.print(oa ? "OPEN WIFI AAN  (blijft op open netwerk)" : "OPEN WIFI UIT  (blijft niet op open netwerk)");
 
         bool la = wifi_locatie_aan;
-        uint16_t lbg  = (ontg && la) ? RGB565(0, 16, 28) : C_SURFACE2;
-        uint16_t lacc = (ontg && la) ? C_CYAN : C_TEXT_DIM;
-        tft.fillRoundRect(rx, y, hw, 30, 6, ontg ? lbg : C_SURFACE);
-        tft.drawRoundRect(rx, y, hw, 30, 6, ontg ? lacc : C_SURFACE3);
-        tft.setTextColor(ontg ? lacc : C_DARK_GRAY);
+        int zw = hw - 3 * 46;
+        tft.fillRoundRect(rx, y, zw - 4, 30, 6, la ? RGB565(0, 16, 28) : C_SURFACE2);
+        tft.drawRoundRect(rx, y, zw - 4, 30, 6, la ? C_CYAN : C_SURFACE3);
+        tft.setTextColor(la ? C_CYAN : C_TEXT_DIM);
+        tft.setCursor(rx + 8, y + (30 - 8) / 2);
+        tft.print(la ? "ZOEKEN AAN (geen verbinding)" : "ZOEKEN UIT");
+        const uint8_t zv[3] = {1, 5, 10}; const char* zl[3] = {"1m", "5m", "10m"};
+        for (int i = 0; i < 3; i++) {
+            int bx = rx + zw + i * 46;
+            bool sel = (wifi_zoek_min == zv[i]);
+            tft.fillRoundRect(bx, y + 3, 42, 24, 4, (sel && la) ? RGB565(0, 14, 24) : C_SURFACE);
+            tft.drawRoundRect(bx, y + 3, 42, 24, 4, sel ? (la ? C_CYAN : C_TEXT_DIM) : C_SURFACE3);
+            tft.setTextColor(sel ? (la ? C_CYAN : C_TEXT_DIM) : C_DARK_GRAY);
+            tft.setCursor(bx + (42 - (int)strlen(zl[i]) * 6) / 2, y + 3 + (24 - 8) / 2); tft.print(zl[i]);
+        }
+    }
+    y += 34;
+    {
+        int hw = (TFT_W - 24) / 2, rx = 16 + hw;
+        bool dm = wifi_diefstal_melding;
+        tft.fillRoundRect(8, y, hw, 30, 6, dm ? RGB565(28, 4, 4) : C_SURFACE2);
+        tft.drawRoundRect(8, y, hw, 30, 6, dm ? C_RED_BRIGHT : C_SURFACE3);
+        tft.setTextSize(1); tft.setTextColor(dm ? C_RED_BRIGHT : C_TEXT_DIM);
+        tft.setCursor(16, y + (30 - 8) / 2);
+        tft.print(dm ? "DIEFSTAL-MELDING AAN  (bericht bij open WiFi)" : "DIEFSTAL-MELDING UIT  (alleen logboek)");
+
+        tft.fillRoundRect(rx, y, hw, 30, 6, C_SURFACE2);
+        tft.drawRoundRect(rx, y, hw, 30, 6, C_SURFACE3);
+        tft.setTextColor(C_TEXT_DIM);
+        const char* pl = tocht_prive_lijst();
+        char pb[72];
+        snprintf(pb, sizeof(pb), "PRIVE HOTSPOT: %s", pl[0] ? pl : "(tik = huidig netwerk)");
+        int maxc = hw / 6 - 2; if (maxc > 0 && maxc < (int)sizeof(pb)) pb[maxc] = 0;
+        tft.setCursor(rx + 8, y + (30 - 8) / 2); tft.print(pb);
+    }
+    y += 34;
+    {
+        tft.fillRoundRect(8, y, TFT_W - 16, 30, 6, C_SURFACE);
+        tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
         const char* lt = wifi_locatie_laatst();
-        char lb[72];
-        snprintf(lb, sizeof(lb), "LOCATIE %s  %s%.40s", la ? "AAN" : "UIT", lt[0] ? "laatst: " : "(nog onbekend)", lt);
-        int maxc = hw / 6 - 2;   // past in de knop (6 px per teken)
-        if (maxc > 0 && maxc < (int)sizeof(lb)) lb[maxc] = 0;
-        tft.setCursor(rx + 8, y + (30 - 8) / 2); tft.print(lb);
+        char ib[140];
+        snprintf(ib, sizeof(ib), "IP-plaats: %.40s  |  %.80s", lt[0] ? lt : "nog onbekend", tocht_status_tekst());
+        int maxc = (TFT_W - 32) / 6; if (maxc > 0 && maxc < (int)sizeof(ib)) ib[maxc] = 0;
+        tft.setCursor(16, y + (30 - 8) / 2); tft.print(ib);
     }
     y += 34;
 
@@ -2328,6 +2395,8 @@ static void cfg_we_run(int x, int y) {
     int pal_y  = cy; cy += 62;
     int kb_y   = cy; cy += 44;
     int ow_y   = cy; cy += 34;
+    int ow2_y  = cy; cy += 34;
+    cy += 34;   // info-rij (niet aantikbaar)
     int fr2_y  = cy; cy += 42;
     int bvm_y  = cy; cy += 44;
     int hvd_y  = cy; cy += 34;
@@ -2361,11 +2430,21 @@ static void cfg_we_run(int x, int y) {
         return;
     }
 
-    if (y >= ow_y && y < ow_y + 34) {
-        if (!ontg) { pin_vereist_tonen(); return; }
-        if (x < 12 + (TFT_W - 24) / 2) wifi_open_auto = !wifi_open_auto;
-        else                            wifi_locatie_aan = !wifi_locatie_aan;
-        state_save(); cfg_we_teken(); return;
+    if (y >= ow_y && y < ow_y + 34) {   // altijd pincode, ook als het menu ontgrendeld is
+        int hw = (TFT_W - 24) / 2, rx = 16 + hw, zw = hw - 3 * 46;
+        if (x < 12 + hw)           pin_bevestig_actie(PIN_ACTIE_OPEN_WIFI, 0);
+        else if (x < rx + zw - 2)  pin_bevestig_actie(PIN_ACTIE_ZOEKEN, 0);
+        else {
+            int i = (x - rx - zw) / 46; if (i < 0) i = 0; if (i > 2) i = 2;
+            const uint8_t zv[3] = {1, 5, 10};
+            pin_bevestig_actie(PIN_ACTIE_INTERVAL, zv[i]);
+        }
+        return;
+    }
+    if (y >= ow2_y && y < ow2_y + 34) {
+        if (x < 12 + (TFT_W - 24) / 2) pin_bevestig_actie(PIN_ACTIE_DIEFSTAL, 0);
+        else                            pin_bevestig_actie(PIN_ACTIE_PRIVE, 0);
+        return;
     }
 
     if (y >= fr2_y && y < fr2_y + 42) {

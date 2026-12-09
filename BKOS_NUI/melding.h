@@ -19,7 +19,11 @@
 #define MELDING_TEL2_LEN    40   // alt telefoon/code per dienst (past o.a. Signal-UUID van 36)
 #define MELDING_KEY_LEN     28
 #define MELDING_QUEUE_N     6
-#define MELDING_TEKST_LEN   140
+#if PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD
+#define MELDING_TEKST_LEN   220   // S3: tochtverslag (0.2.261209.3) past er in zijn geheel in
+#else
+#define MELDING_TEKST_LEN   140   // klassieke ESP32: DRAM krap
+#endif
 
 // Berichtcategorieen
 #define MELDING_CAT_STATUS    0   // status updates (opstart, hartslag)

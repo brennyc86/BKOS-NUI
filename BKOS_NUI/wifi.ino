@@ -15,6 +15,7 @@
 #include "webapp.h"         // webapp_setup/stop()
 #include "mac_record.h"     // mac_record_opschonen() — dagelijkse opruiming
 #include "wifi_locatie.h"   // plaatsmelding via open WiFi + IP-locatie (0.2.261209.1)
+#include "tocht.h"          // havens/tochten + logboek netwerkgebeurtenissen (0.2.261209.3)
 #if PLATFORM_ESP32
 #include <esp_wifi.h>       // esp_wifi_set_storage/get_config: open-WiFi-poging alleen in RAM
 #endif
@@ -444,6 +445,10 @@ static void _wifi_verbinden_kern() {
     //    lukt dat niet dan nog één keer zonder BSSID. Voorheen kwam de hotspot vóór het masternetwerk (de drempel
     //    "< 1000" ving 1000 + negatieve RSSI) en zocht de ESP zelf opnieuw → reden 201 bij zwakke/drukke netwerken.
     int n_zicht = WiFi.scanNetworks(false, true);   // true = ook verborgen netwerken
+    for (int s = 0; s < n_zicht; s++) {   // tochten: open havennetwerk / nieuw netwerk nog in de buurt?
+        String z = WiFi.SSID(s);
+        if (z.length()) tocht_scan_gezien(z.c_str());
+    }
     if (_wifi_handm()) return;
     {
         WifiCred wc[WIFI_MAX_CREDS];
@@ -731,6 +736,21 @@ void test_opties_opslaan() {
     p.putBool("sta", test_sta_uit); p.putBool("hs", test_hotspot_uit); p.putBool("en", test_espnow_uit);
     p.end();
 }
+// Nieuwe STA-verbinding (ander netwerk of na een onderbreking): IP-plaats (hooguit elke 3 uur per netwerk,
+// niet voor een privé-hotspot) en doorgeven aan de tochtenadministratie. Alleen vanuit de netwerktaak.
+static void _tocht_aanmelding(bool sta_ok) {
+    static bool vorig = false;
+    static char vorig_ssid[33] = "";
+    if (!sta_ok) { vorig = false; return; }
+    String s = WiFi.SSID();
+    if (vorig && s == vorig_ssid) return;
+    vorig = true;
+    strncpy(vorig_ssid, s.c_str(), sizeof(vorig_ssid) - 1); vorig_ssid[sizeof(vorig_ssid) - 1] = 0;
+    if (s.length() == 0) return;
+    if (!tocht_prive(s.c_str())) wifi_locatie_bekend_check(s.c_str());
+    tocht_verbonden(s.c_str(), wifi_locatie_plaats_voor(s.c_str()), false);
+}
+
 static void netwerk_taak(void* param) {
     vTaskDelay(1800 / portTICK_PERIOD_MS);
 
@@ -799,12 +819,27 @@ static void netwerk_taak(void* param) {
             }
         }
 
+        // 0.2.261209.3: tochten bijhouden + zonder verbinding elke wifi_zoek_min minuten zoeken (bekend netwerk,
+        // daarna open netwerken voor het logboek). Alleen als de WiFi "aan" is = hotspot actief (zonder hotspot
+        // gaat de verbinding na elke ronde bewust dicht, zie _wifi_verbreken_intern).
+        bool sta_ok = (WiFi.status() == WL_CONNECTED);
+        _tocht_aanmelding(sta_ok);
+        tocht_tik(sta_ok, sta_ok ? WiFi.SSID().c_str() : "", wifi_hotspot_actief(), wifi_zoek_min);
+        static unsigned long zoek_ms = 0;
+        bool zoek_nodig = !sta_ok && wifi_locatie_mag() && wifi_hotspot_actief() && !test_sta_uit && !_wifi_handm() &&
+                          (!zoek_ms || nu - zoek_ms >= (unsigned long)(wifi_zoek_min ? wifi_zoek_min : 5) * 60000UL);
+        if (zoek_nodig) zoek_ms = nu;
+
         melding_hartslag_check();                  // plant hartslagbericht indien het tijd is
         bool melding_gevraagd = melding_wacht();   // berichten in de wachtrij?
 
-        if (!update_nodig && !wifi_ota_modus && !ota_gevraagd && !getij_gevraagd && !meer_gevraagd && !melding_gevraagd) continue;
+        if (!update_nodig && !wifi_ota_modus && !ota_gevraagd && !getij_gevraagd && !meer_gevraagd && !melding_gevraagd && !zoek_nodig) continue;
 
-        if (WiFi.status() != WL_CONNECTED) _wifi_verbinden_intern();
+        if (WiFi.status() != WL_CONNECTED) {
+            if (zoek_nodig) logboek_log("WiFi: geen verbinding, zoeken (elke %u min) | RAM %u", (unsigned)wifi_zoek_min, _NET_RAM());
+            _wifi_verbinden_intern();
+            _tocht_aanmelding(WiFi.status() == WL_CONNECTED);
+        }
 
         logboek_log("net: cyclus (weer %d ota %d getij %d melding %d) | RAM %u", update_nodig, ota_gevraagd, getij_gevraagd || meer_gevraagd, melding_gevraagd, _NET_RAM());
         if (wifi_verbonden) {

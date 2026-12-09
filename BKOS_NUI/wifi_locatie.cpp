@@ -6,8 +6,11 @@
 #include "logboek.h"
 #include "melding.h"
 #include "bkos_net.h"     // net_modus
+#include "tocht.h"        // logboek van netwerk-/locatiegebeurtenissen
 
-bool wifi_locatie_aan = true;   // standaard aan: het doel is terugvinden bij diefstal (uit te zetten in CONFIG)
+bool    wifi_locatie_aan      = true;    // standaard aan: zoeken naar (open) WiFi + logboek (uit te zetten in CONFIG)
+uint8_t wifi_zoek_min         = 5;       // 1 / 5 / 10
+bool    wifi_diefstal_melding = false;   // bericht bij open WiFi / andere plaats: standaard uit (Brendan 9 dec)
 
 const char* info_boot_naam();   // screen_info.h (hier niet: die trekt schermkoppen mee)
 void        melding_verstuur_nu();
@@ -229,6 +232,13 @@ bool wifi_locatie_open_meld(const char* ssid) {
     bool geo = _wl_geo(plaats, sizeof(plaats), land, sizeof(land), &lat, &lon);
     uint32_t nu = _wl_klok();
     if (geo) _wl_onthoud(ssid, plaats, land, lat, lon, nu);
+    tocht_gebeurtenis(TT_EV_OPEN, ssid, plaats);
+    tocht_verbonden(ssid, plaats, true);
+    if (!wifi_diefstal_melding) {   // standaard: alleen logboek
+        if (geo) _wl_bewaar();
+        logboek_log("WiFi-locatie: open WiFi '%s' in %s vastgelegd (diefstal-melding uit)", ssid, plaats[0] ? plaats : "?");
+        return true;
+    }
     uint32_t h = _wl_hash(ssid, plaats);
     if (_wl_al_gemeld(h, nu)) {
         logboek_log("WiFi-locatie: '%s' / %s al gemeld (24 uur), geen bericht", ssid, plaats[0] ? plaats : "?");
@@ -254,7 +264,7 @@ bool wifi_locatie_open_meld(const char* ssid) {
 void wifi_locatie_bekend_check(const char* ssid) {
     static char     vorig_ssid[33] = "";
     static uint32_t vorig_ms = 0;
-    if (!wifi_locatie_mag() || !ssid || !ssid[0]) return;
+    if (!(net_modus == NET_STANDALONE || net_modus == NET_MASTER) || !ssid || !ssid[0]) return;   // ook met ZOEKEN uit
     if (vorig_ms && !strcmp(vorig_ssid, ssid) && millis() - vorig_ms < WL_BEKEND_MS) return;
     _wl_laad();
     unsigned ram = _wl_ram();
@@ -267,7 +277,8 @@ void wifi_locatie_bekend_check(const char* ssid) {
     bool eerste = !_wl_plaats[0];
     bool anders = !eerste && (strcmp(_wl_plaats, plaats) || strcmp(_wl_land, land));
     _wl_onthoud(ssid, plaats, land, lat, lon, nu);
-    if (anders) {
+    if (anders) tocht_gebeurtenis(TT_EV_LOCATIE, ssid, plaats);
+    if (anders && wifi_diefstal_melding) {
         uint32_t h = _wl_hash(ssid, plaats);
         if (!_wl_al_gemeld(h, nu)) {
             char tb[24]; _wl_tijd_tekst(nu, tb, sizeof(tb));
@@ -283,6 +294,7 @@ void wifi_locatie_bekend_check(const char* ssid) {
 }
 
 const char* wifi_locatie_laatst() { _wl_laad(); return _wl_tekst; }
+const char* wifi_locatie_plaats_voor(const char* ssid) { _wl_laad(); return (ssid && !strcmp(ssid, _wl_ssid)) ? _wl_plaats : ""; }
 
 #else   // Pico e.a.: niet ondersteund
 bool        wifi_locatie_mag() { return false; }
@@ -292,4 +304,5 @@ bool        wifi_locatie_internet_ok() { return false; }
 bool        wifi_locatie_open_meld(const char*) { return false; }
 void        wifi_locatie_bekend_check(const char*) {}
 const char* wifi_locatie_laatst() { return ""; }
+const char* wifi_locatie_plaats_voor(const char*) { return ""; }
 #endif

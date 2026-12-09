@@ -26,6 +26,7 @@
 #include "nav_bar.h"         // nav_midden[] — BKOS-weergave in de webapp (zelfde navigatiebalk)
 #include "post.h"            // post_ongelezen_aantal() — belletje in de statusbalk
 #include "meteo.h"           // weerstrook op het hoofdscherm
+#include "tocht.h"          // tocht_get / tocht_prive / tocht_nieuw (0.2.261209.3)
 #include "logboek.h"        // logboek_log() — trage webapp-klant gesloten
 #include "getijdata.h"       // GETIJ-tab in de webapp (getijdata_get/naam/lat_offset)
 #include "victron_ble.h"     // mini-widget interieurbalk
@@ -1166,6 +1167,16 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
         inst_uit_json(t);   // wijziging gaat via bkos_client_loop naar alle webapps en via ESP-NOW naar de andere boordcomputers
         String r = inst_json(); _tx(num, r);
 
+    } else if (t.indexOf(F("\"tocht_get\"")) >= 0) {   // 0.2.261209.3: havens/tochten/netwerkgebeurtenissen (logboek BKOS Online)
+        if (_ws_niveau[num] < NIVEAU_EIGENAAR) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); return; }
+        String s; tocht_json(s); _tx(num, s);
+
+    } else if (t.indexOf(F("\"tocht_prive\"")) >= 0) {   // {"t":"tocht_prive","ssid":"..."}: privé-hotspot aan/uit
+        if (_ws_niveau[num] < NIVEAU_EIGENAAR) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); return; }
+        String ss = _veld_uit(t, "ssid");
+        if (ss.length()) tocht_prive_wissel(ss.c_str());
+        String s; tocht_json(s); _tx(num, s);
+
     } else if (t.indexOf(F("\"melding_get\"")) >= 0) {
         if (_ws_niveau[num] < NIVEAU_EIGENAAR) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); return; }
         String s = _melding_json(); _tx(num, s);
@@ -1662,6 +1673,17 @@ void bkos_client_loop() {
     }
     if (!_ws_gestart && !ble_app_verbonden() && !_online_klanten()) return;
 
+    {   // 0.2.261209.3: nieuwe tocht vastgelegd → verbonden eigenaar-apps (lokaal, BLE, internet) krijgen hem meteen
+        static uint32_t vorig_id = 0xFFFFFFFFu;
+        uint32_t id = tocht_laatste_id();
+        if (vorig_id == 0xFFFFFFFFu) vorig_id = id;
+        else if (id != vorig_id) {
+            vorig_id = id;
+            String m; tocht_laatste_json(m);
+            for (uint8_t i = 0; i < BKOS_KLANT_N; i++)
+                if (_ws_klanten[i] && _ws_niveau[i] >= NIVEAU_EIGENAAR && (i >= BKOS_BLE_NUM || _ws.clientIsConnected(i))) _tx(i, m);
+        }
+    }
     {   // ONLINE TOEGANG: nieuwe koppelcode of andere status → eigenaren in de webapp
         static String vorig;
         static unsigned long o_ms = 0;

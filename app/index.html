@@ -542,11 +542,11 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
             gegevens=true;
             // Gegevens maar geen auth_ok = de boordcomputer kent deze verbinding niet (bericht kwijt of al zijn
             // plekken bezet door oude verbindingen): je ziet alles maar bedienen kan niet. Opnieuw aanmelden.
-            na(12000,function(){ if(!authOk && !document.hidden) mislukt('De boordcomputer heeft deze verbinding niet aangemeld.'); });
+            na(12000,function(){ if(!authOk && !document.hidden) mislukt('De Bootcomputer heeft deze verbinding niet aangemeld.'); });
           }
           if(typeof ev.data==='string' && ev.data.indexOf('{"t":"opnieuw_aanmelden"')===0){
             // Boordcomputer kent deze verbinding niet (meer), bv. na een herstart: meteen opnieuw verbinden
-            relay.fouten=0; mislukt('De boordcomputer kende deze verbinding niet meer.'); relay.fouten=0; return;
+            relay.fouten=0; mislukt('De Bootcomputer kende deze verbinding niet meer.'); relay.fouten=0; return;
           }
           if(!authOk && typeof ev.data==='string' && ev.data.indexOf('{"t":"auth_ok"')===0){
             authOk=true; relay.fouten=0; relayStatus('');
@@ -680,7 +680,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
 
   // ── Tegels ──
   function registreer(dev){
-    var b=bekend[dev.id]; if(!b) b=bekend[dev.id]={id:dev.id,naam:dev.name||'Boordcomputer'};
+    var b=bekend[dev.id]; if(!b) b=bekend[dev.id]={id:dev.id,naam:dev.name||'Bootcomputer'};
     if(dev.name) b.naam=dev.name;
     if(b.dev===dev) return b;
     b.dev=dev;
@@ -700,7 +700,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
         +((b.ip||b.ap)?'<a class="wifi" href="http://'+esc(b.ip||b.ap)+'/">via WiFi</a>':'')+'</div>';
     });
     $('bkosTegels').innerHTML=h;
-    $('bkosSub').textContent=ids.length?'Je boordcomputers. Tik op een tegel om te verbinden.':'Nog geen boordcomputer gekoppeld. Tik hieronder op zoeken; dat hoeft per boordcomputer maar één keer.';
+    $('bkosSub').textContent=ids.length?'Je Bootcomputers. Tik op een tegel om te verbinden.':'Nog geen Bootcomputer gekoppeld. Tik hieronder op zoeken; dat hoeft per Bootcomputer maar één keer.';
   }
   function scanStart(){
     if(!navigator.bluetooth) return;
@@ -709,7 +709,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
     }
   }
   function verbind(b){
-    if(!b||!b.dev){ melding('Deze boordcomputer moet opnieuw gekoppeld worden: tik op "Boordcomputer zoeken".'); return; }
+    if(!b||!b.dev){ melding('Deze Bootcomputer moet opnieuw gekoppeld worden: tik op "Bootcomputer zoeken".'); return; }
     melding(''); device=b.dev; huidigId=b.id; fetchUit(); connect();
   }
 
@@ -719,7 +719,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
       if(!navigator.bluetooth){ melding(uitleg()); return; }
       navigator.bluetooth.requestDevice({filters:[{services:[SVC]}]}).then(function(d){
         var b=registreer(d); b.gezien=Date.now(); lsBewaar(); teken(); verbind(b);
-      }).catch(function(e){ if(e&&e.name!=='NotFoundError') melding('Bluetooth: '+(e.message||e)); else melding('Geen boordcomputer (master) gevonden. Staat Bluetooth-app aan in CONFIG → VERBINDINGEN?'); });
+      }).catch(function(e){ if(e&&e.name!=='NotFoundError') melding('Bluetooth: '+(e.message||e)); else melding('Geen Bootcomputer (master) gevonden. Staat Bluetooth-app aan in CONFIG → VERBINDINGEN?'); });
     },
     open:function(id){ online=null; verbind(bekend[id]); },
     openOnline:function(id){
@@ -744,7 +744,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
     fotoWeg:function(){ try{ localStorage.removeItem(FOTO_LS); }catch(e){} location.reload(); },
     koppel:function(){
       var c=($('bkosCode').value||'').trim().toUpperCase();
-      if(c.length<6){ melding('Vul de 6 tekens van het scherm van de boordcomputer in.'); return; }
+      if(c.length<6){ melding('Vul de 6 tekens van het scherm van de Bootcomputer in.'); return; }
       relayVraag('/koppel',{code:c}).then(function(d){
         if(d&&d.ok){ $('bkosCode').value=''; melding(''); onlineLaad(); }
         else melding('Koppelen lukt niet: '+((d&&d.fout)||'onbekende fout'));
@@ -790,7 +790,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
       });
       setInterval(function(){ if(fbAuth.currentUser && $('bkosStart').style.display!=='none') onlineLaad(); },20000);
     } else $('bkosOnline').style.display='none';
-    $('bkosHint').textContent = navigator.bluetooth ? 'Bluetooth vindt alleen boordcomputers in master-modus.' : uitleg();
+    $('bkosHint').textContent = navigator.bluetooth ? 'Bluetooth vindt alleen Bootcomputers in master-modus.' : uitleg();
   });
 })();
 </script>
@@ -1208,7 +1208,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
       (duur(t) ? '<tr><th>Duur</th><td>' + esc(duur(t)) + '</td></tr>' : '') +
       '<tr><th>Motor</th><td>' + (t.motor_min || 0) + ' min</td></tr>' +
       ((t.tussen || []).length ? '<tr><th>Onderweg</th><td>' + t.tussen.map(function(x){ return esc(tijd(x.t) + ' ' + (x.plaats || x.ssid)); }).join('<br>') + '</td></tr>' : '') +
-      '<tr><th>Bron</th><td>' + (t.bron === 'boot' ? 'boordcomputer' + (t.boot ? ' ' + esc(t.boot) : '') + (t.aangepast ? ' (aangepast)' : '') : 'zelf toegevoegd') + '</td></tr></table>';
+      '<tr><th>Bron</th><td>' + (t.bron === 'boot' ? 'Bootcomputer' + (t.boot ? ' ' + esc(t.boot) : '') + (t.aangepast ? ' (aangepast)' : '') : 'zelf toegevoegd') + '</td></tr></table>';
     h += '<button class="lbKnop sec" onclick="BKOS_LB.bewerk()">Gegevens aanpassen</button>';
     h += '<h3>Verhaal</h3><textarea id="lbNotitie" class="lbNotitie" placeholder="Schrijf hier over de tocht: wind, wie er mee waren, wat er gebeurde…" onchange="BKOS_LB.veld(\'notitie\',this.value)">' + esc(t.notitie || '') + '</textarea>';
     h += '<h3>Foto\'s, filmpjes en bestanden</h3><div class="lbMedia">';
@@ -1339,22 +1339,22 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
 <div id="bkosStatus" role="status"></div>
 <div id="bkosStart"><div class="kaart">
   <h1><img src="logo.svg" alt="">BKOS Online connect</h1>
-  <p id="bkosSub">Je boordcomputers. Tik op een tegel om te verbinden.</p>
+  <p id="bkosSub">Je Bootcomputers. Tik op een tegel om te verbinden.</p>
   <button class="lbStart" onclick="BKOS_LB.toon()">&#128214; Logboek</button>
   <div id="bkosOnline">
     <h2>&#127760; Via internet</h2>
     <div id="bkosUit"><button onclick="BKOS_UI.inloggen()">Inloggen met Google</button>
-      <div class="wie">Daarna kun je je boot overal ter wereld bedienen. Zet op de boordcomputer CONFIG &rarr; TOEGANG &rarr; ONLINE TOEGANG aan.</div></div>
+      <div class="wie">Daarna kun je je boot overal ter wereld bedienen. Zet op de Bootcomputer CONFIG &rarr; TOEGANG &rarr; ONLINE TOEGANG aan.</div></div>
     <div id="bkosIn" style="display:none">
       <div class="wie"><span id="bkosWie"></span> <button class="klein" onclick="BKOS_UI.uitloggen()">uitloggen</button></div>
       <div id="bkosOnlineTegels" class="bkosRaster"></div>
-      <div class="wie">Boot toevoegen: op de boordcomputer CONFIG &rarr; TOEGANG &rarr; KOPPELEN, en die code hier invullen.</div>
+      <div class="wie">Boot toevoegen: op de Bootcomputer CONFIG &rarr; TOEGANG &rarr; KOPPELEN, en die code hier invullen.</div>
       <div class="rij"><input id="bkosCode" maxlength="6" placeholder="CODE" autocomplete="off"><button onclick="BKOS_UI.koppel()">Koppelen</button></div>
     </div>
   </div>
   <h2 style="margin:0 0 8px;font-size:15px;color:#7fe3ff">&#128246; Via Bluetooth</h2>
   <div id="bkosTegels"></div>
-  <button class="sec" id="bkosBtnZoek" onclick="BKOS_UI.zoek()">+ Boordcomputer zoeken</button>
+  <button class="sec" id="bkosBtnZoek" onclick="BKOS_UI.zoek()">+ Bootcomputer zoeken</button>
   <div class="melding" id="bkosMelding"></div>
   <div class="hint" id="bkosHint"></div>
 </div></div>

@@ -411,7 +411,7 @@
       (duur(t) ? '<tr><th>Duur</th><td>' + esc(duur(t)) + '</td></tr>' : '') +
       '<tr><th>Motor</th><td>' + (t.motor_min || 0) + ' min</td></tr>' +
       ((t.tussen || []).length ? '<tr><th>Onderweg</th><td>' + t.tussen.map(function(x){ return esc(tijd(x.t) + ' ' + (x.plaats || x.ssid)); }).join('<br>') + '</td></tr>' : '') +
-      '<tr><th>Bron</th><td>' + (t.bron === 'boot' ? 'boordcomputer' + (t.boot ? ' ' + esc(t.boot) : '') + (t.aangepast ? ' (aangepast)' : '') : 'zelf toegevoegd') + '</td></tr></table>';
+      '<tr><th>Bron</th><td>' + (t.bron === 'boot' ? 'Bootcomputer' + (t.boot ? ' ' + esc(t.boot) : '') + (t.aangepast ? ' (aangepast)' : '') : 'zelf toegevoegd') + '</td></tr></table>';
     h += '<button class="lbKnop sec" onclick="BKOS_LB.bewerk()">Gegevens aanpassen</button>';
     h += '<h3>Verhaal</h3><textarea id="lbNotitie" class="lbNotitie" placeholder="Schrijf hier over de tocht: wind, wie er mee waren, wat er gebeurde…" onchange="BKOS_LB.veld(\'notitie\',this.value)">' + esc(t.notitie || '') + '</textarea>';
     h += '<h3>Foto\'s, filmpjes en bestanden</h3><div class="lbMedia">';

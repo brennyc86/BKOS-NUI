@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BKOS demo — de boordcomputer om uit te proberen</title>
-<meta name="description" content="Probeer de boordcomputer uit: vaarmodus, verlichting, huispaneel, IO, weer en getij — en zie wat er aan boord gebeurt.">
+<title>BKOS demo — de Bootcomputer om uit te proberen</title>
+<meta name="description" content="Probeer de Bootcomputer uit: vaarmodus, verlichting, huispaneel, IO, weer en getij — en zie wat er aan boord gebeurt.">
 <style>
 :root{color-scheme:dark;--bg:#07101f;--kaart:#0e1b30;--rand:#1e3354;--tekst:#e8eef7;--meta:#9fb2cc;--acc:#ffc048}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tekst);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -45,9 +45,9 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
 @keyframes laad{0%,100%{opacity:.35}50%{opacity:1}}
 </style></head><body>
 <div class="wrap">
-  <div class="kop"><h1 data-t="titel">De boordcomputer om uit te proberen</h1><p data-t="sub">Tik op het scherm: vaarmodus, verlichting, huispaneel, IO, weer en getij. Op de tekening zie je wat er aan boord gebeurt.</p></div>
+  <div class="kop"><h1 data-t="titel">De Bootcomputer om uit te proberen</h1><p data-t="sub">Tik op het scherm: vaarmodus, verlichting, huispaneel, IO, weer en getij. Op de tekening zie je wat er aan boord gebeurt.</p></div>
   <div class="raster">
-    <div class="paneel"><canvas id="bkos" width="800" height="480" aria-label="Scherm van de boordcomputer (demo)"></canvas>
+    <div class="paneel"><canvas id="bkos" width="800" height="480" aria-label="Scherm van de Bootcomputer (demo)"></canvas>
       <div class="log" id="log" aria-live="polite"></div></div>
     <div class="paneel">
       <div class="bootvak"><svg id="boot" viewBox="0 0 600 360" role="img" aria-label="De boot, van buiten en van binnen"></svg>
@@ -55,13 +55,13 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
       <div class="keuze" id="lcfg" aria-live="polite"></div>
       <div class="balk">
         <button type="button" class="knop" id="dagnacht" aria-pressed="false"></button>
-        <a class="knop prim" href="https://brennyc86.github.io/bkos/" target="_blank" rel="noopener" data-t="brug">BKOS Brug openen</a>
-        <a class="knop" href="https://brendan.koster.cc/boordcomputer/" target="_top" data-t="meer">Meer over de boordcomputer</a>
+        <a class="knop prim" href="https://brennyc86.github.io/bkos/" target="_blank" rel="noopener" data-t="brug">BKOS Online connect openen</a>
+        <a class="knop" href="https://brennyc86.github.io/bootcomputer-site/" target="_top" data-t="meer">Meer over de Bootcomputer</a>
       </div>
 
     </div>
   </div>
-  <p class="uitleg" style="max-width:1100px" data-t="uitleg">Dit is een nagespeelde boordcomputer: dezelfde schermen als aan boord, maar zonder echte boot eraan. <b>Tik op de zon of de maan</b> om het dag of nacht te maken; de klok springt mee. Met de verlichting op <b>AUTO</b> gaan de lichten pas aan als het donker is. Onderin het scherm open je de andere schermen, zoals IO en het weer. Je begint in het <b>huispaneel</b>, want daar ben je in de haven; met <b>&lt; TERUG</b> ga je naar het hoofdscherm, en daar open je het huispaneel weer door HAVEN of ANKER ingedrukt te houden.</p>
+  <p class="uitleg" style="max-width:1100px" data-t="uitleg">Dit is een nagespeelde Bootcomputer: dezelfde schermen als aan boord, maar zonder echte boot eraan. <b>Tik op de zon of de maan</b> om het dag of nacht te maken; de klok springt mee. Met de verlichting op <b>AUTO</b> gaan de lichten pas aan als het donker is. Onderin het scherm open je de andere schermen, zoals IO en het weer. Je begint in het <b>huispaneel</b>, want daar ben je in de haven; met <b>&lt; TERUG</b> ga je naar het hoofdscherm, en daar open je het huispaneel weer door HAVEN of ANKER ingedrukt te houden.</p>
 </div>
 <script>
 // GEGENEREERD door tools/genereer_bkos_scherm_data.py — niet met de hand wijzigen.
@@ -2368,16 +2368,16 @@ var BKS = (function () {
   'use strict';
   var EN = /(^|[?&])lang=en\b/.test(location.search);
   var T = EN ? { titel: 'Try the onboard computer', sub: 'Tap the screen: sailing mode, lights, house panel, IO, weather and tides. The drawing shows what happens on board.',
-    nacht: 'Make it night', dag: 'Make it day', brug: 'Open BKOS Brug', meer: 'More about the onboard computer', 
+    nacht: 'Make it night', dag: 'Make it day', brug: 'Open BKOS Online connect', meer: 'More about the Bootcomputer', 
     uitleg: 'This is a simulated onboard computer: the same screens as on board, but without a real boat attached. <b>Tap the sun or the moon</b> to make it day or night; the clock jumps along. With the lights on <b>AUTO</b> they only switch on when it gets dark. The bar at the bottom of the screen opens the other screens, such as IO and the weather. You start in the <b>house panel</b>, because that is where you are in the harbour; <b>&lt; TERUG</b> takes you to the main screen, where you open the house panel again by pressing and holding HARBOUR or ANCHOR.',
-    cfg: 'Settings are made on the onboard computer itself (or in BKOS Brug when signed in).',
+    cfg: 'Settings are made on the onboard computer itself (or in BKOS Online connect when signed in).',
     netwerk: 'NETWORK: several onboard computers pair wirelessly. Put a control panel at the helm, in the cabin and in the forepeak — they all show and control the same boat, while one computer (the master) drives the IO.',
     apps: 'APPS: install loose Lua apps from the app store — games, a clock, tools — and make the onboard computer your own. Tap the clock to open it.',
     klok: 'A Lua app runs full screen; the bar at the bottom stays, so you can always go back.', winkel: 'In the app store you choose apps to install; each app runs in a protected environment and only gets what you allow.', appAlleen: 'This app runs on the real onboard computer; in the demo the clock opens.', stroom: 'The current map is calculated by the onboard computer itself; not available in the demo.', telLeeg: 'Messages from your boat arrive here.', telKop: 'Owner\'s phone', bezoeker: 'Passer-by', verstuurd: 'Sent to the owner', noodVerstuurd: 'EMERGENCY sent to the owner', geen: 'Not available in the demo.' }
-  : { nacht: 'Maak het nacht', dag: 'Maak het dag', cfg: 'Instellen doe je op de boordcomputer zelf (of in BKOS Brug als je bent ingelogd).',
-    netwerk: 'NETWERK: meerdere boordcomputers koppel je draadloos. Zet een bedieningspaneel bij het stuur, in de kajuit en in de voorpiek: ze tonen en bedienen allemaal dezelfde boot, terwijl één boordcomputer (de master) de IO aanstuurt.',
-    apps: 'APPS: installeer losse Lua-apps uit de appstore — spelletjes, een klok, hulpmiddelen — en maak de boordcomputer helemaal van jezelf. Tik op de klok om hem te openen.',
-    klok: 'Een Lua-app draait op het hele scherm; de balk onderin blijft, zodat je altijd terug kunt.', winkel: 'In de appstore kies je apps om te installeren; elke app draait afgeschermd en krijgt alleen wat jij toestaat.', appAlleen: 'Deze app draait op de echte boordcomputer; in de demo opent de klok.', stroom: 'De stromingskaart rekent de boordcomputer zelf uit; in de demo niet beschikbaar.', telLeeg: 'Hier komen de berichten van je boot binnen.', telKop: 'Telefoon eigenaar', bezoeker: 'Voorbijganger', verstuurd: 'Verstuurd naar de eigenaar', noodVerstuurd: 'NOODGEVAL verstuurd naar de eigenaar', geen: 'In de demo niet beschikbaar.' };
+  : { nacht: 'Maak het nacht', dag: 'Maak het dag', cfg: 'Instellen doe je op de Bootcomputer zelf (of in BKOS Online connect als je bent ingelogd).',
+    netwerk: 'NETWERK: meerdere Bootcomputers koppel je draadloos. Zet een bedieningspaneel bij het stuur, in de kajuit en in de voorpiek: ze tonen en bedienen allemaal dezelfde boot, terwijl één Bootcomputer (de master) de IO aanstuurt.',
+    apps: 'APPS: installeer losse Lua-apps uit de appstore — spelletjes, een klok, hulpmiddelen — en maak de Bootcomputer helemaal van jezelf. Tik op de klok om hem te openen.',
+    klok: 'Een Lua-app draait op het hele scherm; de balk onderin blijft, zodat je altijd terug kunt.', winkel: 'In de appstore kies je apps om te installeren; elke app draait afgeschermd en krijgt alleen wat jij toestaat.', appAlleen: 'Deze app draait op de echte Bootcomputer; in de demo opent de klok.', stroom: 'De stromingskaart rekent de Bootcomputer zelf uit; in de demo niet beschikbaar.', telLeeg: 'Hier komen de berichten van je boot binnen.', telKop: 'Telefoon eigenaar', bezoeker: 'Voorbijganger', verstuurd: 'Verstuurd naar de eigenaar', noodVerstuurd: 'NOODGEVAL verstuurd naar de eigenaar', geen: 'In de demo niet beschikbaar.' };
   if (/(^|[?&])embed=1\b/.test(location.search)) { document.body.classList.add('embed'); document.querySelector('.kop').style.display = 'none'; var mm = document.querySelector('[data-t="meer"]'); if (mm) mm.style.display = 'none'; }
   if (EN) { document.documentElement.lang = 'en'; document.querySelectorAll('[data-t]').forEach(function (e) { var k = e.dataset.t; if (T[k]) e.innerHTML = T[k]; }); }
   var MODI = EN ? ['HARBOUR', 'SAILING', 'MOTOR', 'ANCHOR'] : ['HAVEN', 'ZEILEN', 'MOTOR', 'ANKER'];
@@ -2512,11 +2512,11 @@ var BKS = (function () {
         P.zone(0, fy, 800, 52, function () { return { nwPeer: i }; }); fy += 52;
       });
       fy += 6; P.fillRect(0, fy, 800, 22, K.SURFACE2); P.tekst(EN ? 'AVAILABLE' : 'BESCHIKBAAR', 10, fy + 7, 1, K.AMBER); fy += 22;
-      P.fillRect(0, fy, 800, 52, K.SURFACE); P.tekst('BKOS-7F21', 12, fy + 10, 2, K.TEXT); P.tekst(EN ? 'new onboard computer nearby' : 'nieuwe boordcomputer in de buurt', 250, fy + 22, 1, K.DIM);
+      P.fillRect(0, fy, 800, 52, K.SURFACE); P.tekst('BKOS-7F21', 12, fy + 10, 2, K.TEXT); P.tekst(EN ? 'new onboard computer nearby' : 'nieuwe Bootcomputer in de buurt', 250, fy + 22, 1, K.DIM);
       P.fillRoundRect(640, fy + 10, 148, 30, P.KNOP_R, K.AMBER); P.tekst(EN ? 'PAIR' : 'KOPPELEN', 652, fy + 17, 2, K.BG);
       P.zone(0, fy, 800, 52, function () { return { nwKoppel: 1 }; });
     } else if (st.nwTab === 0) {
-      [['MASTER', EN ? 'This computer drives the IO; panels follow it' : 'Deze boordcomputer stuurt de IO; panelen volgen hem'], ['SLAVE', EN ? 'Control panel that follows a master' : 'Bedieningspaneel dat een master volgt']].forEach(function (m, i) {
+      [['MASTER', EN ? 'This computer drives the IO; panels follow it' : 'Deze Bootcomputer stuurt de IO; panelen volgen hem'], ['SLAVE', EN ? 'Control panel that follows a master' : 'Bedieningspaneel dat een master volgt']].forEach(function (m, i) {
         var act = i === 0; P.fillRect(0, fy, 800, 60, act ? K.SURFACE2 : K.SURFACE);
         if (act) P.fillRect(0, fy, 4, 60, K.CYAN);
         P.tekst(m[0], 16, fy + 12, 2, act ? K.CYAN : K.TEXT); P.tekst(m[1], 16, fy + 38, 1, K.DIM); fy += 60;
@@ -2602,7 +2602,7 @@ var BKS = (function () {
     if (a.cfgSectie != null) { if (a.cfgSectie) meld(T.cfg); return; }
     if (a.nwTab != null) { st.nwTab = a.nwTab; stuurScherm(); return; }
     if (a.nwPeer != null) { meld(EN ? 'With "..." you rename a panel or choose what it may do; X unpairs it.' : 'Met "..." geef je een paneel een naam of kies je wat het mag; X ontkoppelt het.'); return; }
-    if (a.nwKoppel) { meld(EN ? 'Pairing: the new computer shows a code that you enter here — so nobody can pair with your boat unnoticed.' : 'Koppelen: de nieuwe boordcomputer toont een code die je hier intikt — zo kan niemand ongemerkt met je boot koppelen.'); return; }
+    if (a.nwKoppel) { meld(EN ? 'Pairing: the new computer shows a code that you enter here — so nobody can pair with your boat unnoticed.' : 'Koppelen: de nieuwe Bootcomputer toont een code die je hier intikt — zo kan niemand ongemerkt met je boot koppelen.'); return; }
     if (a.app != null) {
       if (a.app === 'winkel') { meld(T.winkel); return; }
       if (a.app && a.app !== 'klok') { meld(T.appAlleen); return; }

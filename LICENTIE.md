@@ -21,7 +21,6 @@ In gewone taal (de Engelse licentieteksten zijn bindend):
 Deze onderdelen houden hun eigen licentie:
 - Lua 5.4 in `BKOS_NUI/libraries/LuaBKOS/` (PUC-Rio, MIT-licentie)
 - de lettertypen in `tools/lettertypen/` en de daarvan afgeleide letterdata (SIL Open Font License)
-- de zeilfoto's (`app/fotos/`, `BKOS_NUI/haven_fotos.h`): Unsplash-licentie
 - Arduino-bibliotheken en de ESP32-Arduino-core die CI bij het bouwen installeert (o.a. MIT, BSD, LGPL); die zitten niet in deze repo maar wel in de gebouwde firmware
 
 ## Bijdragen

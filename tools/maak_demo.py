@@ -91,7 +91,7 @@ svg{display:block;width:100%;height:auto;border-radius:8px}
       <div class="balk">
         <button type="button" class="knop" id="dagnacht" aria-pressed="false"></button>
         <a class="knop prim" href="https://brennyc86.github.io/bkos/" target="_blank" rel="noopener" data-t="brug">BKOS Online connect openen</a>
-        <a class="knop" href="https://brennyc86.github.io/bootcomputer-site/" target="_top" data-t="meer">Meer over de Bootcomputer</a>
+        <a class="knop" href="https://bootcomputer.nl/" target="_top" data-t="meer">Meer over de Bootcomputer</a>
       </div>
 
     </div>

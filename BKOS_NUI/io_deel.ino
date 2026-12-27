@@ -970,7 +970,7 @@ void io_deel_loop() {
     {   // .14: master al 2 min niet gehoord → zijn netwerk of hotspot opzoeken (hoogstens elke 5 min). Staat bewust
         // NIET alleen in de "niet gekoppeld"-tak: een slave die zijn master kent blijft net_gepaard (oranje).
         static unsigned long volg_ms = 0;
-        if (net_modus == NET_SLAVE && net_master_bekend() && net_master_stil_ms() > 120000UL &&
+        if (net_modus == NET_SLAVE && (net_master_bekend() || wifi_master_ap()[0]) && net_master_stil_ms() > 120000UL &&
             !(WiFi.status() == WL_CONNECTED && WiFi.SSID() == wifi_master_ap()) &&   // .2: ook zonder verbinding
             // 0.2.261227.1: niet meer overslaan als de slave al op het onthouden netwerk van de master zit —
             // de master kan inmiddels op een ander netwerk/kanaal zitten (zie wifi.ino, _wv_naar_master)

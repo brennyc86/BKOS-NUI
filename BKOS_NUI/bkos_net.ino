@@ -1,4 +1,6 @@
 #include "bkos_net.h"
+#include "wifi.h"
+#include "logboek.h"
 #include "platform_fs.h"
 #include "screen_info.h"  // info_boot_naam(), info_sync_verwerken(), net_info_sync_sturen()
 #include "io.h"           // io_zichtbaar, io_naam_is, io_apparaat_toggle
@@ -310,6 +312,9 @@ void net_opslaan() {
     }
 }
 
+static volatile uint32_t _hop_hit_ms = 0;   // laatste HEARTBEAT/PAIR_ACK van een master (kanaal-zoeken)
+static volatile uint8_t  _hop_k = 0;        // >0 = bezig kanalen af te zoeken, huidig kanaal
+bool net_kanaal_zoeken_bezig() { return _hop_k != 0; }
 // ─── ESP-NOW ──────────────────────────────────────────────────────────────────
 #if PLATFORM_ESP32
 
@@ -836,6 +841,7 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
 
     case NET_MSG_PAIR_ACK:
         if (net_modus == NET_MASTER) return;
+        _hop_hit_ms = millis();
         memcpy(net_master_mac, mac, 6);
         net_gepaard    = true;
         net_pair_wacht = false;
@@ -864,6 +870,7 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
         break;
 
     case NET_MSG_HEARTBEAT:
+        if (net_modus != NET_MASTER) _hop_hit_ms = millis();
         // Slave: registreer ontvangst voor heartbeat-timeout detectie
         if (net_modus != NET_MASTER) _last_master_hb = millis();
         // Heartbeat van de eigen master = nog gekoppeld (deed vroeger IO_STATE, zie gedeelde IO)
@@ -1590,6 +1597,42 @@ void net_loop() {
         net_status      = "Verbinding verbroken (timeout)";
         scherm_bouwen   = true;
     }
+
+#if PLATFORM_ESP32
+    // 0.2.261227.3: vangnet voor offline eerst. Zonder STA-verbinding bepaalt niets het kanaal; vindt de
+    // scan de hotspot van de master niet (of klopt het kanaal toch niet), dan kanaal 1-13 aflopen met een
+    // PAIR_REQ per kanaal (600 ms). Antwoordt de master (PAIR_ACK/HEARTBEAT), dan blijft de radio daar
+    // en onthoudt wifi.ino het kanaal (geen terugval naar een netwerk op een ander kanaal).
+    if (net_modus != NET_MASTER && _espnow_ok && nu > 60000UL && WiFi.status() != WL_CONNECTED && !wifi_verbinden_bezig()) {
+        static unsigned long hop_ms = 0, rust_ms = 0;
+        bool stil = net_master_stil_ms() > 20000UL && (!_hop_hit_ms || nu - _hop_hit_ms > 20000UL);
+        if (!stil) {
+            if (_hop_k) {
+                logboek_log("ESP-NOW: master gevonden op kanaal %u", (unsigned)_hop_k);
+                net_status = String("Master gevonden op kanaal ") + String((int)_hop_k);
+                wifi_master_kanaal_zet(_hop_k);
+                _hop_k = 0;
+            }
+        } else if (!_hop_k) {
+            if (!rust_ms || nu - rust_ms > 30000UL) {
+                _hop_k = 1; hop_ms = 0;
+                logboek_log("ESP-NOW: master niet gehoord (hier kanaal %d), kanalen 1-13 afzoeken", (int)WiFi.channel());
+            }
+        } else if (!hop_ms || nu - hop_ms > 600UL) {
+            if (hop_ms && _hop_k >= 13) {
+                _hop_k = 0; rust_ms = nu;
+                int v = wifi_master_kanaal_vast();
+                if (v > 0) esp_wifi_set_channel((uint8_t)v, WIFI_SECOND_CHAN_NONE);
+                logboek_log("ESP-NOW: master op geen enkel kanaal gehoord, over 30 s opnieuw");
+            } else {
+                if (hop_ms) _hop_k++;
+                hop_ms = nu;
+                esp_wifi_set_channel(_hop_k, WIFI_SECOND_CHAN_NONE);
+                net_pair_sturen();
+            }
+        }
+    } else if (_hop_k) _hop_k = 0;
+#endif
 
     // Slave/extra/headless: herverbinden als niet gepaard én auto-verbinden aan
     if (net_modus != NET_MASTER && net_auto_verbinden && !net_gepaard && nu - _last_pair_req >= NET_PAIR_INTERVAL) {

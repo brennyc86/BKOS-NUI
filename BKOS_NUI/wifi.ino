@@ -411,6 +411,11 @@ static void _wifi_verbinden_intern();
 static volatile int _wv_vast_k = 0;
 static unsigned long _wv_vast_ms = 0;
 int wifi_master_kanaal_vast() { return _wv_vast_k; }
+void wifi_master_kanaal_zet(int k) {
+    if (WiFi.status() == WL_CONNECTED) return;   // met STA bepaalt het access point het kanaal
+    _wv_vast_k = k > 0 ? k : 0; _wv_vast_ms = millis();
+}
+bool net_kanaal_zoeken_bezig();
 // Uitkomst: 2 = verbonden op kanaal master, 1 = kanaal klopt al / vast op kanaal master, -1 = master niet gezien
 static int _wv_volg_master(bool mag_los) {
 #if PLATFORM_ESP32
@@ -472,8 +477,8 @@ static void _wifi_verbinden_intern() {
     if (_wv_vast_k > 0 && net_modus == NET_SLAVE && !wifi_ota_modus) {
         // Vast op het kanaal van de master: niet terug naar een netwerk op een ander kanaal. Elke 10 min
         // opnieuw scannen (bekend netwerk op zijn kanaal? master verhuisd?).
-        if (millis() - _wv_vast_ms < 600000UL || _wifi_handm()) {
-            esp_wifi_set_channel((uint8_t)_wv_vast_k, WIFI_SECOND_CHAN_NONE);
+        if (millis() - _wv_vast_ms < 600000UL || _wifi_handm() || net_kanaal_zoeken_bezig()) {
+            if (!net_kanaal_zoeken_bezig()) esp_wifi_set_channel((uint8_t)_wv_vast_k, WIFI_SECOND_CHAN_NONE);
             return;
         }
         if (_wv_volg_master(true) >= 1) return;

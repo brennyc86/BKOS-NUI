@@ -400,8 +400,85 @@ static void _wv_bezig_eind(uint32_t stil0) {
 }
 
 static void _wifi_verbinden_kern();
+static void _wifi_verbinden_intern();
+// ─── Offline eerst (0.2.261227.2) ────────────────────────────────────────────
+// ESP-NOW werkt alleen op hetzelfde kanaal. Master op de havenwifi (bv. kanaal 11), slave op de telefoon-
+// hotspot (kanaal 6) = geen verbinding. De slave leest het echte kanaal van de master uit een scan (BSSID van
+// zijn hotspot hoort bij de master-MAC) en (1) verbindt met een bekend netwerk met een access point op dat
+// kanaal (internet + ESP-NOW), of (2) laat zijn eigen internet los en zet de radio op dat kanaal: verbinding
+// met de master gaat voor internet op de slave. Elke 10 min opnieuw kijken (master verhuisd, of toch een
+// bekend netwerk op zijn kanaal in de buurt).
+static volatile int _wv_vast_k = 0;
+static unsigned long _wv_vast_ms = 0;
+int wifi_master_kanaal_vast() { return _wv_vast_k; }
+// Uitkomst: 2 = verbonden op kanaal master, 1 = kanaal klopt al / vast op kanaal master, -1 = master niet gezien
+static int _wv_volg_master(bool mag_los) {
+#if PLATFORM_ESP32
+    if (net_modus != NET_SLAVE) return -1;
+    WifiCred wc[WIFI_MAX_CREDS]; int cnt = _wc_laad(wc);
+    int ns = WiFi.scanNetworks(false, false);
+    int mk = 0, mk_rssi = -200;
+    const uint8_t* mm = net_master_mac;
+    for (int s = 0; s < ns; s++) {
+        const uint8_t* b = WiFi.BSSID(s);
+        bool van_master = false;
+        if (b && net_master_bekend())       // softAP-MAC = STA-MAC met lokaal bit, of STA-MAC + 1
+            van_master = (!memcmp(b + 1, mm + 1, 5) && (b[0] | 2) == (mm[0] | 2)) ||
+                         (!memcmp(b, mm, 5) && b[5] == (uint8_t)(mm[5] + 1));
+        if (!van_master && !net_master_bekend() && _wv_ap()[0] && WiFi.SSID(s) == _wv_ap()) van_master = true;
+        if (van_master && WiFi.RSSI(s) > mk_rssi) { mk = WiFi.channel(s); mk_rssi = WiFi.RSSI(s); }
+    }
+    bool sta = (WiFi.status() == WL_CONNECTED);
+    int eigen_k = WiFi.channel();
+    if (mk <= 0) { WiFi.scanDelete(); _wv_vast_k = 0; logboek_log("WiFi: hotspot van de master niet in de scan"); return -1; }
+    if (sta && mk == eigen_k) { WiFi.scanDelete(); _wv_vast_k = 0; return 1; }
+    int bi = -1, bc = -1, bprio = -1, brssi = -200;
+    for (int s = 0; s < ns; s++) {
+        if (WiFi.channel(s) != mk) continue;
+        String z = WiFi.SSID(s);
+        if (!z.length() || z == _wv_ap() || z == wifi_hotspot_naam()) continue;
+        for (int c = 0; c < cnt; c++) {
+            if (strcmp(wc[c].ssid, z.c_str())) continue;
+            int pr = (_wv_master[0] && z == _wv_master) ? 1 : 0;
+            if (pr > bprio || (pr == bprio && WiFi.RSSI(s) > brssi)) { bi = s; bc = c; bprio = pr; brssi = WiFi.RSSI(s); }
+        }
+    }
+    if (bi >= 0) {
+        uint8_t bssid[6]; memcpy(bssid, WiFi.BSSID(bi), 6);
+        WiFi.scanDelete();
+        logboek_log("WiFi: master op kanaal %d (hier %d), naar '%s' op kanaal %d voor ESP-NOW", mk, eigen_k, wc[bc].ssid, mk);
+        if (sta) { WiFi.disconnect(false); wifi_verbonden = false; vTaskDelay(300 / portTICK_PERIOD_MS); }
+        uint32_t st0 = _wv_bezig_start();
+        WiFi.begin(wc[bc].ssid, wc[bc].pass, mk, bssid);
+        bool ok = _wifi_wacht(10000);
+        _wv_bezig_eind(st0);
+        if (ok) { wifi_verbonden = true; _wv_vast_k = 0; return 2; }
+        logboek_log("WiFi: '%s' op kanaal %d mislukt (status %d)", wc[bc].ssid, mk, (int)WiFi.status());
+        WiFi.disconnect(false);
+    } else WiFi.scanDelete();
+    if (!mag_los) return -1;
+    if (sta) { WiFi.disconnect(false); wifi_verbonden = false; vTaskDelay(300 / portTICK_PERIOD_MS); }
+    _wv_vast_k = mk; _wv_vast_ms = millis();
+    esp_wifi_set_channel((uint8_t)mk, WIFI_SECOND_CHAN_NONE);
+    logboek_log("WiFi: geen bekend netwerk op kanaal %d van de master: zonder internet op kanaal %d voor ESP-NOW", mk, mk);
+    return 1;
+#else
+    return -1;
+#endif
+}
 static void _wifi_verbinden_intern() {
     if (WiFi.status() == WL_CONNECTED) { wifi_verbonden = true; return; }
+#if PLATFORM_ESP32
+    if (_wv_vast_k > 0 && net_modus == NET_SLAVE && !wifi_ota_modus) {
+        // Vast op het kanaal van de master: niet terug naar een netwerk op een ander kanaal. Elke 10 min
+        // opnieuw scannen (bekend netwerk op zijn kanaal? master verhuisd?).
+        if (millis() - _wv_vast_ms < 600000UL || _wifi_handm()) {
+            esp_wifi_set_channel((uint8_t)_wv_vast_k, WIFI_SECOND_CHAN_NONE);
+            return;
+        }
+        if (_wv_volg_master(true) >= 1) return;
+    }
+#endif
     if (_wifi_handm()) return;   // het WIFI-scherm is zelf bezig
     uint32_t s0 = _wv_bezig_start();
     _wifi_verbinden_kern();
@@ -798,66 +875,21 @@ static void netwerk_taak(void* param) {
             _wv_naar_master = false;
             _wv_laad();
             String nu_ssid = WiFi.SSID();
-            // 0.2.261227.1: ook als de slave al op het (onthouden) netwerk van de master zit. Logboek 11 dec +
-            // NETDIAG 27 dec: master op 'Jachthaven Naarden Guest Wifi' kanaal 11, slave op 'kolink-nf' kanaal 6;
-            // de slave had de master even gehoord, onthield diens (toen) netwerk en dacht daarna dat hij er al op
-            // zat — de master zat inmiddels op een ander kanaal en de slave zocht nooit meer. Nu bepaalt de scan
-            // het ECHTE kanaal van de master (zijn hotspot: BSSID hoort bij de master-MAC, of de hotspotnaam) en
-            // kiest de slave een bekend netwerk met een access point op DAT kanaal (internet + ESP-NOW).
-            if ((_wv_master[0] || _wv_ap()[0] || net_master_bekend()) && WiFi.status() == WL_CONNECTED && !wifi_ota_modus && !_wifi_handm()) {
+            // 0.2.261227.1/.2: kanaal van de master uit de scan; bekend netwerk op dat kanaal, anders (offline
+            // eerst) zonder internet op zijn kanaal blijven. Zie _wv_volg_master().
+            int volg = (!wifi_ota_modus && !_wifi_handm()) ? _wv_volg_master(true) : 1;
+            if (volg == -1 && (_wv_master[0] || _wv_ap()[0]) && WiFi.status() == WL_CONNECTED && nu_ssid != _wv_master &&
+                !wifi_ota_modus && !_wifi_handm()) {   // master niet in de scan (hotspot uit): oude route
                 bool bekend = false; WifiCred wc[WIFI_MAX_CREDS]; int cnt = _wc_laad(wc);
                 for (int i = 0; i < cnt; i++) if (_wv_master[0] && !strcmp(wc[i].ssid, _wv_master)) bekend = true;
                 bool sta_zicht = false, ap_zicht = false;
                 int ns = WiFi.scanNetworks(false, false);
-                int mk = 0, mk_rssi = -200;            // kanaal van de master volgens zijn hotspot
-                const uint8_t* mm = net_master_mac;
                 for (int s = 0; s < ns; s++) {
                     if (bekend && WiFi.SSID(s) == _wv_master) sta_zicht = true;
                     if (_wv_ap()[0] && WiFi.SSID(s) == _wv_ap()) ap_zicht = true;
-                    const uint8_t* b = WiFi.BSSID(s);
-                    bool van_master = false;
-                    if (b && net_master_bekend())       // softAP-MAC = STA-MAC met lokaal bit, of STA-MAC + 1
-                        van_master = (!memcmp(b + 1, mm + 1, 5) && (b[0] | 2) == (mm[0] | 2)) ||
-                                     (!memcmp(b, mm, 5) && b[5] == (uint8_t)(mm[5] + 1));
-                    if (!van_master && !net_master_bekend() && _wv_ap()[0] && WiFi.SSID(s) == _wv_ap()) van_master = true;
-                    if (van_master && WiFi.RSSI(s) > mk_rssi) { mk = WiFi.channel(s); mk_rssi = WiFi.RSSI(s); }
                 }
-                int eigen_k = WiFi.channel();
-                // Bekend netwerk met een access point op het kanaal van de master (netwerk van de master eerst,
-                // daarna het sterkste). Nooit de eigen hotspot of die van de master (geen internet).
-                int bi = -1, bc = -1, bprio = -1, brssi = -200;
-                if (mk > 0 && mk != eigen_k) {
-                    for (int s = 0; s < ns; s++) {
-                        if (WiFi.channel(s) != mk) continue;
-                        String z = WiFi.SSID(s);
-                        if (!z.length() || z == _wv_ap() || z == wifi_hotspot_naam()) continue;
-                        for (int c = 0; c < cnt; c++) {
-                            if (strcmp(wc[c].ssid, z.c_str())) continue;
-                            int pr = (_wv_master[0] && z == _wv_master) ? 1 : 0;
-                            if (pr > bprio || (pr == bprio && WiFi.RSSI(s) > brssi)) { bi = s; bc = c; bprio = pr; brssi = WiFi.RSSI(s); }
-                        }
-                    }
-                }
-                if (bi >= 0) {
-                    uint8_t bssid[6]; memcpy(bssid, WiFi.BSSID(bi), 6);
-                    logboek_log("WiFi: master op kanaal %d (hier %d), naar '%s' op kanaal %d voor ESP-NOW", mk, eigen_k, wc[bc].ssid, mk);
-                    WiFi.scanDelete();
-                    WiFi.disconnect(false); wifi_verbonden = false;
-                    vTaskDelay(300 / portTICK_PERIOD_MS);
-                    uint32_t st0 = _wv_bezig_start();
-                    WiFi.begin(wc[bc].ssid, wc[bc].pass, mk, bssid);
-                    bool ok = _wifi_wacht(10000);
-                    _wv_bezig_eind(st0);
-                    if (ok) wifi_verbonden = true;
-                    else { logboek_log("WiFi: '%s' op kanaal %d mislukt", wc[bc].ssid, mk); _wifi_verbinden_intern(); }
-                    continue;
-                }
-                if (mk > 0) logboek_log("WiFi: master op kanaal %d (hier %d)%s", mk, eigen_k,
-                                        mk == eigen_k ? "" : ", geen bekend netwerk op dat kanaal");
                 WiFi.scanDelete();
                 bool op_ap = _wv_ap()[0] && nu_ssid == _wv_ap();
-                if (nu_ssid == _wv_master) sta_zicht = false;   // zit er al op
-                if (mk > 0 && mk == eigen_k) { sta_zicht = false; ap_zicht = false; }   // kanaal klopt al
                 // Netwerk van de master (met internet) gaat voor; anders zijn hotspot (zonder internet)
                 if (sta_zicht || (ap_zicht && !op_ap)) {
                     logboek_log("WiFi: naar %s van de master voor ESP-NOW", sta_zicht ? "het netwerk" : "de hotspot");

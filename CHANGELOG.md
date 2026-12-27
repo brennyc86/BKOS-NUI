@@ -51,6 +51,7 @@ werd binnen de betafase zelf al teruggedraaid en heeft nooit een stabiele releas
 
 | Versie | Datum | Belangrijkste thema |
 |---|---|---|
+| [0.2.6](#026---2026-12-27) | 2026-12-27 | Bediening via internet, statusbalk met motor/walstroom/dagfase, crashfixes, verbinding tussen computers |
 | [0.2.5](#025---2026-11-29) | 2026-11-29 | Gedeelde IO tussen boordcomputers, netwerkstabiliteit, scheepsnaam in de statusbalk, updaten van alle computers |
 | [0.2.4](#024---2026-11-12) | 2026-11-12 | Stabiliteit (70 s-vastloper), helderheid, CONFIG gelijk aan de webapp |
 | [0.2.3](#023---2026-11-11) | 2026-11-11 | Echt boordcomputerscherm in de webapp, bkos.local, logboek en crashdiagnose, WiFi altijd online |
@@ -66,6 +67,36 @@ werd binnen de betafase zelf al teruggedraaid en heeft nooit een stabiele releas
 | [0.1.2](#012---2026-05-22) | 2026-05-22 | Multi-platform: CYD28/CYD40H/CYD40V/WROOM |
 | [0.1.1](#011---2026-05-17) | 2026-05-17 | Officieel OTA-kanaalsysteem (beta/stabiel), Victron BLE, multi-device netwerk |
 | [0.1.0](#010---2026-05-11) | 2026-05-11 | Eerste officiële release: kernfuncties + app-systeem + Pico-poort |
+
+---
+
+## [0.2.6] - 2026-12-27
+
+Gepromoot van beta `0.2.261227.4`. Alleen ESP32-S3 (7").
+
+### Toegevoegd
+- **Statusbalk**: schroef als de motor draait, stekker bij walstroom (nieuwe ingang
+  `**walstroom`), en naast de klok de vaarmodus en de dagfase (zon/schemer/maan); tik
+  opent het vaarpaneel.
+- **Bediening via internet** (BKOS Online / BKOS Brug): koppelen met een code op het
+  scherm, inloggen met Google; alleen op de master, standaard uit.
+- **Locatie via open WiFi**: zonder bekend netwerk zoekt de boordcomputer open netwerken
+  en zet de plaats in het logboek; optionele DIEFSTAL-MELDING via WhatsApp.
+- Nieuwe symbolen voor HAVEN, ANKER, MOTOR en ZEILEN.
+- Eigen bootfoto's als reserve-achtergrond (in plaats van foto's van internet).
+
+### Gewijzigd
+- Verbinding tussen de boordcomputers (ESP-NOW): de master meldt zijn kanaal en zoekt
+  ontbrekende slaves, een slave zoekt de master meteen op en volgt pas een ander scherm
+  als de verbinding stabiel is.
+
+### Opgelost
+- Crashes van de master (mDNS, DNS, versleuteling, weinig geheugen) en crashrapporten die
+  niet aankwamen als er bij het opstarten geen internet was.
+- Lampen die bij elke herstart even uitgingen en een TV die na een herstart uit bleef.
+- BKOS Brug: inlog niet meer kwijt na slaap of netwerkverlies, en geen pincodescherm meer
+  na een herstart van de master.
+- Boordcomputers die elkaar niet meer vonden als ze op een ander WiFi-kanaal zaten.
 
 ---
 

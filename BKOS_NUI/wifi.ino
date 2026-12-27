@@ -411,6 +411,16 @@ static void _wifi_verbinden_intern();
 static volatile int _wv_vast_k = 0;
 static unsigned long _wv_vast_ms = 0;
 int wifi_master_kanaal_vast() { return _wv_vast_k; }
+bool wifi_opstart_downloads_klaar() { return _wifi_boot_klaar; }
+// 0.2.261227.4: kanaal dat de master zelf via ESP-NOW doorgaf (HEARTBEAT/PAIR_ACK/KANAAL). Gaat 2 min lang voor
+// op de scan: de master weet het zeker, de hotspot-BSSID in de scan is maar een afleiding.
+static volatile int _wv_hint_k = 0;
+static unsigned long _wv_hint_ms = 0;
+void wifi_master_kanaal_hint(int k) {
+    if (k < 1 || k > 13) return;
+    _wv_hint_k = k; _wv_hint_ms = millis(); if (!_wv_hint_ms) _wv_hint_ms = 1;
+    wifi_naar_master_netwerk();
+}
 void wifi_master_kanaal_zet(int k) {
     if (WiFi.status() == WL_CONNECTED) return;   // met STA bepaalt het access point het kanaal
     _wv_vast_k = k > 0 ? k : 0; _wv_vast_ms = millis();
@@ -432,6 +442,10 @@ static int _wv_volg_master(bool mag_los) {
                          (!memcmp(b, mm, 5) && b[5] == (uint8_t)(mm[5] + 1));
         if (!van_master && !net_master_bekend() && _wv_ap()[0] && WiFi.SSID(s) == _wv_ap()) van_master = true;
         if (van_master && WiFi.RSSI(s) > mk_rssi) { mk = WiFi.channel(s); mk_rssi = WiFi.RSSI(s); }
+    }
+    if (_wv_hint_k > 0 && _wv_hint_ms && millis() - _wv_hint_ms < 120000UL) {
+        if (mk != _wv_hint_k) logboek_log("WiFi: master meldt zelf kanaal %d (scan: %d)", (int)_wv_hint_k, mk);
+        mk = _wv_hint_k;
     }
     bool sta = (WiFi.status() == WL_CONNECTED);
     int eigen_k = WiFi.channel();

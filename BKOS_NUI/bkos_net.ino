@@ -314,7 +314,18 @@ void net_opslaan() {
 
 static volatile uint32_t _hop_hit_ms = 0;   // laatste HEARTBEAT/PAIR_ACK van een master (kanaal-zoeken)
 static volatile uint8_t  _hop_k = 0;        // >0 = bezig kanalen af te zoeken, huidig kanaal
-bool net_kanaal_zoeken_bezig() { return _hop_k != 0; }
+static volatile uint8_t  _mz_k = 0;        // master: >0 = bezig slaves op andere kanalen te zoeken (0.2.261227.4)
+static uint8_t           _mz_eigen = 0;    // master: eigen kanaal tijdens dat zoeken
+bool net_kanaal_zoeken_bezig() { return _hop_k != 0 || _mz_k != 0; }
+static unsigned long _espnow_start_ms = 0;  // moment van geslaagde esp_now_init
+static unsigned long _master_stabiel_sinds = 0;   // slave: master onafgebroken gehoord sinds (0 = niet)
+// Slave: pas na 10 s stabiel contact scherm/instellingen van de master volgen. Een wankele verbinding (verkeerd
+// of naburig kanaal: pakketjes komen af en toe door) liet het scherm bij elke herkoppeling naar het scherm van
+// de master springen en de instellingen opnieuw toepassen.
+static bool _master_stabiel() {
+    return _master_stabiel_sinds && millis() - _master_stabiel_sinds >= 10000UL;
+}
+#define NET_KANAAL_MAGIC 0xC7
 // ─── ESP-NOW ──────────────────────────────────────────────────────────────────
 #if PLATFORM_ESP32
 
@@ -338,6 +349,44 @@ static void _stuur(const uint8_t* mac, const NetPaket& pkt, int data_len = 0) {
     if (esp_now_send(mac, (const uint8_t*)&pkt, (size_t)len) != ESP_OK) netd.tx_fout++;
 }
 
+
+static uint8_t _eigen_kanaal() {
+    uint8_t p = 0; wifi_second_chan_t sc;
+    if (esp_wifi_get_channel(&p, &sc) != ESP_OK) return 0;
+    return p;
+}
+// Lengte van het data-deel van het pakket dat _verwerk nu behandelt
+static int _rx_dlen() { return _rx_len_huidig - (int)(sizeof(NetPaket) - sizeof(((NetPaket*)0)->data)); }
+
+// 0.2.261227.4: slave kreeg het kanaal van de master zelf door (HEARTBEAT/PAIR_ACK/KANAAL). Zonder wifi-verbinding
+// meteen de radio daarop zetten (ook als hij op een naburig kanaal zat en de master maar af en toe hoorde);
+// met wifi op een ander kanaal de netwerktaak laten overstappen (bekend netwerk op dat kanaal, anders offline).
+static void _slave_kanaal_volgen(uint8_t k, const char* bron) {
+    if (net_modus == NET_MASTER || k < 1 || k > 13) return;
+    if (WiFi.status() == WL_CONNECTED) {
+        if (WiFi.channel() == k) return;
+        static unsigned long ms = 0;
+        if (ms && millis() - ms < 120000UL) return;
+        ms = millis(); if (!ms) ms = 1;
+        logboek_log("ESP-NOW: master meldt kanaal %u (%s), hier wifi op kanaal %d: overstappen", (unsigned)k, bron, (int)WiFi.channel());
+        wifi_master_kanaal_hint(k);
+        return;
+    }
+    if (wifi_verbinden_bezig()) return;
+    _hop_hit_ms = millis();
+    uint8_t hier = _eigen_kanaal();
+    if (_hop_k) { _hop_k = 0; net_status = String("Master gevonden op kanaal ") + String((int)k); }
+    if (hier != k) {
+        esp_wifi_set_channel(k, WIFI_SECOND_CHAN_NONE);
+        logboek_log("ESP-NOW: master meldt kanaal %u (%s), radio van kanaal %u naar %u", (unsigned)k, bron, (unsigned)hier, (unsigned)k);
+    }
+    if (wifi_master_kanaal_vast() != k) wifi_master_kanaal_zet(k);
+}
+static void _slave_kanaal_uit_pakket(const uint8_t* mac, const NetPaket& pkt, const char* bron) {
+    if (net_modus == NET_MASTER || pkt.modus != NET_MASTER || _rx_dlen() < 2 || pkt.data[0] != NET_KANAAL_MAGIC) return;
+    if (net_master_bekend() && !_mac_gelijk(mac, net_master_mac)) return;   // alleen onze eigen master
+    _slave_kanaal_volgen(pkt.data[1], bron);
+}
 
 // Bewaar een kopie van een net verstuurd commando voor retry (zie NET_TX_Q hierboven).
 static void _tx_q_toevoegen(const NetPaket& pkt, int data_len, uint8_t req) {
@@ -491,7 +540,7 @@ static void _sync_huidig(uint8_t* b) {
 }
 static bool _sync_doet_mee() {
     if (net_modus == NET_MASTER) return true;
-    return net_modus == NET_SLAVE && net_gepaard && net_scherm_sync && net_master_bekend();
+    return net_modus == NET_SLAVE && net_gepaard && net_scherm_sync && net_master_bekend() && _master_stabiel();
 }
 static void _sync_stuur(const uint8_t* b, const uint8_t* behalve) {
     NetPaket p = {};
@@ -537,7 +586,9 @@ static void _sync_ontvangen(const uint8_t* mac, const NetPaket& pkt) {
 }
 // Elke ronde van net_loop: eigen wijziging melden + (master) elke 5 s de huidige stand herhalen
 static void _sync_loop() {
-    if (!_sync_doet_mee()) return;
+    // .4: niet meedoen = huidige stand onthouden, zodat een slave na (her)koppelen niet zijn oude scherm naar
+    // de master duwt; de master is leidend (stuurt binnen 5 s zijn stand)
+    if (!_sync_doet_mee()) { if (net_modus != NET_MASTER) _sync_huidig(_sync_laatst); return; }
     unsigned long nu = millis();
     uint8_t b[NET_SYNC_LEN]; _sync_huidig(b);
     bool lokaal = _sync_lokaal_scherm(b[0]);
@@ -569,7 +620,7 @@ static unsigned long _inst_periodiek = 0, _inst_verzoek = 0, _inst_rust_tot = 0;
 
 static bool _inst_doet_mee() {
     if (net_modus == NET_MASTER) return true;
-    return net_modus == NET_SLAVE && net_gepaard && net_inst_sync && net_master_bekend();
+    return net_modus == NET_SLAVE && net_gepaard && net_inst_sync && net_master_bekend() && _master_stabiel();
 }
 static void _inst_stuur(const void* s, const uint8_t* naar) {   // s = InstSet* (geen InstSet in de signatuur: Arduino-prototypes)
     NetPaket p = {};
@@ -680,7 +731,8 @@ void net_pair_bevestigen(int idx) {
     pkt.type   = NET_MSG_PAIR_ACK;
     pkt.modus  = NET_MASTER;
     strncpy(pkt.naam, net_eigen_naam, NET_NAAM_LEN - 1);
-    _stuur(net_peers[idx].mac, pkt, 0);
+    pkt.data[0] = NET_KANAAL_MAGIC; pkt.data[1] = _mz_k ? _mz_eigen : _eigen_kanaal();   // .4: eigen kanaal meegeven
+    _stuur(net_peers[idx].mac, pkt, 2);
 #endif
     net_peers[idx].bevestigd = true;
 #if PLATFORM_ESP32
@@ -848,6 +900,13 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
         net_status     = String("Gepaard met: ") + pkt.naam;
         net_opslaan();
         net_peer_info_sturen();  // rapporteer lokale IO aan master
+        _slave_kanaal_uit_pakket(mac, pkt, "koppelen");
+        break;
+
+    case NET_MSG_KANAAL:   // master zoekt ons op een ander kanaal en vertelt waar hij zit (.4)
+        if (net_modus == NET_MASTER) return;
+        logboek_log("ESP-NOW: master zocht ons op kanaal %u, hij zit op kanaal %u", (unsigned)_eigen_kanaal(), (unsigned)pkt.data[1]);
+        _slave_kanaal_uit_pakket(mac, pkt, "kanaal-zoeken");
         break;
 
     case NET_MSG_PAIR_REJ:
@@ -875,6 +934,7 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
         if (net_modus != NET_MASTER) _last_master_hb = millis();
         // Heartbeat van de eigen master = nog gekoppeld (deed vroeger IO_STATE, zie gedeelde IO)
         if (net_modus != NET_MASTER && net_master_bekend() && _mac_gelijk(mac, net_master_mac)) net_gepaard = true;
+        _slave_kanaal_uit_pakket(mac, pkt, "heartbeat");
         if (idx >= 0 && _espnow_ok) {
             NetPaket ack = {};
             ack.versie = NET_PROTOCOL_VERSIE;
@@ -1492,6 +1552,7 @@ void net_loop() {
         if (net_master_bekend()) _peer_registreren(net_master_mac);
         _espnow_ok = true;
         net_klaar  = true;
+        _espnow_start_ms = millis();
 
         if (net_modus == NET_MASTER) {
             net_gepaard = true;
@@ -1567,8 +1628,10 @@ void net_loop() {
         hb.type   = NET_MSG_HEARTBEAT;
         hb.modus  = NET_MASTER;
         strncpy(hb.naam, net_eigen_naam, NET_NAAM_LEN - 1);
+        hb.data[0] = NET_KANAAL_MAGIC; hb.data[1] = _eigen_kanaal();   // .4: slave zet zich exact op ons kanaal
+        if (!_mz_k)   // tijdens kanaal-zoeken staat de radio op een ander kanaal
         for (int i = 0; i < net_peers_cnt; i++)
-            if (net_peers[i].bevestigd) _stuur(net_peers[i].mac, hb, 0);
+            if (net_peers[i].bevestigd) _stuur(net_peers[i].mac, hb, 2);
         // Gedeelde IO: elke slave hoort hier zijn computernummer (1, 2, ...)
         for (int i = 0; i < net_peers_cnt; i++) {
             if (!net_peers[i].bevestigd) continue;
@@ -1599,15 +1662,22 @@ void net_loop() {
     }
 
 #if PLATFORM_ESP32
-    // 0.2.261227.3: vangnet voor offline eerst. Zonder STA-verbinding bepaalt niets het kanaal; vindt de
-    // scan de hotspot van de master niet (of klopt het kanaal toch niet), dan kanaal 1-13 aflopen met een
-    // PAIR_REQ per kanaal (600 ms). Antwoordt de master (PAIR_ACK/HEARTBEAT), dan blijft de radio daar
-    // en onthoudt wifi.ino het kanaal (geen terugval naar een netwerk op een ander kanaal).
-    if (net_modus != NET_MASTER && _espnow_ok && nu > 60000UL && WiFi.status() != WL_CONNECTED && !wifi_verbinden_bezig()) {
+    // Slave: hoe lang de master al onafgebroken te horen is (scherm/instellingen pas volgen als het stabiel is)
+    if (net_modus != NET_MASTER && net_gepaard && net_master_stil_ms() < 12000UL) {
+        if (!_master_stabiel_sinds) { _master_stabiel_sinds = nu; if (!_master_stabiel_sinds) _master_stabiel_sinds = 1; }
+    } else _master_stabiel_sinds = 0;
+
+    // 0.2.261227.3/.4: slave zonder STA-verbinding zoekt de master op kanaal 1-13 (per kanaal een PAIR_REQ, 600 ms).
+    // .4: na een herstart meteen (4 s na de ESP-NOW-start, niet pas na 60 s), daarna als de master 20 s stil is.
+    // De master geeft in HEARTBEAT/PAIR_ACK zijn eigen kanaal mee; hoort de slave hem (ook op een naburig kanaal,
+    // waar pakketjes maar af en toe doorkomen), dan zet _slave_kanaal_volgen() de radio exact op dat kanaal.
+    if (net_modus != NET_MASTER && _espnow_ok && nu - _espnow_start_ms > 4000UL && WiFi.status() != WL_CONNECTED &&
+        !wifi_verbinden_bezig()) {
         static unsigned long hop_ms = 0, rust_ms = 0;
-        bool stil = net_master_stil_ms() > 20000UL && (!_hop_hit_ms || nu - _hop_hit_ms > 20000UL);
+        bool nooit = (net_master_stil_ms() == 0xFFFFFFFFUL && !_hop_hit_ms);   // sinds de start niet gehoord
+        bool stil = nooit || (net_master_stil_ms() > 20000UL && (!_hop_hit_ms || nu - _hop_hit_ms > 20000UL));
         if (!stil) {
-            if (_hop_k) {
+            if (_hop_k) {   // oude master (zonder kanaal in het pakket) gehoord: dan op dit kanaal blijven
                 logboek_log("ESP-NOW: master gevonden op kanaal %u", (unsigned)_hop_k);
                 net_status = String("Master gevonden op kanaal ") + String((int)_hop_k);
                 wifi_master_kanaal_zet(_hop_k);
@@ -1616,7 +1686,8 @@ void net_loop() {
         } else if (!_hop_k) {
             if (!rust_ms || nu - rust_ms > 30000UL) {
                 _hop_k = 1; hop_ms = 0;
-                logboek_log("ESP-NOW: master niet gehoord (hier kanaal %d), kanalen 1-13 afzoeken", (int)WiFi.channel());
+                logboek_log("ESP-NOW: master %s (hier kanaal %u), kanalen 1-13 afzoeken",
+                            nooit ? "sinds de start niet gehoord" : "20 s niet gehoord", (unsigned)_eigen_kanaal());
             }
         } else if (!hop_ms || nu - hop_ms > 600UL) {
             if (hop_ms && _hop_k >= 13) {
@@ -1632,6 +1703,55 @@ void net_loop() {
             }
         }
     } else if (_hop_k) _hop_k = 0;
+
+    // 0.2.261227.4: master zoekt zijn slaves. Eerst internet (opstart-downloads klaar), dan 15 s op het eigen kanaal
+    // luisteren; is een gekoppelde slave dan niet gehoord, de andere kanalen 1-13 aflopen (250 ms per kanaal, ±3 s
+    // weg) en elke ontbrekende slave een KANAAL-bericht sturen met ons kanaal. Daarna terug naar het eigen kanaal.
+    // Opnieuw zolang er een slave ontbreekt: elke 3 min, na 3 vergeefse rondes elke 15 min.
+    if (net_modus == NET_MASTER && _espnow_ok) {
+        static unsigned long mz_ms = 0, mz_laatst = 0, mz_klaar = 0; static uint8_t mz_rondes = 0;
+        if (!_mz_k) {
+            if (!wifi_opstart_downloads_klaar() && nu < 120000UL) { /* eerst internet */ }
+            else if (!mz_klaar) { mz_klaar = nu; if (!mz_klaar) mz_klaar = 1; }
+            else if (nu - mz_klaar > 15000UL && !wifi_verbinden_bezig() && (!mz_laatst || nu - mz_laatst > (mz_rondes < 3 ? 180000UL : 900000UL))) {
+                int mist = 0;
+                for (int i = 0; i < net_peers_cnt; i++)
+                    if (net_peers[i].bevestigd && (!net_peers[i].laast_gezien || nu - net_peers[i].laast_gezien > 30000UL)) mist++;
+                uint8_t ek = _eigen_kanaal();
+                mz_laatst = nu;
+                if (!mist) mz_rondes = 0;
+                if (mist && ek >= 1 && ek <= 13) {
+                    if (mz_rondes < 255) mz_rondes++;
+                    _mz_eigen = ek; _mz_k = 1; mz_ms = 0;
+                    logboek_log("ESP-NOW: %d slave(s) niet gehoord op kanaal %u, andere kanalen afzoeken", mist, (unsigned)ek);
+                }
+            }
+        } else if (!mz_ms || nu - mz_ms > 250UL) {
+            if (mz_ms) _mz_k++;
+            if (_mz_k == _mz_eigen) _mz_k++;
+            if (_mz_k > 13 || wifi_verbinden_bezig()) {
+                esp_wifi_set_channel(_mz_eigen, WIFI_SECOND_CHAN_NONE);
+                logboek_log("ESP-NOW: slaves gezocht, master terug op kanaal %u", (unsigned)_mz_eigen);
+                _mz_k = 0;
+            } else {
+                esp_err_t e = esp_wifi_set_channel(_mz_k, WIFI_SECOND_CHAN_NONE);
+                if (e != ESP_OK) {
+                    logboek_log("ESP-NOW: kanaalwissel naar %u geweigerd (fout %d), zoeken gestopt", (unsigned)_mz_k, (int)e);
+                    esp_wifi_set_channel(_mz_eigen, WIFI_SECOND_CHAN_NONE);
+                    _mz_k = 0;
+                } else {
+                    mz_ms = nu;
+                    NetPaket kp = {};
+                    kp.versie = NET_PROTOCOL_VERSIE; kp.type = NET_MSG_KANAAL; kp.modus = NET_MASTER;
+                    strncpy(kp.naam, net_eigen_naam, NET_NAAM_LEN - 1);
+                    kp.data[0] = NET_KANAAL_MAGIC; kp.data[1] = _mz_eigen;
+                    for (int i = 0; i < net_peers_cnt; i++)
+                        if (net_peers[i].bevestigd && (!net_peers[i].laast_gezien || nu - net_peers[i].laast_gezien > 30000UL))
+                            _stuur(net_peers[i].mac, kp, 2);
+                }
+            }
+        }
+    }
 #endif
 
     // Slave/extra/headless: herverbinden als niet gepaard én auto-verbinden aan

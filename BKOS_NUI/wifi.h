@@ -55,6 +55,8 @@ bool wifi_verbinden_bezig();   // er loopt een verbindingspoging (ESP-NOW zendt 
 // daarna het sterkste signaal. Zo blijven master en slave op hetzelfde netwerk = zelfde kanaal (ESP-NOW).
 void wifi_master_ssid_zet(const char* ssid, const char* ap);   // slave: netwerk + hotspot van de master (via ESP-NOW)
 int wifi_master_kanaal_vast();
+bool wifi_opstart_downloads_klaar();       // netwerktaak: opstart-downloads (internet) klaar
+void wifi_master_kanaal_hint(int k);       // slave: master meldde zelf zijn kanaal; netwerktaak stapt over (bekend netwerk op dat kanaal of offline)
 void wifi_master_kanaal_zet(int k);          // slave: kanaal van de master gevonden via ESP-NOW (0 = los)              // slave: >0 = zonder internet vast op het kanaal van de master
 const char* wifi_master_ap();                 // hotspot van de master ("" = onbekend)
 const char* wifi_hotspot_naam();             // eigen hotspot-SSID ("" als hij uit staat)

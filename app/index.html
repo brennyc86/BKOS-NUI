@@ -215,6 +215,16 @@ button.pbtn.locked, button.sw:disabled{opacity:.5;}
 #botenOverlay button.boot small{display:block;font-weight:400;color:var(--text-dim);font-size:.72rem;margin-top:2px;}
 
 /* ─── BKOS-weergave: het scherm van de boordcomputer, pixel voor pixel (canvas 800x480) ── */
+#lkOverlay{position:fixed;inset:0;background:rgba(4,10,16,.82);z-index:56;display:flex;align-items:center;justify-content:center;padding:20px;}
+#lkOverlay.hidden{display:none;}
+#lkCard{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px 20px;width:100%;max-width:340px;}
+#lkCard h3{color:var(--cyan);font-size:1rem;margin-bottom:6px;}
+#lkCard p{color:var(--text-dim);font-size:.8rem;margin-bottom:14px;}
+#lkCard .row{display:flex;gap:8px;margin-bottom:8px;}
+#lkCard button{flex:1;border-radius:10px;padding:14px 10px;font-size:.95rem;font-weight:600;border:1px solid var(--border);background:var(--surface2);color:var(--text);}
+#lkCard button.gekozen{border-color:var(--cyan);color:var(--cyan);}
+#lkCard button .dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:8px;vertical-align:-1px;}
+#lkCard button.cancel{color:var(--text-dim);}
 #berOverlay{position:fixed;inset:0;background:rgba(4,10,16,.82);z-index:55;display:flex;align-items:center;justify-content:center;padding:20px;}
 #berOverlay.hidden{display:none;}
 #berCard{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px 20px;width:100%;max-width:360px;}
@@ -302,7 +312,11 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
 #bkosTegels .tegel small,#bkosOnlineTegels .tegel small{display:block;font-size:11px;color:#8fb3c7;margin-top:2px}
 #bkosTegels .tegel .dot,#bkosOnlineTegels .tegel .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#555;margin-right:5px}
 #bkosTegels .tegel.in .dot,#bkosOnlineTegels .tegel.in .dot{background:#00dc64}
-#bkosTegels a.wifi{font-size:11px;color:#7fe3ff;margin-top:6px;display:inline-block}
+#bkosTegels a.wifi,#bkosOnlineTegels a.wifi{font-size:11px;color:#7fe3ff;margin-top:6px;display:inline-block}
+#bkosSpraak{margin:0 0 12px;padding:10px;border-radius:10px;background:#06131f}
+#bkosSpraak b{color:#7fe3ff}
+#bkosSpraak input{width:100%;box-sizing:border-box;padding:8px;border-radius:8px;border:1px solid #1d4660;background:#0a1c2a;color:#e6f1f7;font:12px monospace;margin:6px 0}
+#bkosSpraak button{display:inline-block;width:auto;margin:4px 6px 0 0;padding:8px 12px;font-size:13px}
 #bkosBanner{display:none;position:sticky;top:0;z-index:50;background:#1b2a35;color:#ffd58a;font-size:12px;padding:6px 10px;text-align:center}
 #bkosBanner a{color:#7fe3ff}
 body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weergave: beeldvullend; verlaten/foto zitten onder CONFIG (tandwiel) */
@@ -376,7 +390,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
       INF='b4b05a01-5d3e-4c6b-9a77-0c4b05000004';
   var LS='bkos_app_boten';
   var device=null, info=null, huidigId=null, huidigSocket=null;
-  var RELAY='https://bkos-relay.brennycc86.workers.dev', online=null, onlineBoten=[], fbAuth=null;
+  var RELAY='https://bkos-relay.brennycc86.workers.dev', online=null, onlineBoten=[], fbAuth=null, relaySpraak=false;   // relaySpraak: de relay kent /spraakinstelling (meldt hij zelf in /boten)
   var FB={apiKey:"AIzaSyAaA8n67JaBUmjMJfOJsxBGBOUS7foOfJA",authDomain:"brennycc86-apps.firebaseapp.com",projectId:"brennycc86-apps",
           appId:"1:144197829489:web:7ded3fe52355e9f9f92cd0"};
   var bekend={};   // id -> {id,naam,boot,ip,ap,dev,gezien}
@@ -619,15 +633,34 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
     onlineBoten.forEach(function(b){
       h+='<div><button class="tegel '+(b.online?'in':'uit')+'" onclick="BKOS_UI.openOnline(\''+esc(b.id)+'\')">'
         +'<span class="ico">&#127760;</span><span><b>'+esc(b.naam||'Boot')+'</b>'
-        +'<small><span class="dot"></span>'+(b.online?'online':'offline')+'</small></span></button></div>';
+        +'<small><span class="dot"></span>'+(b.online?'online':'offline')+'</small></span></button>'
+        +(b.niveau==='eigenaar'&&relaySpraak?'<a class="wifi" href="#" onclick="BKOS_UI.spraak(\''+esc(b.id)+'\');return false;">spraakbediening</a>':'')+'</div>';
     });
     $('bkosOnlineTegels').innerHTML=h;
+  }
+  // Spraakbediening (Siri, later Google Home): aan/uit en sleutel per boot, bewaard in de relay (smarthome fase 1)
+  function spraakToon(id,d){
+    var e=$('bkosSpraak'), b=null; onlineBoten.forEach(function(x){ if(x.id===id) b=x; });
+    if(!d||!d.ok){ e.innerHTML=esc((d&&d.fout)||'Lukt niet.'); e.style.display='block'; return; }
+    var dt=function(ms){ return ms?new Date(ms).toLocaleString('nl-NL'):'nog nooit'; }, q='\''+esc(id)+'\'';
+    var h='<b>Spraakbediening '+esc(b?b.naam:'')+'</b><br>Staat <b>'+(d.aan?'AAN':'UIT')+'</b>. '
+      +'<button onclick="BKOS_UI.spraakZet('+q+',{aan:'+(d.aan?0:1)+'})">'+(d.aan?'Uitzetten':'Aanzetten')+'</button><br>';
+    if(d.nieuwe_sleutel){
+      h+='<div style="margin-top:8px">Je nieuwe sleutel. Bewaar hem nu: hij wordt hierna niet meer getoond.</div>'
+        +'<input readonly id="bkosSpraakSl" value="'+esc(d.nieuwe_sleutel)+'" onclick="this.select()">'
+        +'<button onclick="BKOS_UI.spraakKopieer()">Kopiëren</button>';
+    } else h+='<div style="margin-top:8px">'+(d.sleutel?'Er is een sleutel (gemaakt '+esc(dt(d.gemaakt))+', laatst gebruikt '+esc(dt(d.gebruikt))+').':'Nog geen sleutel.')+'</div>';
+    h+='<button onclick="BKOS_UI.spraakZet('+q+',{nieuw:1})">Nieuwe sleutel</button>';
+    if(d.sleutel) h+='<button onclick="BKOS_UI.spraakZet('+q+',{intrekken:1})">Sleutel intrekken</button>';
+    h+='<div style="margin-top:8px">Zet op de Bootcomputer ook CONFIG &rarr; TOEGANG &rarr; SMARTHOME aan. '
+      +'<a href="https://github.com/brennyc86/BKOS-NUI/blob/main/docs/SMARTHOME_SIRI.md" target="_blank">Handleiding Siri</a></div>';
+    e.innerHTML=h; e.style.display='block';
   }
   var autoGeprobeerd=false;
   function onlineLaad(){
     relayVraag('/boten').then(function(d){
       if(d&&d.ok){
-        onlineBoten=d.boten||[]; onlineTeken();
+        onlineBoten=d.boten||[]; relaySpraak=!!d.spraak; onlineTeken();
         // Eenmaal gekoppeld: bij het openen van de app meteen naar de (laatst gebruikte) boot
         if(!autoGeprobeerd && !online && !device){
           autoGeprobeerd=true;
@@ -752,6 +785,22 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
       relay.fouten=0; relay.tokenVers=false; relay.ooitVerbonden=false; relay.wekker=null;
       melding(''); device=null; info=null; online=b; fetchUit(); connect();
       try{ localStorage.setItem('bkos_app_laatste',b.id); }catch(e){}
+    },
+    spraak:function(id){
+      relayVraag('/spraakinstelling?boot='+encodeURIComponent(id)).then(function(d){ spraakToon(id,d); })
+        .catch(function(){ spraakToon(id,{fout:'Geen verbinding met de server.'}); });
+    },
+    spraakZet:function(id,body){
+      if(body.nieuw && !confirm('Nieuwe sleutel maken? Een oude sleutel werkt dan meteen niet meer.')) return;
+      if(body.intrekken && !confirm('Sleutel intrekken? Spraakopdrachten werken dan niet meer.')) return;
+      body.boot=id;
+      relayVraag('/spraakinstelling',body).then(function(d){ spraakToon(id,d); })
+        .catch(function(){ spraakToon(id,{fout:'Geen verbinding met de server.'}); });
+    },
+    spraakKopieer:function(){
+      var i=$('bkosSpraakSl'); if(!i) return; i.select();
+      if(navigator.clipboard) navigator.clipboard.writeText(i.value).catch(function(){ try{document.execCommand('copy');}catch(e){} });
+      else try{document.execCommand('copy');}catch(e){}
     },
     nuProberen:function(){ relay.fouten=0; if(relay.wekker) relay.wek(); else if(huidigSocket) huidigSocket.close(); },
     inloggen:function(){
@@ -1370,6 +1419,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
     <div id="bkosIn" style="display:none">
       <div class="wie"><span id="bkosWie"></span> <button class="klein" onclick="BKOS_UI.uitloggen()">uitloggen</button></div>
       <div id="bkosOnlineTegels" class="bkosRaster"></div>
+      <div id="bkosSpraak" style="display:none"></div>
       <div class="wie">Boot toevoegen: op de Bootcomputer CONFIG &rarr; TOEGANG &rarr; KOPPELEN, en die code hier invullen.</div>
       <div class="rij"><input id="bkosCode" maxlength="6" placeholder="CODE" autocomplete="off"><button onclick="BKOS_UI.koppel()">Koppelen</button></div>
     </div>
@@ -2260,11 +2310,11 @@ var BKS = (function () {
     var rowW = k * DKNOP_W + (k - 1) * 6, startX = CTRL_X + ((CTRL_W - rowW) >> 1);
     return { x: startX + pos * (DKNOP_W + 6), y: [DKNOP_Y1, DKNOP_Y2, DKNOP_Y3][rij], w: DKNOP_W, h: DKNOP_H };
   }
-  function paneelKnop(x, y, w, h, label, ic, aan, mix) {
+  function paneelKnop(x, y, w, h, label, ic, aan, mix, kleurRood) {
     fillRoundRect(x, y, w, h, KNOP_R, aan ? C_SURFACE2 : C_SURFACE);
     if (aan) { drawRoundRect(x, y, w, h, KNOP_R, C_CYAN); fillRoundRect(x, y, 5, h, 3, C_CYAN); } else drawRoundRect(x, y, w, h, KNOP_R, C_SURFACE2);
     var fg = aan ? C_CYAN : C_TEXT_DIM, tw = label.length * 12;
-    if (ic === I.LAMP) { iconLamp(x + (w >> 1), y + Math.trunc(h * 3 / 8), aan, !!(S.ui && S.ui.ik), fg); tekst(label, x + ((w - tw) >> 1), y + Math.trunc(h * 6 / 8) - 8, 2, fg); }
+    if (ic === I.LAMP) { iconLamp(x + (w >> 1), y + Math.trunc(h * 3 / 8), aan, kleurRood != null ? kleurRood : !!(S.ui && S.ui.ik), fg); tekst(label, x + ((w - tw) >> 1), y + Math.trunc(h * 6 / 8) - 8, 2, fg); }
     else if (ic >= 0) { icoon(ic, x + (w >> 1), y + Math.trunc(h * 3 / 8), fg); tekst(label, x + ((w - tw) >> 1), y + Math.trunc(h * 6 / 8) - 8, 2, fg); }
     else tekst(label, x + ((w - tw) >> 1), y + (h >> 1) - 8, 2, fg);
     if (mix) fillRoundRect(x + 4, y + h - 6, w - 8, 4, 2, C_ORANGE);
@@ -2274,8 +2324,10 @@ var BKS = (function () {
     var lijst = S.paneel || [], totaal = Math.min(9, lijst.length);
     for (var i = 0; i < totaal; i++) {
       var p = lijst[i], r = paneelRect(i, totaal);
-      paneelKnop(r.x, r.y, r.w, r.h, (p.lb != null ? p.lb : p.naam) || '', p.ic == null ? -1 : p.ic, p.staat === 2, p.staat === 1);
-      zone(r.x, r.y, r.w, r.h, (function (idx) { return function () { return { stuur: { t: 'paneel_toggle', i: idx } }; }; })(i));
+      var li = p.ln ? lampItem(p.ln) : null;
+      paneelKnop(r.x, r.y, r.w, r.h, (p.lb != null ? p.lb : p.naam) || '', p.ic == null ? -1 : p.ic, p.staat === 2, p.staat === 1, li && li.rood != null ? !!li.rood : null);
+      zone(r.x, r.y, r.w, r.h, (function (idx) { return function () { return { stuur: { t: 'paneel_toggle', i: idx } }; }; })(i),
+           p.ln ? lampLang(li || { nr: p.ln, naam: p.lb }) : null);
     }
   }
   function interieurStatus() {
@@ -2447,9 +2499,12 @@ var BKS = (function () {
     var maxch = Math.trunc((w - 8) / 6); if (label.length > maxch && maxch > 0) label = label.substr(0, maxch);
     tekst(label, x + ((w - label.length * 6) >> 1), y, 1, aan ? C_CYAN : HV_CONTENT_UIT);
   }
+  // Lang indrukken op een lampgroep: kleur voor alleen die groep (de webapp toont de keuze, zie lampKleurKies)
+  function lampLang(it) { var nr = it.nr, naam = it.naam || ('Lamp ' + it.nr); return function () { return { lampKleur: { nr: nr, naam: naam } }; }; }
+  function lampItem(nr) { var l = (S.lampen && S.lampen.items) || []; for (var i = 0; i < l.length; i++) if (l[i].nr === nr) return l[i]; return null; }
   function hvLampTegel(it, x, y, w, h) {
     var aan = !!it.aan; tegelFrame(x, y, w, h, aan);
-    iconLamp(x + (w >> 1), y + Math.trunc(h * 3 / 8), aan, !!S.lampen.kleur, HV_CONTENT_UIT);
+    iconLamp(x + (w >> 1), y + Math.trunc(h * 3 / 8), aan, it.rood != null ? !!it.rood : !!S.lampen.kleur, HV_CONTENT_UIT);   // eigen kleur per groep
     hvLabel(it.naam || '', x, y + Math.trunc(h * 6 / 8) - 2, w, aan);
   }
   function hvOverigTegel(x, y, w, h) {
@@ -2521,7 +2576,7 @@ var BKS = (function () {
     for (var t = 0; t < totaal; t++) {
       var tx = 8 + (t % cols) * (tileW + HV_GAP), ty = gridTop + Math.trunc(t / cols) * (HV_TILE_H + HV_GAP);
       if (ty + HV_TILE_H <= HV_START_Y || ty >= HV_LIST_BOT) continue;
-      if (t < lampen.length) { hvLampTegel(lampen[t], tx, ty, tileW, HV_TILE_H); zone(tx, ty, tileW, HV_TILE_H, (function (nr) { return function () { return { stuur: { t: 'lamp_toggle', nr: nr } }; }; })(lampen[t].nr)); }
+      if (t < lampen.length) { hvLampTegel(lampen[t], tx, ty, tileW, HV_TILE_H); zone(tx, ty, tileW, HV_TILE_H, (function (nr) { return function () { return { stuur: { t: 'lamp_toggle', nr: nr } }; }; })(lampen[t].nr), lampLang(lampen[t])); }
       else if (t < lampen.length + licht.length) { var lp = licht[t - lampen.length]; hvPaneelTegel(lp.p, tx, ty, tileW, HV_TILE_H); zone(tx, ty, tileW, HV_TILE_H, (function (i) { return function () { return { stuur: { t: 'huispaneel_toggle', i: i } }; }; })(lp.i)); }
       else { hvOverigTegel(tx, ty, tileW, HV_TILE_H); zone(tx, ty, tileW, HV_TILE_H, function () { return { stuur: { t: 'interieur_toggle' } }; }); }
     }
@@ -2673,11 +2728,12 @@ var BKS = (function () {
         var bx = 4 + i * (bw + 4), aan = p.staat === 2, mix = p.staat === 1, fg = aan ? C_CYAN : C_TEXT_DIM;
         var lab = ((p.lb != null ? p.lb : p.naam) || '').substr(0, 15), tw = lab.length * 6, ic = p.ic == null ? -1 : p.ic;
         fillRoundRect(bx, DY, bw, DH, 4, aan ? C_SURFACE2 : C_SURFACE); drawRoundRect(bx, DY, bw, DH, 4, aan ? C_CYAN : C_SURFACE2);
-        if (ic === I.LAMP) { iconLamp(bx + (bw >> 1), DY + 11, aan, !!u.ik, fg); tekst(lab, bx + ((bw - tw) >> 1), DY + DH - 9, 1, fg); }
+        var li = p.ln ? lampItem(p.ln) : null;
+        if (ic === I.LAMP) { iconLamp(bx + (bw >> 1), DY + 11, aan, li && li.rood != null ? !!li.rood : !!u.ik, fg); tekst(lab, bx + ((bw - tw) >> 1), DY + DH - 9, 1, fg); }
         else if (ic >= 0) { icoon(ic, bx + (bw >> 1), DY + 11, fg); tekst(lab, bx + ((bw - tw) >> 1), DY + DH - 9, 1, fg); }
         else tekst(lab, bx + ((bw - tw) >> 1), DY + (DH >> 1) - 4, 1, fg);
         if (mix) fillRect(bx + 2, DY + DH - 4, bw - 4, 3, C_ORANGE);
-        zone(bx, DY, bw, DH, function () { return { stuur: { t: 'paneel_toggle', i: i } }; });
+        zone(bx, DY, bw, DH, function () { return { stuur: { t: 'paneel_toggle', i: i } }; }, p.ln ? lampLang(li || { nr: p.ln, naam: p.lb }) : null);
       });
     }
     navStaand(SC.MAIN);
@@ -2688,9 +2744,9 @@ var BKS = (function () {
     for (var yy = 0; yy < H; yy++) for (var xx = 0; xx < W; xx++) fb[yy * W + xx] = LUT[fotoPx(xx, yy)];
     tintFn = tintHaven;
     var X0 = 6, CW = W - UI_SB_W - 12, TH = SCY(44), BOT = NAV_Y - 8, y0 = CONTENT_Y - hvScroll;
-    function zoneIn(x, y, w, h, fn) {   // alleen het zichtbare deel is aanraakbaar (niet onder de balken)
+    function zoneIn(x, y, w, h, fn, lang) {   // alleen het zichtbare deel is aanraakbaar (niet onder de balken)
       var y1 = Math.max(y, CONTENT_Y), y2 = Math.min(y + h, BOT);
-      if (y2 > y1) zone(x, y1, w, y2 - y1, fn);
+      if (y2 > y1) zone(x, y1, w, y2 - y1, fn, lang);
     }
     function zicht(y, h) { return y + h > CONTENT_Y && y < BOT; }
     var lampen = S.lampen.items || [], huis = S.huis || [], licht = [], apps = [];
@@ -2719,7 +2775,7 @@ var BKS = (function () {
     for (var t = 0; t < totaal; t++) {
       var tx = X0 + (t % 2) * (tileW + HV_GAP), ty = gridTop + Math.trunc(t / 2) * (TH + HV_GAP);
       if (!zicht(ty, TH)) continue;
-      if (t < lampen.length) { hvLampTegel(lampen[t], tx, ty, tileW, TH); zoneIn(tx, ty, tileW, TH, (function (nr) { return function () { return { stuur: { t: 'lamp_toggle', nr: nr } }; }; })(lampen[t].nr)); }
+      if (t < lampen.length) { hvLampTegel(lampen[t], tx, ty, tileW, TH); zoneIn(tx, ty, tileW, TH, (function (nr) { return function () { return { stuur: { t: 'lamp_toggle', nr: nr } }; }; })(lampen[t].nr), lampLang(lampen[t])); }
       else if (t < lampen.length + licht.length) { var lp = licht[t - lampen.length]; hvPaneelTegel(lp.p, tx, ty, tileW, TH); zoneIn(tx, ty, tileW, TH, (function (i) { return function () { return { stuur: { t: 'huispaneel_toggle', i: i } }; }; })(lp.i)); }
       else { hvOverigTegel(tx, ty, tileW, TH); zoneIn(tx, ty, tileW, TH, function () { return { stuur: { t: 'interieur_toggle' } }; }); }
     }
@@ -4012,6 +4068,17 @@ var BKS = (function () {
 </div>
 
 <div id="volToast"></div>
+<div id="lkOverlay" class="hidden" onclick="if(event.target===this)lkSluit()">
+  <div id="lkCard">
+    <h3 id="lkKop">Lampgroep</h3>
+    <p>Kleur voor alleen deze groep. Kies je daarna de hoofdkleur (WIT of ROOD) of wisselt die vanzelf, dan zijn alle lampen weer gelijk.</p>
+    <div class="row">
+      <button id="lkWit" onclick="lkKies(false)"><span class="dot" style="background:#fff"></span>WIT</button>
+      <button id="lkRood" onclick="lkKies(true)"><span class="dot" style="background:#ff1e32"></span>ROOD</button>
+    </div>
+    <div class="row"><button class="cancel" onclick="lkSluit()">ANNULEER</button></div>
+  </div>
+</div>
 <div id="berOverlay" class="hidden">
   <div id="berCard">
     <h3 id="berKop">Wie stuurt dit bericht?</h3>
@@ -4369,6 +4436,23 @@ function toggleHuispaneel(i){ if (needAuth()) return; send({t:'huispaneel_toggle
 function hoofdToggle(){ if (needAuth()) return; send({t:'interieur_toggle'}); }
 function kleurKiezen(rood){ if (needAuth()) return; send({t:'interieur_kleur', rood:(rood?1:0)}); }
 function lampToggle(nr){ if (needAuth()) return; send({t:'lamp_toggle', nr:nr}); }
+// Kleur per lampgroep: lang indrukken op een lampgroep (Huis-tab of BKOS-weergave) opent deze keuze
+var _lkNr = 0, _lkT = null, _lkLang = false;
+function lampKleurKies(nr, naam){
+  if (needAuth()) return;
+  var l = null; ((lampData && lampData.items) || []).forEach(function(x){ if (x.nr === nr) l = x; });
+  _lkNr = nr;
+  document.getElementById('lkKop').textContent = naam || (l && l.naam) || ('Lamp ' + nr);
+  var rood = l ? !!l.rood : !!(lampData && lampData.kleur);
+  document.getElementById('lkWit').className = rood ? '' : 'gekozen';
+  document.getElementById('lkRood').className = rood ? 'gekozen' : '';
+  document.getElementById('lkOverlay').classList.remove('hidden');
+}
+function lkSluit(){ _lkNr = 0; document.getElementById('lkOverlay').classList.add('hidden'); }
+function lkKies(rood){ if (_lkNr) send({t:'lamp_kleur', nr:_lkNr, rood:(rood?1:0)}); lkSluit(); }
+function lkDruk(nr){ _lkLang = false; clearTimeout(_lkT); _lkT = setTimeout(function(){ _lkLang = true; lampKleurKies(nr); }, 700); }
+function lkLos(){ clearTimeout(_lkT); }
+function lampKlik(nr){ if (_lkLang) { _lkLang = false; return; } lampToggle(nr); }
 function lampAlles(aan){ if (needAuth()) return; send({t:'lamp_alles', aan:(aan?1:0)}); }
 
 function openPin(){
@@ -4433,7 +4517,8 @@ function renderHuis(){
              '<button class="sw" disabled title="Vereist niveau ' + esc(NIVEAU_NAMEN[minNiveau]) + '">' + esc(NIVEAU_NAMEN[minNiveau]) + '</button></div>';
     }
     return '<div class="iorow"><div class="naam">' + esc(l.naam) + '</div>' +
-           '<button class="sw' + (l.aan?' aan':'') + '" onclick="lampToggle(' + l.nr + ')">' + (l.aan?'AAN':'UIT') + '</button></div>';
+           '<button class="sw' + (l.aan?' aan':'') + '" onclick="lampKlik(' + l.nr + ')" onpointerdown="lkDruk(' + l.nr + ')" onpointerup="lkLos()" onpointerleave="lkLos()" oncontextmenu="return false" title="Lang indrukken: kleur voor alleen deze groep">' +
+           (l.aan ? ((l.eigen ? (l.rood ? 'ROOD' : 'WIT') : 'AAN')) : 'UIT') + '</button></div>';
   }).join('');
 }
 
@@ -5927,6 +6012,7 @@ function bkosActie(a){
   if (a.bericht != null) { berKies(a.bericht); return; }
   if (a.nood != null) { noodKies(a.nood); return; }
   if (a.gaNaar != null) { bkosGa(a.gaNaar); return; }
+  if (a.lampKleur) { lampKleurKies(a.lampKleur.nr, a.lampKleur.naam); return; }
   if (a.stuur) { if (needAuth()) return; send(a.stuur); }
 }
 function bkosAchtergrond(){}

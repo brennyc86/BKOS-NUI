@@ -6,22 +6,34 @@
 // App (Google):   POST /koppel   {code}      (Authorization: Bearer <Firebase-ID-token>)
 //                 GET  /boten                 → [{id, naam, online, niveau}]
 //                 GET  /verbind?boot=<id>&token=<ID-token>   (WebSocket)
+//                 GET  /spraakinstelling?boot=<id>            → {aan, sleutel (bool), gemaakt, gebruikt}
+//                 POST /spraakinstelling {boot, aan?, nieuw?, intrekken?}   (alleen eigenaar; nieuw → sleutel één keer)
+// Spraak (Siri/Google, fase 1 smarthome):
+//                 GET|POST /spraak?zin=<gesproken zin>   (Authorization: Bearer <spraaksleutel>, of &k=<sleutel>)
+//                 of POST JSON {"zin": "..."} / platte tekst; c= (fase 1) werkt ook. → text/plain om uit te spreken.
+//                 De relay begrijpt de zin niet zelf: de boordcomputer ontleedt hem en beslist (smarthome_zin.h).
 //
 // Tekstframes boordcomputer ↔ relay (plat, zodat de S3 geen JSON-in-JSON hoeft te maken):
 //   relay → boot:  o<c>|<niveau>|<naam>   nieuwe app-klant c        d<c>  klant weg
 //                  m<c>|<bericht>          bericht van klant c       k<code>|<seconden>|<leden>  koppelcode
+//                  s<n>|<zin>              spraakopdracht n (gesproken zin, max 120 tekens, zonder |)
 //   boot → relay:  m<c>|<bericht>          aan klant c (0 = iedereen)   k  vraag koppelcode   ping → pong
+//                  s<n>|<code>|<tekst>     antwoord op spraakopdracht n (de boordcomputer beslist zelf)
 // App ↔ relay: precies de berichten van de lokale webapp, plus {"t":"relay","status":"online|offline"}.
 
 const FIREBASE_PROJECT = 'brennycc86-apps';
 const CODE_TEKENS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // geen 0/O/1/I
 const CODE_MS = 10 * 60 * 1000;
+const SPRAAK_MAX_TEKENS = 120;     // langer dan een gesproken opdracht hoeft niet
+const SPRAAK_WACHT_MS = 8000;      // zo lang wachten op het antwoord van de boordcomputer
+const SPRAAK_PER_MIN = 20;         // max opdrachten per boot per minuut
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type',
 };
+const tekst = (t, status = 200) => new Response(t, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', ...CORS } });
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', ...CORS } });
 const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 const sha256 = async (t) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
@@ -151,7 +163,8 @@ export default {
       if (!g) { await logFout(env, '/boten', laatsteReden); return json({ ok: false, fout: 'niet ingelogd (' + laatsteReden + ')' }, 401); }
       const r = await env.DB.prepare('SELECT b.id, b.naam, b.online, b.gezien, l.niveau FROM leden l JOIN boten b ON b.id = l.boot WHERE l.uid = ? ORDER BY b.naam')
         .bind(g.uid).all();
-      return json({ ok: true, gebruiker: { email: g.email, naam: g.naam }, boten: r.results || [] });
+      // spraak: deze relay kent /spraakinstelling (de app toont de link 'spraakbediening' pas dan)
+      return json({ ok: true, gebruiker: { email: g.email, naam: g.naam }, boten: r.results || [], spraak: true });
     }
     if (pad === '/ontkoppel' && req.method === 'POST') {
       const g = await gebruiker(bearer(req));
@@ -181,6 +194,58 @@ export default {
       h.set('x-rol', 'app'); h.set('x-boot', boot); h.set('x-niveau', lid.niveau); h.set('x-naam', encodeURIComponent(g.naam));
       return stub.fetch(new Request(req.url, { headers: h }));
     }
+    // ── Spraakbediening (smarthome fase 1) ──
+    if (pad === '/spraakinstelling') {   // app: aan/uit + sleutel per boot, alleen voor de eigenaar
+      const g = await gebruiker(bearer(req));
+      if (!g) { await logFout(env, pad, laatsteReden); return json({ ok: false, fout: 'niet ingelogd (' + laatsteReden + ')' }, 401); }
+      const b = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
+      const boot = String(b.boot || url.searchParams.get('boot') || '').toLowerCase();
+      const lid = await env.DB.prepare('SELECT niveau FROM leden WHERE boot = ? AND uid = ?').bind(boot, g.uid).first();
+      if (!lid || lid.niveau !== 'eigenaar') { await logFout(env, pad, 'geen eigenaar', g.email + ' ' + boot); return json({ ok: false, fout: 'alleen de eigenaar van de boot' }, 403); }
+      let rij = await env.DB.prepare('SELECT aan, sleutel_hash, gemaakt, gebruikt FROM spraak WHERE boot = ?').bind(boot).first();
+      let nieuweSleutel = '';
+      if (req.method === 'POST') {
+        if (!rij) { await env.DB.prepare('INSERT INTO spraak (boot, aan, sleutel_hash, gemaakt, gebruikt) VALUES (?,0,NULL,0,0)').bind(boot).run(); rij = { aan: 0, sleutel_hash: null, gemaakt: 0, gebruikt: 0 }; }
+        if (b.intrekken) {
+          await env.DB.prepare('UPDATE spraak SET sleutel_hash = NULL, gemaakt = 0 WHERE boot = ?').bind(boot).run();
+          rij.sleutel_hash = null; rij.gemaakt = 0;
+        }
+        if (b.nieuw) {   // oude sleutel werkt meteen niet meer
+          nieuweSleutel = 'bks_' + hex(crypto.getRandomValues(new Uint8Array(20)));
+          rij.gemaakt = Date.now();
+          await env.DB.prepare('UPDATE spraak SET sleutel_hash = ?, gemaakt = ? WHERE boot = ?').bind(await sha256(nieuweSleutel), rij.gemaakt, boot).run();
+          rij.sleutel_hash = 'x';
+        }
+        if (b.aan !== undefined) {
+          rij.aan = b.aan ? 1 : 0;
+          await env.DB.prepare('UPDATE spraak SET aan = ? WHERE boot = ?').bind(rij.aan, boot).run();
+        }
+      }
+      const uit = { ok: true, aan: rij ? rij.aan : 0, sleutel: !!(rij && rij.sleutel_hash), gemaakt: rij ? rij.gemaakt : 0, gebruikt: rij ? rij.gebruikt : 0 };
+      if (nieuweSleutel) uit.nieuwe_sleutel = nieuweSleutel;   // alleen nu zichtbaar, daarna alleen nog de hash
+      return json(uit);
+    }
+    if (pad === '/spraak') {   // Siri "URL-inhoud ophalen" / later Google Home
+      const k = bearer(req) || url.searchParams.get('k') || '';
+      if (!/^bks_[0-9a-f]{40}$/.test(k)) { await logFout(env, pad, 'sleutel ongeldig'); return tekst('Sleutel klopt niet.', 401); }
+      const rij = await env.DB.prepare('SELECT boot, aan FROM spraak WHERE sleutel_hash = ?').bind(await sha256(k)).first();
+      if (!rij) { await logFout(env, pad, 'sleutel onbekend'); return tekst('Sleutel klopt niet.', 401); }
+      if (!rij.aan) return tekst('Spraakbediening staat uit in BKOS Online connect.', 403);
+      let zin = url.searchParams.get('zin') || url.searchParams.get('c') || '';
+      if (!zin && req.method === 'POST') {   // Opdrachten-app: JSON {"zin": ...}, formulier of platte tekst
+        const ct = req.headers.get('content-type') || '', body = await req.text().catch(() => '');
+        if (ct.includes('json')) { try { zin = String(JSON.parse(body).zin || ''); } catch {} }
+        else if (ct.includes('form')) zin = new URLSearchParams(body).get('zin') || '';
+        else zin = body;
+      }
+      zin = String(zin).replace(/[|\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, SPRAAK_MAX_TEKENS);
+      if (!zin) return tekst('Ik hoorde geen opdracht.', 400);
+      const c = zin;
+      await env.DB.prepare('UPDATE spraak SET gebruikt = ? WHERE boot = ?').bind(Date.now(), rij.boot).run();
+      const stub = env.BOOT.get(env.BOOT.idFromName(rij.boot));
+      const h = new Headers(); h.set('x-rol', 'spraak'); h.set('x-boot', rij.boot); h.set('x-opdracht', encodeURIComponent(c));   // headers alleen ASCII
+      return stub.fetch(new Request(req.url, { headers: h }));
+    }
     if (pad === '/') return json({ ok: true, dienst: 'bkos-relay' });
     return json({ ok: false, fout: 'onbekend pad' }, 404);
   },
@@ -198,6 +263,7 @@ export class Boot {
 
   async fetch(req) {
     const rol = req.headers.get('x-rol'), boot = req.headers.get('x-boot');
+    if (rol === 'spraak') return this.spraak(decodeURIComponent(req.headers.get('x-opdracht') || ''));
     const [klant, server] = Object.values(new WebSocketPair());
     if (rol === 'apparaat') {
       for (const oud of this.state.getWebSockets('apparaat')) { try { oud.close(4000, 'vervangen'); } catch {} }
@@ -223,10 +289,37 @@ export class Boot {
     return new Response(null, { status: 101, webSocket: klant });
   }
 
+  // Spraakopdracht doorgeven en op het antwoord van de boordcomputer wachten (die beslist zelf).
+  async spraak(opdracht) {
+    const nu = Date.now();
+    this.spraakTijden = (this.spraakTijden || []).filter(t => nu - t < 60000);
+    if (this.spraakTijden.length >= SPRAAK_PER_MIN) return tekst('Te veel opdrachten, wacht even.', 429);
+    this.spraakTijden.push(nu);
+    const ap = this.apparaatWs();
+    if (!ap) return tekst('De boot is nu niet online.', 503);
+    this.spraakNr = ((this.spraakNr || 0) % 9999) + 1;
+    const nr = this.spraakNr;
+    this.spraakWacht = this.spraakWacht || new Map();
+    const antwoord = new Promise(klaar => {
+      this.spraakWacht.set(nr, klaar);
+      setTimeout(() => { if (this.spraakWacht.delete(nr)) klaar(null); }, SPRAAK_WACHT_MS);
+    });
+    try { ap.send('s' + nr + '|' + opdracht); } catch { this.spraakWacht.delete(nr); return tekst('De boot is nu niet online.', 503); }
+    const a = await antwoord;
+    if (!a) return tekst('De boot antwoordt niet. Staat SMARTHOME aan en is de software bijgewerkt?', 504);
+    return tekst(a.tekst || 'Klaar.', a.code >= 200 && a.code < 600 ? a.code : 502);
+  }
+
   async webSocketMessage(ws, bericht) {
     if (typeof bericht !== 'string') return;
     const at = ws.deserializeAttachment() || {};
     if (this.state.getTags(ws).includes('apparaat')) {
+      if (bericht[0] === 's') {   // s<n>|<code>|<tekst>: antwoord op een spraakopdracht
+        const d = bericht.slice(1).split('|'), nr = parseInt(d[0], 10);
+        const klaar = this.spraakWacht && this.spraakWacht.get(nr);
+        if (klaar) { this.spraakWacht.delete(nr); klaar({ code: parseInt(d[1], 10) || 502, tekst: d.slice(2).join('|').slice(0, 120) }); }
+        return;
+      }
       if (bericht === 'k') {   // koppelcode voor op het scherm
         const k = await nieuweCode(this.env, at.boot);
         ws.send('k' + k.code + '|' + k.geldig_s + '|' + k.leden);

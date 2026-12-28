@@ -3,6 +3,7 @@
 #include "wifi.h"           // WiFi.SSID() voor PRIVÉ HOTSPOT
 #include "lettertype.h"   // LETTERTYPE-rij in WEERGAVE & ENERGIE
 #include "bkos_online.h"  // ONLINE TOEGANG in TOEGANG
+#include "smarthome.h"    // SMARTHOME (spraakbediening) in TOEGANG
 #if PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD
 #include "qrcode.h"       // ESP-IDF esp_qrcode (libqrcode zit al in de core): QR-code voor het koppelen
 static int _qr_x, _qr_y, _qr_m;
@@ -2647,10 +2648,21 @@ static void cfg_toegang_teken() {
         bool ok = online_verbonden();
         ui_knop(10, y0 + 100 + 4, TFT_W - 20, 38, ol,
                 online_aan ? C_SURFACE2 : C_SURFACE, ok ? C_GREEN : (online_aan ? C_AMBER : C_TEXT_DIM));
-        ui_knop(10, y0 + 150 + 4, TFT_W - 20, 38, "KOPPELEN MET GOOGLE-ACCOUNT  >",
+        const int hw = (TFT_W - 30) / 2;   // KOPPELEN en SMARTHOME delen één rij
+        ui_knop(10, y0 + 150 + 4, hw, 38, "KOPPELEN MET GOOGLE  >",
                 (online_aan && ok) ? C_SURFACE2 : C_SURFACE, (online_aan && ok) ? C_CYAN : C_TEXT_DIM);
+        bool sh = smarthome_is_aan();
+        ui_knop(20 + hw, y0 + 150 + 4, hw, 38, sh ? "SMARTHOME: AAN" : "SMARTHOME: UIT",
+                sh ? C_SURFACE2 : C_SURFACE, sh ? C_GREEN : C_TEXT_DIM);
         const char* code = online_koppelcode();
         int ty = y0 + 202;
+        if (sh && ontg && !code[0]) {   // lokale sleutel (bkos.local/smarthome); tikken = nieuwe sleutel
+            const char* k = smarthome_sleutel();
+            char kl[72];
+            snprintf(kl, sizeof(kl), "SLEUTEL %.4s-%.4s-%.4s-%.4s   [NIEUW]", k, k + 4, k + 8, k + 12);
+            ui_knop(10, ty, TFT_W - 20, 38, kl, C_SURFACE, C_CYAN);
+            ty += 48;
+        }
         if (code[0] && ontg) {
             const int bh = 158;   // QR (versie 4, 33+4 modules x 4 px = 148 px) past erin
             tft.fillRoundRect(10, ty, TFT_W - 20, bh, 8, C_SURFACE);
@@ -2696,6 +2708,18 @@ static void cfg_toegang_run(int x, int y) {
     if (y >= y0 + 100 && y < y0 + 150) {   // ONLINE TOEGANG aan/uit
         if (!ontg) { pin_vereist_tonen(); return; }
         online_zet(!online_aan);
+        cfg_toegang_teken();
+        return;
+    }
+    if (y >= y0 + 150 && y < y0 + 200 && x >= TFT_W / 2) {   // SMARTHOME aan/uit (spraakbediening)
+        if (!ontg) { pin_vereist_tonen(); return; }
+        smarthome_zet(!smarthome_is_aan());
+        cfg_toegang_teken();
+        return;
+    }
+    if (y >= y0 + 200 && y < y0 + 245 && smarthome_is_aan() && !online_koppelcode()[0]) {   // nieuwe sleutel
+        if (!ontg) { pin_vereist_tonen(); return; }
+        smarthome_nieuwe_sleutel();
         cfg_toegang_teken();
         return;
     }

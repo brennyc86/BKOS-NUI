@@ -20,6 +20,7 @@
 #include "screen_huisnaam.h"
 #include "bkos_online.h"
 #include "screen_haven.h"
+#include "lamp_menu.h"          // lang indrukken op een lampgroep: kleur per groep
 #include "haven_achtergrond.h"
 #include "screen_bestanden.h"
 #include "screen_gast.h"
@@ -219,11 +220,17 @@ static void _gui_taak(void*) {
             lang_druk_verwerkt  = false;
         }
         if (!aanraking_vast) lang_druk_verwerkt = false;
+        // Uitgestelde tik op een lampgroep (lamp_menu.h): pas bij loslaten schakelen
+        if (!aanraking_vast && vorige_touch) lamp_tik_los(ts_x - touch_start_x, ts_y - touch_start_y);
 
         // Lang indrukken detectie (vóór debounce verwerking)
         if (aanraking_vast && !lang_druk_verwerkt &&
             millis() - touch_start_ms >= LANG_DRUK_MS) {
-            if (actief_scherm == SCREEN_MAIN) {
+            if (actief_scherm == SCREEN_HAVEN) {
+                lang_druk_verwerkt = true;
+                touch_verwerkt     = true;
+                lamp_lang_indruk();   // lampgroep-tegel: kleur voor alleen die groep
+            } else if (actief_scherm == SCREEN_MAIN) {
                 lang_druk_verwerkt = true;
                 touch_verwerkt     = true;
                 screen_main_lang_indruk(touch_start_x, touch_start_y);
@@ -956,10 +963,15 @@ void hw_loop() {
         lang_druk_verwerkt  = false;
     }
     if (!aanraking_vast) lang_druk_verwerkt = false;
+    if (!aanraking_vast && vorige_touch) lamp_tik_los(ts_x - touch_start_x, ts_y - touch_start_y);
 
     if (aanraking_vast && !lang_druk_verwerkt &&
         millis() - touch_start_ms >= LANG_DRUK_MS) {
-        if (actief_scherm == SCREEN_MAIN) {
+        if (actief_scherm == SCREEN_HAVEN) {
+            lang_druk_verwerkt = true;
+            touch_verwerkt     = true;
+            lamp_lang_indruk();
+        } else if (actief_scherm == SCREEN_MAIN) {
             lang_druk_verwerkt = true;
             touch_verwerkt     = true;
             screen_main_lang_indruk(touch_start_x, touch_start_y);

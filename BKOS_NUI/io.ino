@@ -1233,6 +1233,51 @@ static bool _int_rood_auto_aan() {
 static int  _int_overrule            = -1;   // -1 = geen overrule, 0 = wit, 1 = rood
 static byte _int_overrule_vaarmodus  = 255;  // vaar_modus toen de overrule werd gezet
 
+// Kleur per lampgroep (zie io.h). _lk_afw = groepen die de ANDERE kleur hebben dan _lk_basis
+// (de hoofdkleur toen ze gekozen werden: 0 wit, 1 rood, -1 = geen afwijkingen).
+#define LK_BYTES 13
+static uint8_t _lk_afw[LK_BYTES];
+static int8_t  _lk_basis = -1;
+static bool _lk_bit(int nr) { return nr >= 1 && nr < LK_BYTES * 8 && ((_lk_afw[nr >> 3] >> (nr & 7)) & 1); }
+static bool _lk_leeg() { for (int i = 0; i < LK_BYTES; i++) if (_lk_afw[i]) return false; return true; }
+void io_lamp_kleur_wis() {
+    if (_lk_basis < 0 && _lk_leeg()) return;
+    memset(_lk_afw, 0, sizeof(_lk_afw)); _lk_basis = -1;
+    logboek_log("lampkleur: alle groepen weer gelijk");
+}
+bool io_lamp_rood(int nr) {
+    if (_lk_basis >= 0 && _lk_bit(nr)) return _lk_basis == 0;   // afwijkend: de andere kleur dan de basis
+    return interieur_kleur_rood;
+}
+int io_lamp_kleur_afwijking(int nr) {
+    if (_lk_basis < 0 || !_lk_bit(nr)) return -1;
+    return _lk_basis == 0 ? 1 : 0;
+}
+int io_lamp_kleur_afwijkingen() {
+    if (_lk_basis < 0) return 0;
+    int n = 0;
+    for (int nr = 1; nr <= LAMP_MAX; nr++) if (_lk_bit(nr)) n++;
+    return n;
+}
+void io_lamp_kleur_zet(int nr, bool rood) {
+    if (nr < 1 || nr > LAMP_MAX) return;
+    int hoofd = interieur_kleur_rood ? 1 : 0;
+    if (_lk_basis >= 0 && _lk_basis != hoofd) { memset(_lk_afw, 0, sizeof(_lk_afw)); _lk_basis = -1; }   // verouderd
+    if ((int)rood == hoofd) _lk_afw[nr >> 3] &= (uint8_t)~(1 << (nr & 7));
+    else { _lk_afw[nr >> 3] |= (uint8_t)(1 << (nr & 7)); _lk_basis = (int8_t)hoofd; }
+    if (_lk_leeg()) _lk_basis = -1;
+    logboek_log("lampkleur: groep %d %s", nr, rood ? "rood" : "wit");
+}
+void io_lamp_kleur_export(uint8_t* bits13, uint8_t* basis) {
+    if (_lk_basis < 0) { memset(bits13, 0, LK_BYTES); *basis = 0; return; }
+    memcpy(bits13, _lk_afw, LK_BYTES); *basis = (uint8_t)(_lk_basis + 1);
+}
+void io_lamp_kleur_import(const uint8_t* bits13, uint8_t basis) {
+    if (basis < 1 || basis > 2) { memset(_lk_afw, 0, sizeof(_lk_afw)); _lk_basis = -1; return; }
+    memcpy(_lk_afw, bits13, LK_BYTES); _lk_basis = (int8_t)(basis - 1);
+    if (_lk_leeg()) _lk_basis = -1;
+}
+
 // ─── Warme herstart: opslaan/terugzetten (zie het blok bovenaan dit bestand) ──────────────────────
 #if PLATFORM_ESP32
 #define IO_WARM_MAGIC 0xB0057A7EUL
@@ -1343,6 +1388,7 @@ bool io_warm_lamp_behouden() { return false; }
 #endif
 
 void interieur_kleur_overrulen(bool rood) {
+    io_lamp_kleur_wis();   // bewust de hoofdkleur gekozen: losse groepen weer gelijk
     int gewenst = rood ? 1 : 0;
     if (interieur_modus == INTERIEUR_AUTO && _int_overrule == gewenst) {
         _int_overrule = -1;  // zelfde kleur nogmaals gekozen: overrule opheffen, terug naar echte auto
@@ -1438,6 +1484,10 @@ void io_verlichting_update() {
         default:              int_aan = true;  int_rood = auto_rood; break;  // INTERIEUR_AUTO
     }
     interieur_kleur_rood = int_rood;  // voor UI (lampje-icoon PANEEL-knop) — zie screen_main.ino
+    // Kleur per lampgroep: is de hoofdkleur gewisseld sinds de afwijkingen gekozen zijn, dan is alles
+    // weer gelijk. Een slave die de master volgt wist niet zelf: de master beslist en stuurt het lamppakket
+    // (anders zou een slave die heel even een andere hoofdkleur berekent de keuze op de hele boot wissen).
+    if (_lk_basis >= 0 && _lk_basis != (int8_t)int_rood && !io_deel_lamp_volgt_master()) io_lamp_kleur_wis();
 
     // Alle navigatielichten eerst uit
     for (int i = 0; i < n; i++) {
@@ -1494,15 +1544,15 @@ void io_verlichting_update() {
     // int_rood. Genummerd ("**IL_wit<N>"/"**IL_rood<N>") is een los te
     // schakelen lamp(groep): aan/uit via lamp_aan[N] (níet int_aan — een
     // losgekoppelde lamp mag onafhankelijk van de hoofdverlichting aan/uit),
-    // maar volgt wél dezelfde kleur (zie _il_kleur_lamp_nr hierboven).
+    // maar volgt wél dezelfde kleur, tenzij die groep een eigen kleur heeft (io_lamp_rood, kleur per lampgroep).
     for (int i = 0; i < n; i++) {
         if (io_richting[i] == IO_RICHTING_IN) continue;  // ingang: nooit aansturen
         int wit_nr  = _il_kleur_lamp_nr(i, "**IL_wit");
         int rood_nr = _il_kleur_lamp_nr(i, "**IL_rood");
         if      (wit_nr  == -1) io_output[i] = (int_aan && !int_rood) ? IO_AAN : IO_UIT;
-        else if (wit_nr  >=  1) io_output[i] = (lamp_aan[wit_nr]  && !int_rood) ? IO_AAN : IO_UIT;
+        else if (wit_nr  >=  1) io_output[i] = (lamp_aan[wit_nr]  && !io_lamp_rood(wit_nr))  ? IO_AAN : IO_UIT;
         else if (rood_nr == -1) io_output[i] = (int_aan &&  int_rood) ? IO_AAN : IO_UIT;
-        else if (rood_nr >=  1) io_output[i] = (lamp_aan[rood_nr] &&  int_rood) ? IO_AAN : IO_UIT;
+        else if (rood_nr >=  1) io_output[i] = (lamp_aan[rood_nr] &&  io_lamp_rood(rood_nr)) ? IO_AAN : IO_UIT;
     }
 
     // Markeer gewijzigd zodat de IO-taak meteen schrijft. Sinds de gedeelde IO (0.2.261129.3) drijft

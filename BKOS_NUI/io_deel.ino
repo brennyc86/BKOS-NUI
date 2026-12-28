@@ -362,8 +362,10 @@ static void _stuur_namen(uint8_t c, bool eigen, int naar_peer, int behalve_peer)
 // 0.2.261129.10: met versienummer. Alleen een NIEUWERE stand wordt overgenomen, zodat een late
 // herhaling van een oude stand (ESP-NOW-retry, kruisende berichten) nooit meer een net gemaakte
 // keuze terugzet. Gelijke versie van twee computers tegelijk: laagste computernummer (master) wint.
-#define DEEL_LAMP_LEN 20
-// [0 auteur, 1 interieur, 2 req, 3..15 lampen-bitmap, 16 kleurkeuze+1, 17 -, 18..19 versie]
+#define DEEL_LAMP_LEN     34
+#define DEEL_LAMP_LEN_OUD 20   // vóór 0.2.261228: zonder kleur per groep (oudere computers lezen alleen dit deel)
+// [0 auteur, 1 interieur, 2 req, 3..15 lampen-bitmap, 16 kleurkeuze+1, 17 -, 18..19 versie,
+//  20..32 groepen met een eigen kleur (bitmap), 33 basiskleur van die groepen (0 geen, 1 wit, 2 rood)]
 static uint16_t      _lamp_ver = 0;
 static uint8_t       _lamp_aut = 0xFF;
 static bool          _lamp_van_master = false;   // slave: lampstand van de master al overgenomen
@@ -378,18 +380,25 @@ static void _lamp_bouw(uint8_t* b) {
     for (int n = 1; n <= LAMP_MAX && n < 104; n++) if (lamp_aan[n]) b[3 + n / 8] |= (uint8_t)(1 << (n % 8));
     b[16] = (uint8_t)(interieur_overrule_kleur() + 1);   // 0 = geen, 1 = wit, 2 = rood (HAVEN/huispaneel)
     b[18] = (uint8_t)(_lamp_ver & 0xFF); b[19] = (uint8_t)(_lamp_ver >> 8);
+    io_lamp_kleur_export(&b[20], &b[33]);
 }
 // Alleen de inhoud vergelijken (niet auteur/req/versie)
 static bool _lamp_inhoud_gelijk(const uint8_t* a, const uint8_t* b) {
-    return a[1] == b[1] && memcmp(&a[3], &b[3], 14) == 0;
+    return a[1] == b[1] && memcmp(&a[3], &b[3], 14) == 0 && memcmp(&a[20], &b[20], 14) == 0;
 }
 static bool _lamp_nieuwer(uint16_t ver, uint8_t aut) {
     int16_t d = (int16_t)(ver - _lamp_ver);
     return d > 0 || (d == 0 && aut < _lamp_aut);
 }
 
-static void _lamp_toepassen(const uint8_t* b) {
+static void _lamp_toepassen(const uint8_t* b, int len) {
     bool gewijzigd = false;
+    {   // kleur per lampgroep (ontbreekt bij een oudere afzender: dan geen afwijkingen)
+        static const uint8_t leeg[14] = {0};
+        const uint8_t* lk = (len >= DEEL_LAMP_LEN) ? &b[20] : leeg;
+        uint8_t oud[14]; io_lamp_kleur_export(oud, &oud[13]);
+        if (memcmp(oud, lk, 14) != 0) { io_lamp_kleur_import(lk, lk[13]); gewijzigd = true; }
+    }
     for (int n = 1; n <= LAMP_MAX && n < 104; n++) {
         bool aan = (b[3 + n / 8] >> (n % 8)) & 1;
         if (lamp_aan[n] != aan) { lamp_aan[n] = aan; gewijzigd = true; }
@@ -401,9 +410,15 @@ static void _lamp_toepassen(const uint8_t* b) {
     if (kleur != interieur_overrule_kleur()) { interieur_overrule_zet(kleur, vaar_modus); gewijzigd = true; }
     _lamp_ver = (uint16_t)(b[18] | (b[19] << 8));
     _lamp_aut = b[0];
+    if (net_modus != NET_MASTER) _lamp_van_master = true;   // vóór io_verlichting_update: volgt nu de master (kleur per groep)
     if (gewijzigd) { io_verlichting_update(); scherm_bouwen = true; }
     _lamp_bouw(_lamp_laatst); _lamp_laatst_geldig = true;   // geen echo terugsturen
     _lamp_van_master = true;
+    // Kwam er hier iets anders uit dan ontvangen (bv. de master wist de losse groepskleuren omdat zijn
+    // hoofdkleur al anders is), dan die uitkomst als nieuwe stand doorgeven, anders lopen de computers uiteen.
+    uint8_t ontv[DEEL_LAMP_LEN]; memset(ontv, 0, sizeof(ontv));
+    memcpy(ontv, b, (size_t)(len < DEEL_LAMP_LEN ? len : DEEL_LAMP_LEN));
+    if (!_lamp_inhoud_gelijk(_lamp_laatst, ontv)) _lamp_laatst_geldig = false;
 }
 
 // ─── Panelen: vaarpaneel (paneel_knop) en huispaneel (huispaneel_knop), master leidend ───────────
@@ -851,13 +866,13 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
     }
 
     case NET_MSG_DEEL_LAMP: {
-        if (len < DEEL_LAMP_LEN) break;
+        if (len < DEEL_LAMP_LEN_OUD) break;
         uint16_t ver = (uint16_t)(data[18] | (data[19] << 8));
         uint8_t  aut = data[0];
         bool overnemen = (net_modus != NET_MASTER && !_lamp_van_master)   // slave: eerst de stand van de master
                          || _lamp_nieuwer(ver, aut);
         if (overnemen) {
-            _lamp_toepassen(data);
+            _lamp_toepassen(data, len);
             if (net_modus == NET_MASTER) {   // doorgeven + kort na elkaar herhalen
                 uint8_t lb[DEEL_LAMP_LEN]; _lamp_bouw(lb);
                 net_deel_naar_alle(NET_MSG_DEEL_LAMP, lb, DEEL_LAMP_LEN, peer_idx);
@@ -1105,7 +1120,11 @@ static bool _in_ext(int i) { return io_ext_cnt > 0 && i >= io_ext_basis && i < i
 const char* io_deel_opslag_naam(int i) { return _in_ext(i) ? &_bk_naam[i * IO_NAAM_LEN] : io_namen[i]; }
 uint8_t io_deel_opslag_richting(int i) { return _in_ext(i) ? _bk_richting[i] : io_richting[i]; }
 
+bool io_deel_lamp_volgt_master() { return net_modus != NET_MASTER && _lamp_van_master; }
+
 #else   // Pico: geen ESP-NOW, dus nooit gedeelde IO
+
+bool io_deel_lamp_volgt_master() { return false; }
 
 bool io_is_lokaal(int k) { return k >= 0 && k < io_zichtbaar(); }
 int  io_comp_van(int k) { return 0; }

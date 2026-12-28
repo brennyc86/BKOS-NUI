@@ -34,6 +34,7 @@ void io_deel_zet(int k, uint8_t staat);           // kanaal van een andere compu
 void io_deel_loop();              // vanuit net_loop(): sturen, ontvangen verwerken, opruimen
 void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8_t* data, int len);
 void io_deel_wis();               // alle kopieën weghalen (ontkoppeld / modus gewijzigd)
+bool io_deel_lamp_volgt_master(); // slave die de lampstand van de master volgt (die beslist over kleur per groep)
 
 // Opslag (hw_io_namen_opslaan/hw_io_cfg_opslaan): de EIGEN waarde, ook voor indices waar nu een
 // kopie van een andere computer staat — anders zou een kopie als eigen instelling bewaard worden.

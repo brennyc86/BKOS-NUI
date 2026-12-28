@@ -173,14 +173,6 @@ static void _sh_lamp_zet(int nr, bool aan) {
     if ((io_apparaat_staat3(nm) > 0) != aan) net_io_apparaat_toggle(nm);
 }
 
-// Kleur van de binnenverlichting (geldt voor alle binnenlampen samen, zoals op het scherm).
-static void _sh_kleur(bool rood) {
-    if (interieur_modus == INTERIEUR_WIT || interieur_modus == INTERIEUR_ROOD)
-        interieur_modus = rood ? INTERIEUR_ROOD : INTERIEUR_WIT;
-    else interieur_overrule_zet(rood ? 1 : 0, vaar_modus);   // AUTO/UIT blijft staan, alleen de kleur
-    // (niet interieur_kleur_overrulen: die heft bij dezelfde kleur de keuze juist op)
-}
-
 static void _sh_klaar(const char* zin, const char* bron) {
     io_verlichting_update();
     net_app_staat_sturen();
@@ -230,7 +222,7 @@ int smarthome_opdracht(const char* c, const char* bron, char* uit, size_t n) {
         for (int nr = 1; nr <= LAMP_MAX && !iets; nr++) iets = _sh_bit(lampen, nr);
         if (!iets) { snprintf(uit, n, "Er zijn geen binnenlampen ingesteld."); return 404; }
         bool aan = z.actie != SHZ_UIT;
-        if (kleur) interieur_modus = (z.actie == SHZ_ROOD) ? INTERIEUR_ROOD : INTERIEUR_WIT;
+        if (kleur) { interieur_modus = (z.actie == SHZ_ROOD) ? INTERIEUR_ROOD : INTERIEUR_WIT; io_lamp_kleur_wis(); }
         else if (!aan) interieur_modus = INTERIEUR_UIT;
         else if (interieur_modus == INTERIEUR_UIT) interieur_modus = INTERIEUR_AUTO;
         io_verlichting_update();   // eerst de kleur, dan pas de groepen aan
@@ -248,12 +240,12 @@ int smarthome_opdracht(const char* c, const char* bron, char* uit, size_t n) {
         lamp_label(nr, lbl, sizeof(lbl));
         snprintf(getal, sizeof(getal), "%d", nr);
         if (!shz_naam_gelijk(z.rest, lbl) && strcmp(z.rest, getal)) continue;
-        bool ander = hoofd && io_hoofdverlichting_aan();
-        for (int a = 1; a <= LAMP_MAX && !ander; a++) ander = (a != nr && _sh_bit(lampen, a) && lamp_aan[a]);
-        if (kleur) { _sh_kleur(z.actie == SHZ_ROOD); io_verlichting_update(); }
+        // Kleur per lampgroep: alleen deze groep (de rest blijft zoals hij is). Wisselt later de hoofdkleur,
+        // dan is alles weer gelijk (io.ino).
+        if (kleur) io_lamp_kleur_zet(nr, z.actie == SHZ_ROOD);
         _sh_lamp_zet(nr, z.actie != SHZ_UIT);
         _sh_klaar(c, bron);
-        snprintf(uit, n, (kleur && ander) ? "%s is %s. De andere lampen die aan zijn ook." : "%s is %s.", lbl, aw);
+        snprintf(uit, n, "%s is %s.", lbl, aw);
         return 200;
     }
 

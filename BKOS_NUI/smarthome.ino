@@ -1,10 +1,13 @@
-// smarthome.ino — spraakbediening, fase 1 (zie smarthome.h). Alleen vaste opdrachten; de boordcomputer beslist.
+// smarthome.ino — spraakbediening (zie smarthome.h). Gesproken zinnen; de boordcomputer beslist.
 // Bewust geen library-types in functiesignaturen (prototype-hoisting).
 #include "smarthome.h"
 #include "app_state.h"   // interieur_modus, INTERIEUR_*, state_save
 #include "io.h"          // io_verlichting_update, io_apparaat_staat3, io_apparaat_gevonden
 #include "bkos_net.h"    // net_app_staat_sturen, net_io_apparaat_toggle
 #include "logboek.h"
+#include "lamp.h"        // lamp_aan, lamp_label, LAMP_MAX
+#include "io_deel.h"     // io_totaal
+#include "smarthome_zin.h"
 #include <Preferences.h>
 
 #ifdef ESP32
@@ -76,41 +79,223 @@ bool smarthome_sleutel_ok(const char* k) {
     return true;
 }
 
+// ─── Welke uitgangen mogen via spraak ────────────────────────────────────────
+// Systeemuitgangen (vaarmodus-relais, navigatie- en binnenverlichting) stuurt de boordcomputer zelf; die
+// nooit los. Kritieke namen (motor, bilge/lenspomp, gas, anker, …) staan standaard UIT en kunnen per uitgang
+// aangezet worden (IO CONFIG → VIA SPRAAK). Afwijkingen van de standaard staan per naam in "lst".
+static String _sh_lst;   // ";naam=1;naam=0;" (namen in shz_sleutel-vorm zonder synoniemen)
+static bool   _sh_lst_geladen = false;
+
+static void _sh_naam_vorm(const char* naam, char* uit, size_t n) {   // zonder ** en E_, klein, zonder spaties
+    while (*naam == ' ') naam++;
+    if (naam[0] == '*' && naam[1] == '*') naam += 2;
+    char b[48]; shz_normaal(naam, b, sizeof(b));
+    size_t j = 0;
+    for (const char* p = b; *p && j + 1 < n; p++) if (*p != ' ') uit[j++] = *p;
+    uit[j] = 0;
+}
+
+bool smarthome_uitgang_systeem(const char* naam) {
+    if (!naam) return true;
+    while (*naam == ' ') naam++;
+    static const char* const SYS[] = { "**L_", "**IL_", "**haven", "**zeilen", "**motor", "**anker", 0 };
+    for (const char* const* s = SYS; *s; s++) if (!strncasecmp(naam, *s, strlen(*s))) return true;
+    return false;
+}
+
+bool smarthome_uitgang_kritiek(const char* naam) {
+    char v[24]; _sh_naam_vorm(naam, v, sizeof(v));
+    static const char* const KR[] = { "motor", "dynamo", "bilge", "lens", "pomp", "start", "gas", "brand",
+        "anker", "lier", "schroef", "stuur", "pilot", "navi", "accu", "hoofd", "alarm", "marif", "vhf", "ais",
+        "radar", "wal", 0 };
+    for (const char* const* k = KR; *k; k++) if (strstr(v, *k)) return true;
+    return false;
+}
+
+static void _sh_lst_laad() {
+    if (_sh_lst_geladen) return;
+    _sh_lst_geladen = true;
+    Preferences p; p.begin("bkos_sh", true); _sh_lst = p.getString("lst", ""); p.end();
+}
+
+bool smarthome_uitgang_mag(const char* naam) {
+    if (smarthome_uitgang_systeem(naam)) return false;
+    _sh_lst_laad();
+    char v[24]; _sh_naam_vorm(naam, v, sizeof(v));
+    if (!v[0]) return false;
+    String k = String(";") + v + "=";
+    int i = _sh_lst.indexOf(k);
+    if (i >= 0) return _sh_lst.charAt(i + k.length()) == '1';
+    return !smarthome_uitgang_kritiek(naam);
+}
+
+void smarthome_uitgang_zet(const char* naam, bool mag) {
+    if (smarthome_uitgang_systeem(naam)) return;
+    _sh_lst_laad();
+    char v[24]; _sh_naam_vorm(naam, v, sizeof(v));
+    if (!v[0]) return;
+    String k = String(";") + v + "=";
+    int i = _sh_lst.indexOf(k);
+    if (i >= 0) _sh_lst.remove(i, k.length() + 1);            // ";naam=x" weg (de ; erna blijft staan)
+    if (_sh_lst == ";") _sh_lst = "";
+    if (mag == smarthome_uitgang_kritiek(naam)) {               // alleen afwijkingen van de standaard bewaren
+        if (!_sh_lst.length()) _sh_lst = ";";
+        _sh_lst += String(v) + "=" + (mag ? "1;" : "0;");
+    }
+    if (_sh_lst.length() > 900) return;                         // NVS-waarde begrensd houden
+    Preferences p; p.begin("bkos_sh", false); p.putString("lst", _sh_lst); p.end();
+}
+
+// ─── Opdrachten uitvoeren ─────────────────────────────────────────────────────
+static const char* const SH_ACTIE_WOORD[] = { "", "aan", "uit", "wit", "rood" };
+
+static void _sh_label(const char* naam, char* uit, size_t n) {   // "**E_dek" → "Dek", "**tv" → "Tv"
+    while (*naam == ' ') naam++;
+    if (naam[0] == '*' && naam[1] == '*') naam += 2;
+    if ((naam[0] == 'E' || naam[0] == 'e') && naam[1] == '_') naam += 2;
+    size_t j = 0;
+    for (; *naam && j + 1 < n; naam++) uit[j++] = (*naam == '_') ? ' ' : *naam;
+    while (j && uit[j - 1] == ' ') j--;
+    uit[j] = 0;
+    if (uit[0] >= 'a' && uit[0] <= 'z') uit[0] -= 32;
+}
+
+// Bestaande lampgroepen 1..99 (ergens in het netwerk een **IL_wit<N>/**IL_rood<N>), als bits.
+static void _sh_lampen(uint8_t* bits) {
+    memset(bits, 0, 13);
+    int n = io_totaal();
+    for (int k = 0; k < n; k++) { int nr = io_il_kanaal_lamp_nr(k); if (nr > 0 && nr <= LAMP_MAX) bits[nr >> 3] |= 1 << (nr & 7); }
+}
+static bool _sh_bit(const uint8_t* b, int nr) { return (b[nr >> 3] >> (nr & 7)) & 1; }
+
+static void _sh_lamp_zet(int nr, bool aan) {
+    char nm[12]; snprintf(nm, sizeof(nm), "**IL_%d", nr);
+    if ((io_apparaat_staat3(nm) > 0) != aan) net_io_apparaat_toggle(nm);
+}
+
+// Kleur van de binnenverlichting (geldt voor alle binnenlampen samen, zoals op het scherm).
+static void _sh_kleur(bool rood) {
+    if (interieur_modus == INTERIEUR_WIT || interieur_modus == INTERIEUR_ROOD)
+        interieur_modus = rood ? INTERIEUR_ROOD : INTERIEUR_WIT;
+    else interieur_overrule_zet(rood ? 1 : 0, vaar_modus);   // AUTO/UIT blijft staan, alleen de kleur
+    // (niet interieur_kleur_overrulen: die heft bij dezelfde kleur de keuze juist op)
+}
+
+static void _sh_klaar(const char* zin, const char* bron) {
+    io_verlichting_update();
+    net_app_staat_sturen();
+    state_save();
+    scherm_bouwen = true;
+    logboek_log("smarthome: %.60s (%s)", zin, bron);
+}
+
 int smarthome_opdracht(const char* c, const char* bron, char* uit, size_t n) {
     _sh_laad();
     if (!c) c = "";
     if (!_sh_aan) { snprintf(uit, n, "Smarthome staat uit op de boordcomputer."); return 403; }
+    ShZin z; shz_ontleed(c, &z);   // vaste opdrachten van fase 1 ("licht-wit", "tv-aan") zijn gewoon zinnen
+    const char* aw = SH_ACTIE_WOORD[z.actie];
 
-    byte modus = 0xFF;
-    if      (!strcmp(c, "licht-wit"))  modus = INTERIEUR_WIT;
-    else if (!strcmp(c, "licht-rood")) modus = INTERIEUR_ROOD;
-    else if (!strcmp(c, "licht-uit"))  modus = INTERIEUR_UIT;
-    if (modus != 0xFF) {
-        interieur_modus = modus;          // zelfde als de statusbalk op het hoofdscherm (interieur_cyclus)
-        io_verlichting_update();
-        net_app_staat_sturen();
-        state_save();
-        snprintf(uit, n, modus == INTERIEUR_UIT ? "Binnenlicht is uit." :
-                         modus == INTERIEUR_WIT ? "Binnenlicht is wit." : "Binnenlicht is rood.");
-        logboek_log("smarthome: %s (%s)", c, bron);
+    // 1) Vaarmodus: "vaarmodus zeilen", "haven", "op de motor varen", "vaarmodus automatisch"
+    if (z.modus >= 0 && (z.modus_woord || z.actie == SHZ_GEEN)) {
+        if (z.modus == SHZ_MODUS_AUTO) {
+            vaarmodus_auto = true;
+            _sh_klaar(c, bron);
+            snprintf(uit, n, "De vaarmodus wisselt weer automatisch.");
+            return 200;
+        }
+        static const char* const MN[] = { "haven", "zeilen", "motor", "anker" };
+        if (!(boot_actieve_cat()->vaarmodi & (1 << z.modus))) {
+            snprintf(uit, n, "Deze boot heeft geen vaarmodus %s.", MN[z.modus]);
+            return 404;
+        }
+        if (vaar_modus != (byte)z.modus) { vaar_modus = (byte)z.modus; licht_cfg_idx = 0; }
+        _sh_klaar(c, bron);
+        snprintf(uit, n, "Vaarmodus is nu %s.", MN[z.modus]);
+        return 200;
+    }
+    if (z.actie == SHZ_GEEN) {
+        if (!z.rest[0] && !z.licht) snprintf(uit, n, "Dat heb ik niet verstaan.");
+        else snprintf(uit, n, "Zeg erbij: aan, uit, wit of rood.");
+        return 400;
+    }
+
+    uint8_t lampen[13]; _sh_lampen(lampen);
+    bool hoofd = io_hoofdverlichting_aanwezig();
+    bool kleur = (z.actie == SHZ_WIT || z.actie == SHZ_ROOD);
+
+    // 2) Alle binnenlampen: "lampen uit", "alle verlichting rood", "licht wit"
+    if (!z.rest[0] && (z.licht || z.alles)) {
+        bool iets = hoofd;
+        for (int nr = 1; nr <= LAMP_MAX && !iets; nr++) iets = _sh_bit(lampen, nr);
+        if (!iets) { snprintf(uit, n, "Er zijn geen binnenlampen ingesteld."); return 404; }
+        bool aan = z.actie != SHZ_UIT;
+        if (kleur) interieur_modus = (z.actie == SHZ_ROOD) ? INTERIEUR_ROOD : INTERIEUR_WIT;
+        else if (!aan) interieur_modus = INTERIEUR_UIT;
+        else if (interieur_modus == INTERIEUR_UIT) interieur_modus = INTERIEUR_AUTO;
+        io_verlichting_update();   // eerst de kleur, dan pas de groepen aan
+        for (int nr = 1; nr <= LAMP_MAX; nr++) if (_sh_bit(lampen, nr)) _sh_lamp_zet(nr, aan);
+        _sh_klaar(c, bron);
+        snprintf(uit, n, "Alle binnenlampen zijn %s.", aw);
+        return 200;
+    }
+    if (!z.rest[0]) { snprintf(uit, n, "Wat moet er %s? Zeg bijvoorbeeld: lampen salon %s.", aw, aw); return 400; }
+
+    // 3) Eén lampgroep bij naam: "lampen salon rood", "vooronder aan", "lamp 3 uit"
+    for (int nr = 1; nr <= LAMP_MAX; nr++) {
+        if (!_sh_bit(lampen, nr)) continue;
+        char lbl[IO_NAAM_LEN + 8], getal[4];
+        lamp_label(nr, lbl, sizeof(lbl));
+        snprintf(getal, sizeof(getal), "%d", nr);
+        if (!shz_naam_gelijk(z.rest, lbl) && strcmp(z.rest, getal)) continue;
+        bool ander = hoofd && io_hoofdverlichting_aan();
+        for (int a = 1; a <= LAMP_MAX && !ander; a++) ander = (a != nr && _sh_bit(lampen, a) && lamp_aan[a]);
+        if (kleur) { _sh_kleur(z.actie == SHZ_ROOD); io_verlichting_update(); }
+        _sh_lamp_zet(nr, z.actie != SHZ_UIT);
+        _sh_klaar(c, bron);
+        snprintf(uit, n, (kleur && ander) ? "%s is %s. De andere lampen die aan zijn ook." : "%s is %s.", lbl, aw);
         return 200;
     }
 
-    bool tv_aan = !strcmp(c, "tv-aan"), tv_uit = !strcmp(c, "tv-uit");
-    if (tv_aan || tv_uit) {
-        if (!io_apparaat_gevonden("**tv")) { snprintf(uit, n, "Er is geen tv aangesloten."); return 404; }
-        byte s = io_apparaat_staat3("**tv");   // 0 uit, 1 deels, 2 aan (alleen uitgangen)
-        // Alleen via de gewone wisselfunctie (slaat ingangen over, ook kanalen van andere computers).
-        // Wisselen bij s>0 zet alles UIT, bij s==0 alles AAN: dus "aan" alleen vanuit helemaal uit.
-        if (tv_uit && s > 0) net_io_apparaat_toggle("**tv");
-        else if (tv_aan && s == 0) net_io_apparaat_toggle("**tv");
-        else if (tv_aan && s == 1) { snprintf(uit, n, "De tv staat al deels aan."); return 409; }
-        snprintf(uit, n, tv_aan ? "De tv is aan." : "De tv is uit.");
-        logboek_log("smarthome: %s (%s)", c, bron);
-        return 200;
+    // 4) Een uitgang bij naam: "tv aan", "usb uit", "omvormer aan", "deklicht uit"
+    int nk = io_totaal();
+    const char* naam = nullptr;
+    for (int k = 0; k < nk && !naam; k++) {
+        if (io_richting[k] == IO_RICHTING_IN) continue;   // ingangen nooit
+        if (smarthome_uitgang_systeem(io_namen[k])) continue;
+        if (shz_naam_gelijk(z.rest, io_namen[k])) naam = io_namen[k];
     }
-    snprintf(uit, n, "Onbekende opdracht.");
-    return 400;
+    if (!naam) {
+        for (int k = 0; k < nk; k++) {   // wel bekend, maar een ingang of door BKOS zelf gestuurd
+            if (!shz_naam_gelijk(z.rest, io_namen[k])) continue;
+            char l2[IO_NAAM_LEN + 2]; _sh_label(io_namen[k], l2, sizeof(l2));
+            snprintf(uit, n, "%s kan niet via spraak.", l2);
+            return 403;
+        }
+        snprintf(uit, n, z.licht ? "Ik ken geen lampen %s." : "Ik ken geen %s op deze boot.", z.rest);
+        return 404;
+    }
+    char lbl[IO_NAAM_LEN + 2]; _sh_label(naam, lbl, sizeof(lbl));
+    if (kleur) { snprintf(uit, n, "%s kan alleen aan of uit.", lbl); return 400; }
+    // Schakelen gaat op naam-begin (zoals de paneelknoppen): elke uitgang die meeschakelt moet mogen.
+    for (int k = 0; k < nk; k++) {
+        if (io_richting[k] == IO_RICHTING_IN || !io_naam_match(k, naam)) continue;
+        if (!smarthome_uitgang_mag(io_namen[k])) {
+            char l2[IO_NAAM_LEN + 2]; _sh_label(io_namen[k], l2, sizeof(l2));
+            snprintf(uit, n, "%s mag niet via spraak. Dat kun je aanzetten bij de uitgang in IO CONFIG.", l2);
+            logboek_log("smarthome: geweigerd %s (%s)", io_namen[k], bron);
+            return 403;
+        }
+    }
+    byte s = io_apparaat_staat3(naam);   // 0 uit, 1 deels, 2 aan
+    if (z.actie == SHZ_UIT && s > 0) net_io_apparaat_toggle(naam);
+    if (z.actie == SHZ_AAN && s < 2) {
+        if (s == 1) net_io_apparaat_toggle(naam);   // deels aan: eerst alles uit, dan alles aan
+        net_io_apparaat_toggle(naam);
+    }
+    _sh_klaar(c, bron);
+    snprintf(uit, n, "%s is %s.", lbl, aw);
+    return 200;
 }
 
 #else   // Pico: geen netwerkbediening
@@ -120,4 +305,8 @@ void smarthome_nieuwe_sleutel() {}
 const char* smarthome_sleutel() { return ""; }
 bool smarthome_sleutel_ok(const char*) { return false; }
 int smarthome_opdracht(const char*, const char*, char* uit, size_t n) { snprintf(uit, n, "Niet beschikbaar."); return 403; }
+bool smarthome_uitgang_systeem(const char*) { return true; }
+bool smarthome_uitgang_kritiek(const char*) { return true; }
+bool smarthome_uitgang_mag(const char*) { return false; }
+void smarthome_uitgang_zet(const char*, bool) {}
 #endif

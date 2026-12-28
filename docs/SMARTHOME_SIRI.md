@@ -1,20 +1,88 @@
-# Licht en tv bedienen met Siri
+# De boot bedienen met Siri
 
-Met de app **Opdrachten** (Shortcuts) op je iPhone kun je zeggen:
-"Hé Siri, binnenlicht wit" en dan gaat het licht in de boot aan.
+Je maakt op je iPhone één opdracht **Boot**. Daarna gaat het zo:
 
-Er zijn vijf opdrachten:
+> Jij: "Hé Siri, Boot"
+> Siri: "Wat moet de boot doen?"
+> Jij: "Lampen salon rood"
+> Siri: "Salon is rood."
 
-| Wat je zegt (voorbeeld) | Opdracht in de link |
+De Bootcomputer is de hub. Hij kent de namen van je lampen en apparaten zelf.
+Komt er een apparaat bij, dan werkt het meteen met de naam uit de IO-instellingen.
+Je hoeft niets aan de opdracht of de software te veranderen.
+
+## Wat je kunt zeggen
+
+**Alle binnenlampen**
+
+| Je zegt | Wat er gebeurt |
 |---|---|
-| Binnenlicht wit  | `licht-wit` |
-| Binnenlicht rood | `licht-rood` |
-| Binnenlicht uit  | `licht-uit` |
-| Boot tv aan      | `tv-aan` |
-| Boot tv uit      | `tv-uit` |
+| lampen aan | alle binnenlampen aan |
+| lampen uit, alles uit | alle binnenlampen uit |
+| lampen wit, alle verlichting rood | alle binnenlampen aan, in die kleur |
 
-Meer kan niet. De motor, de dynamo en de ingangen kun je zo nooit bedienen.
-Dimmen kan ook niet: het licht is wit, rood of uit.
+**Eén lampgroep** (de naam uit CONFIG → BOOT → LAMPEN)
+
+| Je zegt | Wat er gebeurt |
+|---|---|
+| lampen salon aan | groep Salon aan |
+| lampen vooronder rood | groep Vooronder aan, rood |
+| licht kajuit uit | groep Kajuit uit |
+| lamp 3 aan | groep 3 (als die nog geen naam heeft) |
+
+Let op: wit of rood geldt voor alle binnenlampen samen, net als op het scherm.
+Staan er andere lampen aan, dan krijgen die dezelfde kleur. Siri zegt dat er dan bij.
+
+**Vaarmodus**
+
+| Je zegt | Wat er gebeurt |
+|---|---|
+| vaarmodus zeilen, zeilen | ZEILEN |
+| vaarmodus motor, op de motor varen | MOTOR |
+| haven, vaarmodus anker | HAVEN, ANKER |
+| vaarmodus automatisch | de vaarmodus wisselt weer zelf (AUTO aan) |
+
+Alleen de modi die bij je boottype horen. Een motorboot heeft geen ZEILEN.
+
+**Apparaten** (elke uitgang, met de naam uit de IO-instellingen)
+
+| Je zegt | Wat er gebeurt |
+|---|---|
+| tv aan, televisie uit | uitgang **tv** |
+| usb uit | uitgang **USB** |
+| 230 volt aan, omvormer aan, stopcontact uit | uitgang **230** |
+| deklicht aan | uitgang **E_dek** |
+| koelkast uit | uitgang **koelkast** (als die bestaat) |
+
+Hoofdletters, `**` en `E_` maken niet uit. Ook "lampen", "licht" of "verlichting"
+mag je erbij zeggen of weglaten. Woorden als "zet", "doe", "de", "het", "alsjeblieft"
+worden overgeslagen. Dus "zet de tv aan alsjeblieft" werkt ook.
+
+Apparaten kunnen alleen **aan** of **uit**.
+
+## Wat nooit kan
+
+- **Ingangen.** Die worden nooit aangestuurd.
+- Uitgangen die de Bootcomputer zelf stuurt: navigatieverlichting (`**L_...`),
+  de lampkanalen (`**IL_...`) en de vaarmodus-relais (`**haven`, `**zeilen`, `**motor`, `**anker`).
+  Bedien die via "lampen ..." en "vaarmodus ...".
+
+## Kritieke apparaten: eerst zelf toestaan
+
+Een uitgang met een van deze woorden in de naam mag standaard **niet** via spraak:
+motor, dynamo, bilge, lens(pomp), pomp, start, gas, brand(stof), anker(lier), lier, schroef,
+stuur, (auto)pilot, navi, accu, hoofd(schakelaar), alarm, marifoon, vhf, ais, radar, walstroom.
+
+Siri zegt dan: "Lenspomp mag niet via spraak."
+
+Wil je het toch, bijvoorbeeld voor een waterpomp:
+
+1. CONFIG → IO CONFIG, tik op de uitgang.
+2. Bij **VIA SPRAAK** kies je **JA**. Tik op **OPSLAAN**.
+
+Zo kun je ook een gewoon apparaat juist uitsluiten: kies **NEE**.
+De keuze hoort bij de naam. Heb je twee uitgangen die hetzelfde heten, dan geldt hij voor allebei.
+Zet de keuze op de Bootcomputer die online is (die ontvangt de opdracht).
 
 ## Eén keer klaarzetten
 
@@ -27,56 +95,70 @@ Dimmen kan ook niet: het licht is wit, rood of uit.
 6. Tik op **Kopiëren**. Bewaar de sleutel goed (bijvoorbeeld in je wachtwoorden).
    Hij wordt maar één keer getoond.
 
-## Een opdracht maken (doe dit 5 keer)
+## De opdracht "Boot" maken
 
-1. Open de app **Opdrachten**.
-2. Tik rechtsboven op **+**.
-3. Tik op **Voeg taak toe** en zoek op **URL**.
-   Kies **URL-inhoud ophalen** (in het Engels: *Get Contents of URL*).
-4. Tik op **URL** en typ:
-   `https://bkos-relay.brennycc86.workers.dev/spraak?c=licht-wit`
-5. Tik op het pijltje naast de taak. Zet **Methode** op **GET**.
-6. Tik bij **Headers** op **Voeg nieuwe header toe**:
-   - sleutel: `Authorization`
-   - waarde: `Bearer ` en dan je sleutel (er staat een spatie na Bearer).
-7. Voeg nog een taak toe: **Spreek tekst uit**. Dan zegt Siri wat de boot antwoordde,
-   bijvoorbeeld "Binnenlicht is wit." of "De boot is nu niet online."
-8. Tik bovenaan op de naam en noem de opdracht **Binnenlicht wit**. Klaar.
+1. Open de app **Opdrachten**. Tik rechtsboven op **+**.
+2. Voeg de taak **Vraag om invoer** toe (in het Engels: *Ask for Input*).
+   - Vraag: `Wat moet de boot doen?`
+   - Soort: **Tekst**.
+3. Voeg de taak **URL-inhoud ophalen** toe (*Get Contents of URL*).
+   - URL: `https://bkos-relay.brennycc86.workers.dev/spraak`
+   - Tik op het pijltje. **Methode**: **POST**.
+   - **Headers** → Voeg nieuwe header toe:
+     sleutel `Authorization`, waarde `Bearer ` en dan je sleutel (spatie na Bearer).
+   - **Verzoek-body**: **JSON**. Voeg een veld toe van het soort **Tekst**:
+     sleutel `zin`, waarde: kies de variabele **Gevraagde invoer**.
+4. Voeg de taak **Spreek tekst uit** toe (*Speak Text*), met de variabele **Inhoud van URL**.
+5. Noem de opdracht **Boot**. Klaar.
 
-De andere vier maak je het snelst zo: houd de opdracht ingedrukt, kies **Dupliceer**,
-verander in de link alleen het stuk na `c=` en geef hem een nieuwe naam.
+Zeg nu: "Hé Siri, Boot". Siri vraagt wat de boot moet doen. Zeg je opdracht.
 
-Tip: noem de tv-opdrachten **Boot tv aan** en **Boot tv uit**. "Tv aan" kent Siri al
-voor een Apple TV.
+Liever één vaste zin zonder vraag? Maak dan een opdracht met alleen **URL-inhoud ophalen**
+(methode GET, dezelfde header) en een vaste link, bijvoorbeeld:
+`https://bkos-relay.brennycc86.workers.dev/spraak?zin=lampen%20uit`
+(`%20` is een spatie). Noem hem bijvoorbeeld **Lampen uit** en voeg **Spreek tekst uit** toe.
+Opdrachten uit de eerste versie (`?c=licht-wit`, `?c=tv-aan`) blijven werken.
 
 ## Wat de antwoorden betekenen
 
 | Siri zegt | Wat er is |
 |---|---|
-| Binnenlicht is wit / rood / uit, De tv is aan / uit | Gelukt. |
+| Salon is rood. / Tv is aan. / Vaarmodus is nu zeilen. | Gelukt. |
+| Ik ken geen lampen ... / Ik ken geen ... op deze boot. | Die naam bestaat niet. Kijk hoe de lampgroep of uitgang heet. |
+| ... mag niet via spraak. | Kritiek apparaat. Zet VIA SPRAAK op JA bij de uitgang. |
+| ... kan niet via spraak. | Een ingang of iets wat de Bootcomputer zelf stuurt. |
+| ... kan alleen aan of uit. | Wit of rood gezegd bij een apparaat. |
+| Zeg erbij: aan, uit, wit of rood. | Siri hoorde een naam maar geen actie. |
+| Dat heb ik niet verstaan. / Ik hoorde geen opdracht. | Probeer het nog eens. |
+| Deze boot heeft geen vaarmodus ... | Die modus hoort niet bij je boottype. |
 | De boot is nu niet online. | De Bootcomputer heeft geen internet of ONLINE TOEGANG staat uit. |
 | Smarthome staat uit op de boordcomputer. | Zet CONFIG → TOEGANG → SMARTHOME aan. |
 | Spraakbediening staat uit in BKOS Online connect. | Zet hem aan bij spraakbediening in de app. |
 | Sleutel klopt niet. | Sleutel verkeerd overgenomen of ingetrokken. Maak een nieuwe. |
 | De boot antwoordt niet. | Oude software op de Bootcomputer, of hij is net bezig met opstarten. |
-| Er is geen tv aangesloten. | Er is geen uitgang met de naam `**tv`. |
+| Te veel opdrachten, wacht even. | Meer dan 20 opdrachten in een minuut. |
 
 ## Stoppen of sleutel kwijt
 
 - Even niet: zet spraakbediening **uit** in de app. Alles wordt dan geweigerd.
 - Sleutel kwijt of telefoon kwijt: tik op **Nieuwe sleutel** of **Sleutel intrekken**.
-  De oude sleutel werkt meteen niet meer. Daarna de sleutel in je opdrachten vervangen.
+  De oude sleutel werkt meteen niet meer. Zet daarna de nieuwe sleutel in je opdracht.
 - Op de boot zelf: CONFIG → TOEGANG → SMARTHOME **uit**. Dat wint altijd.
 
 ## Aan boord zonder internet
 
-Zit je telefoon op de wifi van de boot, dan kan het ook zonder internet:
+Zit je telefoon op de wifi van de boot, dan kan het ook zonder internet.
+Maak dezelfde opdracht **Boot**, maar met:
 
-- URL: `http://bkos.local/smarthome?c=licht-wit&k=` en dan de **lokale sleutel**.
+- URL: `http://bkos.local/smarthome`
+- geen header, maar in de JSON-body twee velden: `zin` (Gevraagde invoer) en
+  `k` (de **lokale sleutel**).
+
+Of een vaste link: `http://bkos.local/smarthome?zin=lampen%20uit&k=` en dan de lokale sleutel.
+
 - De lokale sleutel staat op de Bootcomputer bij CONFIG → TOEGANG (regel SLEUTEL,
   alleen te zien na de pincode). Streepjes mag je weglaten.
-- Geen header nodig. Tik je op die regel, dan komt er een nieuwe lokale sleutel
-  en werkt de oude niet meer.
+- Tik je op die regel, dan komt er een nieuwe lokale sleutel en werkt de oude niet meer.
 - Na 5 foute sleutels gaat de lokale ingang een minuut dicht.
 
 De lokale sleutel en de sleutel uit de app zijn twee verschillende sleutels.

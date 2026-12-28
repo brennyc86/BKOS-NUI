@@ -1,3 +1,4 @@
+#include "smarthome.h"   // VIA SPRAAK-rij (smarthome_uitgang_*)
 #include "screen_io_cfg.h"
 #include "nav_bar.h"
 #include "gast.h"  // NIVEAU_GAST/LOGE/DELER/EIGENAAR + niveau_naam() — MINIMAAL NIVEAU-rij
@@ -27,6 +28,11 @@ static uint8_t ov_boot_gedrag;  // IO_BOOT_UIT/AAN/ONTHOUD (alleen UITGANG-kanal
 static uint8_t ov_min_niveau;   // NIVEAU_GAST/LOGE/DELER/EIGENAAR (alleen UITGANG-kanalen)
 static bool    ov_huispaneel;   // op huispaneel (alleen UITGANG-kanalen)
 static bool    ov_vaarpaneel;   // op vaarpaneel (alleen UITGANG-kanalen)
+static bool    ov_spraak;       // via spraak (smarthome) toegestaan — per naam, zie smarthome.h
+// VIA SPRAAK-rij: alleen bij een UITGANG die BKOS niet zelf stuurt (geen **L_/**IL_/vaarmodus-relais).
+static bool ov_toont_spraak() {
+    return iocfg_kanaal >= 0 && ov_richting == IO_RICHTING_UIT && !smarthome_uitgang_systeem(io_namen[iocfg_kanaal]);
+}
 static char    ov_paneel_fout[40] = "";  // "vaarpaneel vol" enz. — leeg = geen fout
 static unsigned long ov_paneel_fout_tot = 0;
 
@@ -285,6 +291,22 @@ static void iocfg_overlay_teken() {
             }
         }
         cy += 44;
+
+        // Via spraak (Siri/smarthome): kritieke namen staan standaard op NEE (smarthome_uitgang_kritiek).
+        if (ov_toont_spraak()) {
+            tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+            tft.setCursor(OV_IX, cy + 4);
+            tft.print(smarthome_uitgang_kritiek(io_namen[iocfg_kanaal]) ? "VIA SPRAAK (standaard NEE, kritiek):" : "VIA SPRAAK (smarthome):");
+            cy += 18;
+            int sbw = (OV_IW - 6) / 2;
+            tft.fillRoundRect(OV_IX,           cy, sbw, 32, 4, !ov_spraak ? C_AMBER : C_SURFACE2);
+            tft.setTextSize(1); tft.setTextColor(!ov_spraak ? C_TEXT_DARK : C_TEXT_DIM);
+            tft.setCursor(OV_IX + (sbw - 18) / 2, cy + (32 - 8) / 2); tft.print("NEE");
+            tft.fillRoundRect(OV_IX + sbw + 6, cy, sbw, 32, 4, ov_spraak ? C_AMBER : C_SURFACE2);
+            tft.setTextSize(1); tft.setTextColor(ov_spraak ? C_TEXT_DARK : C_TEXT_DIM);
+            tft.setCursor(OV_IX + sbw + 6 + (sbw - 12) / 2, cy + (32 - 8) / 2); tft.print("JA");
+            cy += 44;
+        }
 
         // Op huispaneel/vaarpaneel: knop op resp. het HAVEN-dashboard en het
         // vaardashboard. Gelijknamige kanalen (exact, zie io_naam_gelijk())
@@ -977,6 +999,16 @@ void screen_io_cfg_run(int x, int y, bool aanraking) {
                 return;
             }
             cy += 44 + 18;
+            // Via spraak (zelfde opbouw als in iocfg_overlay_teken)
+            if (ov_toont_spraak()) {
+                if (y >= cy && y < cy + 32) {
+                    int sbw = (OV_IW - 6) / 2;
+                    if (x >= OV_IX && x < OV_IX + sbw)                     { ov_spraak = false; iocfg_overlay_teken(); }
+                    else if (x >= OV_IX + sbw + 6 && x < OV_IX + 2 * sbw + 6) { ov_spraak = true;  iocfg_overlay_teken(); }
+                    return;
+                }
+                cy += 44 + 18;
+            }
             // Op huispaneel knoppen
             if (y >= cy && y < cy + 32) {
                 int hbw = (OV_IW - 6) / 2;
@@ -1057,6 +1089,8 @@ void screen_io_cfg_run(int x, int y, bool aanraking) {
                     iocfg_overlay_teken();
                     return;   // overlay blijft open zodat de foutmelding zichtbaar is
                 }
+                if (ov_toont_spraak() && ov_spraak != smarthome_uitgang_mag(io_namen[iocfg_kanaal]))
+                    smarthome_uitgang_zet(io_namen[iocfg_kanaal], ov_spraak);
                 huispaneel_opslaan();
                 paneel_opslaan();
                 hw_io_cfg_opslaan();
@@ -1113,6 +1147,7 @@ void screen_io_cfg_run(int x, int y, bool aanraking) {
             ov_min_niveau  = io_min_niveau[kanaal];
             ov_huispaneel  = io_huispaneel && io_huispaneel[kanaal];
             ov_vaarpaneel  = io_vaarpaneel && io_vaarpaneel[kanaal];
+            ov_spraak      = smarthome_uitgang_mag(io_namen[kanaal]);
             ov_paneel_fout[0] = '\0';
             iocfg_overlay = true;
             iocfg_ov_scroll_y = 0;

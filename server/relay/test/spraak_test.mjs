@@ -28,7 +28,7 @@ function maakBoot(id) {
   const ws = []; let b;
   const state = { setWebSocketAutoResponse() {}, getWebSockets: (t) => ws.filter(w => w.tags.includes(t)), getTags: (w) => w.tags, acceptWebSocket(w, t) { w.tags = t; ws.push(w); }, storage: { async get() {}, async put() {} } };
   b = new Boot(state, env);
-  b._voegApparaatToe = (antwoordt = true) => { const w = { tags: ['apparaat'], deserializeAttachment: () => ({ boot: id }), send(m) { if (!antwoordt || m[0] !== 's') return; const [n, c] = m.slice(1).split('|'); setTimeout(() => b.webSocketMessage(w, 's' + n + '|' + (firmwareSmarthomeAan ? 200 : 403) + '|' + (firmwareSmarthomeAan ? 'ok ' + c : 'Smarthome staat uit op de boordcomputer.')), 20); } }; ws.push(w); };
+  b._voegApparaatToe = (antwoordt = true) => { const w = { tags: ['apparaat'], deserializeAttachment: () => ({ boot: id }), send(m) { if (!antwoordt || m[0] !== 's') return; const i = m.indexOf('|'), n = m.slice(1, i), c = m.slice(i + 1); setTimeout(() => b.webSocketMessage(w, 's' + n + '|' + (firmwareSmarthomeAan ? 200 : 403) + '|' + (firmwareSmarthomeAan ? 'ok ' + c : 'Smarthome staat uit op de boordcomputer.')), 20); } }; ws.push(w); };
   return b;
 }
 const BOOT = 'a'.repeat(32), EIG = token('u1', 'eig@x'), GAST = token('u2', 'gast@x');
@@ -46,7 +46,12 @@ let [s, t] = await vraag('/spraakinstelling?boot=' + BOOT, { headers: { Authoriz
 env.BOOT.get(BOOT)._voegApparaatToe();
 [s, t] = await vraag('/spraak?c=licht-wit', { headers: { Authorization: 'Bearer ' + k1 } }); ver('licht wit', s === 200 && t === 'ok licht-wit', s + t);
 [s, t] = await vraag('/spraak?c=tv-aan&k=' + k1); ver('tv aan via k=', s === 200 && t === 'ok tv-aan', s + t);
-[s, t] = await vraag('/spraak?c=motor-aan', { headers: { Authorization: 'Bearer ' + k1 } }); ver('motor geweigerd', s === 400, s + t);
+[s, t] = await vraag('/spraak?zin=' + encodeURIComponent('lampen salon rood'), { headers: { Authorization: 'Bearer ' + k1 } }); ver('zin via GET', s === 200 && t === 'ok lampen salon rood', s + t);
+[s, t] = await vraag('/spraak', { method: 'POST', headers: { Authorization: 'Bearer ' + k1, 'Content-Type': 'application/json' }, body: JSON.stringify({ zin: 'Lampen vóóronder aan' }) }); ver('zin via POST JSON (met accent)', s === 200 && t === 'ok Lampen vóóronder aan', s + t);
+[s, t] = await vraag('/spraak', { method: 'POST', headers: { Authorization: 'Bearer ' + k1, 'Content-Type': 'text/plain' }, body: 'usb uit' }); ver('zin als platte tekst', s === 200 && t === 'ok usb uit', s + t);
+[s, t] = await vraag('/spraak?zin=' + encodeURIComponent('tv|aan\n x'), { headers: { Authorization: 'Bearer ' + k1 } }); ver('| en regeleinde weg', s === 200 && t === 'ok tv aan x', s + t);
+[s, t] = await vraag('/spraak?zin=' + 'a'.repeat(300), { headers: { Authorization: 'Bearer ' + k1 } }); ver('max 120 tekens', s === 200 && t === ('ok ' + 'a'.repeat(120)).slice(0, 120), s + t.length);   // antwoord zelf ook max 120
+[s, t] = await vraag('/spraak?zin=%20', { headers: { Authorization: 'Bearer ' + k1 } }); ver('lege zin', s === 400, s + t);
 [s, t] = await vraag('/spraak?c=licht-wit', { headers: { Authorization: 'Bearer bks_' + '0'.repeat(40) } }); ver('foute sleutel', s === 401, s + t);
 firmwareSmarthomeAan = false;
 [s, t] = await vraag('/spraak?c=licht-uit', { headers: { Authorization: 'Bearer ' + k1 } }); ver('firmware beslist', s === 403 && t.includes('boordcomputer'), s + t);

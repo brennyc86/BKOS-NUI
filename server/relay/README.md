@@ -23,6 +23,9 @@ Let op: Cloudflare blokkeert de standaard User-Agent van Python-urllib (fout 101
 ## Spraakbediening (smarthome fase 1) — uitrollen en terugdraaien
 Nieuw in deze versie: `/spraakinstelling` (app, alleen eigenaar) en `/spraak` (Siri), D1-tabel `spraak`,
 en in het Durable Object de `s`-frames naar de boordcomputer. Bestaande paden zijn niet veranderd.
+`/spraak` neemt een gesproken zin aan (`?zin=`, POST JSON `{"zin":..}` of platte tekst; `?c=` uit fase 1 ook),
+haalt `|` en stuurtekens weg, kort in tot 120 tekens en geeft hem door. De relay begrijpt de zin niet zelf:
+de boordcomputer ontleedt hem (`BKOS_NUI/smarthome_zin.h`) en beslist wat mag.
 
 Uitrollen:
 1. Tabel aanmaken (eenmalig, `CREATE ... IF NOT EXISTS` kan geen kwaad):
@@ -45,5 +48,6 @@ Terugdraaien:
 - Alleen even uit voor één boot: de eigenaar zet spraakbediening uit in de app; op de boot CONFIG → TOEGANG → SMARTHOME uit.
 
 Lokaal getest (zonder Cloudflare) met een nagebootste D1 (node:sqlite), Durable Object en Google-token:
-eigenaar/gast, sleutel maken/vervangen/intrekken, uitzetknop, onbekende opdracht, boot offline (503),
+eigenaar/gast, sleutel maken/vervangen/intrekken, uitzetknop, zin via GET/POST JSON/tekst, lege zin, opschonen, boot offline (503),
 boordcomputer weigert (403), oude firmware zonder antwoord (504 na 8 s), max 20 per minuut (429).
+De zinsontleding zelf: `g++ -std=c++11 -I BKOS_NUI tools/test_smarthome_zin.cpp -o /tmp/shz_test && /tmp/shz_test`.

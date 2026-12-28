@@ -1,0 +1,44 @@
+// Pc-test van de zinsontleding voor spraakbediening (geen Arduino nodig):
+//   g++ -std=c++11 -I BKOS_NUI tools/test_smarthome_zin.cpp -o /tmp/shz_test && /tmp/shz_test
+#include <stdio.h>
+#include "smarthome_zin.h"
+static int fout = 0, ok = 0;
+static void t(const char* zin, int actie, int licht, int alles, int modus, const char* rest) {
+    ShZin z; shz_ontleed(zin, &z);
+    bool goed = z.actie == actie && z.licht == (bool)licht && z.alles == (bool)alles && z.modus == modus && !strcmp(z.rest, rest);
+    if (goed) ok++; else { fout++; printf("FOUT '%s': actie %d licht %d alles %d modus %d rest '%s'\n", zin, z.actie, z.licht, z.alles, z.modus, z.rest); }
+}
+static void g(const char* a, const char* b, bool verwacht) {
+    if (shz_naam_gelijk(a, b) == verwacht) ok++; else { fout++; printf("FOUT gelijk '%s' '%s'\n", a, b); }
+}
+int main() {
+    t("Lampen salon rood", SHZ_ROOD, 1, 0, -1, "salon");
+    t("lampen vooronder aan", SHZ_AAN, 1, 0, -1, "vooronder");
+    t("Zet alle verlichting uit.", SHZ_UIT, 1, 1, -1, "");
+    t("licht wit", SHZ_WIT, 1, 0, -1, "");
+    t("licht-rood", SHZ_ROOD, 1, 0, -1, "");
+    t("Hé Siri, doe het licht in de salon aan", SHZ_AAN, 1, 0, -1, "salon");
+    t("rood licht aan in de kajuit", SHZ_ROOD, 1, 0, -1, "kajuit");
+    t("vaarmodus zeilen", SHZ_GEEN, 0, 0, 1, "zeilen");
+    t("Haven", SHZ_GEEN, 0, 0, 0, "haven");
+    t("we gaan op de motor varen", SHZ_GEEN, 0, 0, 2, "motor");
+    t("vaarmodus automatisch", SHZ_GEEN, 0, 0, 4, "automatisch");
+    t("motor aan", SHZ_AAN, 0, 0, 2, "motor");
+    t("tv aan", SHZ_AAN, 0, 0, -1, "tv");
+    t("tv-uit", SHZ_UIT, 0, 0, -1, "tv");
+    t("USB uitzetten", SHZ_UIT, 0, 0, -1, "usb");
+    t("230 volt aan", SHZ_AAN, 0, 0, -1, "230 v");
+    t("omvormer uit", SHZ_UIT, 0, 0, -1, "omvormer");
+    t("dek licht aan", SHZ_AAN, 1, 0, -1, "dek");
+    t("", SHZ_GEEN, 0, 0, -1, "");
+    g("230 v", "**230", true);  g("omvormer", "**230", true); g("230", "230V", true);
+    g("tv", "**tv", true);      g("televisie", "**TV", true);  g("dek", "**E_dek", true);
+    g("deklicht", "**E_dek", true); g("salon", "Salon", true); g("voor onder", "vooronder", true);
+    g("tv", "**tv2", false);    g("", "**tv", false);          g("usb", "**USB", true);
+    char b[64];
+    shz_json_veld("{\"zin\":\"lampen \\\"salon\\\" r\\u00f3od\",\"k\":\"x\"}", "zin", b, sizeof(b));
+    if (!strcmp(b, "lampen \"salon\" r\xc3\xb3od")) ok++; else { fout++; printf("FOUT json '%s'\n", b); }
+    t(b, SHZ_ROOD, 1, 0, -1, "salon");        // "róod": accent weg, telt als rood
+    printf("geslaagd %d mislukt %d\n", ok, fout);
+    return fout ? 1 : 0;
+}

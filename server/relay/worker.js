@@ -9,13 +9,14 @@
 //                 GET  /spraakinstelling?boot=<id>            → {aan, sleutel (bool), gemaakt, gebruikt}
 //                 POST /spraakinstelling {boot, aan?, nieuw?, intrekken?}   (alleen eigenaar; nieuw → sleutel één keer)
 // Spraak (Siri/Google, fase 1 smarthome):
-//                 GET|POST /spraak?c=<opdracht>   (Authorization: Bearer <spraaksleutel>, of &k=<sleutel>)
-//                 opdracht: licht-wit | licht-rood | licht-uit | tv-aan | tv-uit  → text/plain om uit te spreken
+//                 GET|POST /spraak?zin=<gesproken zin>   (Authorization: Bearer <spraaksleutel>, of &k=<sleutel>)
+//                 of POST JSON {"zin": "..."} / platte tekst; c= (fase 1) werkt ook. → text/plain om uit te spreken.
+//                 De relay begrijpt de zin niet zelf: de boordcomputer ontleedt hem en beslist (smarthome_zin.h).
 //
 // Tekstframes boordcomputer ↔ relay (plat, zodat de S3 geen JSON-in-JSON hoeft te maken):
 //   relay → boot:  o<c>|<niveau>|<naam>   nieuwe app-klant c        d<c>  klant weg
 //                  m<c>|<bericht>          bericht van klant c       k<code>|<seconden>|<leden>  koppelcode
-//                  s<n>|<opdracht>         spraakopdracht n
+//                  s<n>|<zin>              spraakopdracht n (gesproken zin, max 120 tekens, zonder |)
 //   boot → relay:  m<c>|<bericht>          aan klant c (0 = iedereen)   k  vraag koppelcode   ping → pong
 //                  s<n>|<code>|<tekst>     antwoord op spraakopdracht n (de boordcomputer beslist zelf)
 // App ↔ relay: precies de berichten van de lokale webapp, plus {"t":"relay","status":"online|offline"}.
@@ -23,7 +24,7 @@
 const FIREBASE_PROJECT = 'brennycc86-apps';
 const CODE_TEKENS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // geen 0/O/1/I
 const CODE_MS = 10 * 60 * 1000;
-const SPRAAK_OPDRACHTEN = ['licht-wit', 'licht-rood', 'licht-uit', 'tv-aan', 'tv-uit'];   // vaste lijst, verder niets
+const SPRAAK_MAX_TEKENS = 120;     // langer dan een gesproken opdracht hoeft niet
 const SPRAAK_WACHT_MS = 8000;      // zo lang wachten op het antwoord van de boordcomputer
 const SPRAAK_PER_MIN = 20;         // max opdrachten per boot per minuut
 
@@ -229,11 +230,19 @@ export default {
       const rij = await env.DB.prepare('SELECT boot, aan FROM spraak WHERE sleutel_hash = ?').bind(await sha256(k)).first();
       if (!rij) { await logFout(env, pad, 'sleutel onbekend'); return tekst('Sleutel klopt niet.', 401); }
       if (!rij.aan) return tekst('Spraakbediening staat uit in BKOS Online connect.', 403);
-      const c = String(url.searchParams.get('c') || '').toLowerCase();
-      if (!SPRAAK_OPDRACHTEN.includes(c)) return tekst('Onbekende opdracht.', 400);
+      let zin = url.searchParams.get('zin') || url.searchParams.get('c') || '';
+      if (!zin && req.method === 'POST') {   // Opdrachten-app: JSON {"zin": ...}, formulier of platte tekst
+        const ct = req.headers.get('content-type') || '', body = await req.text().catch(() => '');
+        if (ct.includes('json')) { try { zin = String(JSON.parse(body).zin || ''); } catch {} }
+        else if (ct.includes('form')) zin = new URLSearchParams(body).get('zin') || '';
+        else zin = body;
+      }
+      zin = String(zin).replace(/[|\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, SPRAAK_MAX_TEKENS);
+      if (!zin) return tekst('Ik hoorde geen opdracht.', 400);
+      const c = zin;
       await env.DB.prepare('UPDATE spraak SET gebruikt = ? WHERE boot = ?').bind(Date.now(), rij.boot).run();
       const stub = env.BOOT.get(env.BOOT.idFromName(rij.boot));
-      const h = new Headers(); h.set('x-rol', 'spraak'); h.set('x-boot', rij.boot); h.set('x-opdracht', c);
+      const h = new Headers(); h.set('x-rol', 'spraak'); h.set('x-boot', rij.boot); h.set('x-opdracht', encodeURIComponent(c));   // headers alleen ASCII
       return stub.fetch(new Request(req.url, { headers: h }));
     }
     if (pad === '/') return json({ ok: true, dienst: 'bkos-relay' });
@@ -253,7 +262,7 @@ export class Boot {
 
   async fetch(req) {
     const rol = req.headers.get('x-rol'), boot = req.headers.get('x-boot');
-    if (rol === 'spraak') return this.spraak(req.headers.get('x-opdracht') || '');
+    if (rol === 'spraak') return this.spraak(decodeURIComponent(req.headers.get('x-opdracht') || ''));
     const [klant, server] = Object.values(new WebSocketPair());
     if (rol === 'apparaat') {
       for (const oud of this.state.getWebSockets('apparaat')) { try { oud.close(4000, 'vervangen'); } catch {} }

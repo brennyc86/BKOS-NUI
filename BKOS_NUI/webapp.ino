@@ -28,6 +28,7 @@
 #include "wifi.h"           // wifi_mac_voor_ip()
 #include "slaap.h"          // crash-spoor (bkos_spoor) + /status
 #include "fout_log.h"      // fout_log_token_zet/_aanwezig — token plakken via webapp
+#include "smarthome_zin.h" // shz_json_veld
 #include "smarthome.h"     // /smarthome: Siri-opdrachten aan boord (CONFIG → TOEGANG → SMARTHOME)
 #include <WebServer.h>
 #include "esp_heap_caps.h"   // heap_caps_get_free_size() — diagnose intern RAM
@@ -338,15 +339,24 @@ void webapp_setup() {
         _http.send(200, "text/plain; charset=utf-8", s);
     });
 
-    // Spraakbediening aan boord (Siri "URL-inhoud ophalen"): /smarthome?c=licht-wit&k=<sleutel>.
-    // Alleen de vaste lijst uit smarthome.ino; uit zolang CONFIG → TOEGANG → SMARTHOME uit staat.
+    // Spraakbediening aan boord (Siri "URL-inhoud ophalen"): /smarthome?zin=lampen%20salon%20rood&k=<sleutel>,
+    // of POST met JSON {"zin":"…","k":"…"}. c= (fase 1) mag ook. Uit zolang CONFIG → TOEGANG → SMARTHOME uit staat.
     _http.on("/smarthome", HTTP_ANY, []() {
         bkos_spoor("http:/smarthome");
-        char t[64];
+        char zin[121], k[40], t[128];
+        String a = _http.hasArg("zin") ? _http.arg("zin") : _http.arg("c");
+        strncpy(zin, a.c_str(), sizeof(zin)); zin[sizeof(zin) - 1] = 0;
+        a = _http.arg("k");
+        strncpy(k, a.c_str(), sizeof(k)); k[sizeof(k) - 1] = 0;
+        if (_http.hasArg("plain")) {   // JSON-body
+            a = _http.arg("plain");
+            if (!zin[0]) shz_json_veld(a.c_str(), "zin", zin, sizeof(zin));
+            if (!k[0])   shz_json_veld(a.c_str(), "k", k, sizeof(k));
+        }
         int code = 403;
         if (!smarthome_is_aan()) snprintf(t, sizeof(t), "Smarthome staat uit op de boordcomputer.");
-        else if (!smarthome_sleutel_ok(_http.arg("k").c_str())) snprintf(t, sizeof(t), "Sleutel klopt niet.");
-        else code = smarthome_opdracht(_http.arg("c").c_str(), "lokaal", t, sizeof(t));
+        else if (!smarthome_sleutel_ok(k)) snprintf(t, sizeof(t), "Sleutel klopt niet.");
+        else code = smarthome_opdracht(zin, "lokaal", t, sizeof(t));
         _http.send(code, "text/plain; charset=utf-8", t);
     });
 

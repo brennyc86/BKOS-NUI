@@ -130,6 +130,7 @@ static void _hn_knoppen_teken() {
         tft.setCursor(x3 + w3 - 22, HN_R1_Y + 11); tft.print(">");
         const char* ln = huisnaam_fnt < 0 ? "ZOALS OVERAL" : lettertype_naam(huisnaam_fnt);
         int maxc = (w3 - 60) / 12; char b[24]; strncpy(b, ln, sizeof(b) - 1); b[sizeof(b) - 1] = 0;
+        if (maxc < 0) maxc = 0;   // smal scherm (240 px): w3 wordt negatief, anders schrijven vóór b[]
         if ((int)strlen(b) > maxc) b[maxc] = 0;
         if (huisnaam_fnt >= 0) lettertype_forceer = huisnaam_fnt;
         tft.setTextColor(C_CYAN);

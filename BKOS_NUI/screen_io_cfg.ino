@@ -292,11 +292,11 @@ static void iocfg_overlay_teken() {
         }
         cy += 44;
 
-        // Via spraak (Siri/smarthome): kritieke namen staan standaard op NEE (smarthome_uitgang_kritiek).
+        // Via spraak (Siri/smarthome): standaard JA; ingangen en door BKOS gestuurde uitgangen tonen deze rij niet.
         if (ov_toont_spraak()) {
             tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
             tft.setCursor(OV_IX, cy + 4);
-            tft.print(smarthome_uitgang_kritiek(io_namen[iocfg_kanaal]) ? "VIA SPRAAK (standaard NEE, kritiek):" : "VIA SPRAAK (smarthome):");
+            tft.print("VIA SPRAAK (smarthome):");
             cy += 18;
             int sbw = (OV_IW - 6) / 2;
             tft.fillRoundRect(OV_IX,           cy, sbw, 32, 4, !ov_spraak ? C_AMBER : C_SURFACE2);

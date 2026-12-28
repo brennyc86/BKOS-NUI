@@ -81,9 +81,11 @@ bool smarthome_sleutel_ok(const char* k) {
 
 // ─── Welke uitgangen mogen via spraak ────────────────────────────────────────
 // Systeemuitgangen (vaarmodus-relais, navigatie- en binnenverlichting) stuurt de boordcomputer zelf; die
-// nooit los. Kritieke namen (motor, bilge/lenspomp, gas, anker, …) staan standaard UIT en kunnen per uitgang
-// aangezet worden (IO CONFIG → VIA SPRAAK). Afwijkingen van de standaard staan per naam in "lst".
-static String _sh_lst;   // ";naam=1;naam=0;" (namen in shz_sleutel-vorm zonder synoniemen)
+// nooit los (ingangen sowieso nooit). Elke andere uitgang mag standaard; per uitgang uit te zetten in
+// IO CONFIG → VIA SPRAAK. De uitgangen die NEE staan, staan per naam in "lst" (";naam=0;").
+// (Tot 0.2.261228 was er ook een lijst "kritieke" namen die standaard NEE stond; die is weg. Een oude
+// ";naam=1;" uit die tijd telt gewoon als JA.)
+static String _sh_lst;   // ";naam=0;" (namen zonder **, klein, zonder spaties)
 static bool   _sh_lst_geladen = false;
 
 static void _sh_naam_vorm(const char* naam, char* uit, size_t n) {   // zonder ** en E_, klein, zonder spaties
@@ -103,15 +105,6 @@ bool smarthome_uitgang_systeem(const char* naam) {
     return false;
 }
 
-bool smarthome_uitgang_kritiek(const char* naam) {
-    char v[24]; _sh_naam_vorm(naam, v, sizeof(v));
-    static const char* const KR[] = { "motor", "dynamo", "bilge", "lens", "pomp", "start", "gas", "brand",
-        "anker", "lier", "schroef", "stuur", "pilot", "navi", "accu", "hoofd", "alarm", "marif", "vhf", "ais",
-        "radar", "wal", 0 };
-    for (const char* const* k = KR; *k; k++) if (strstr(v, *k)) return true;
-    return false;
-}
-
 static void _sh_lst_laad() {
     if (_sh_lst_geladen) return;
     _sh_lst_geladen = true;
@@ -125,8 +118,8 @@ bool smarthome_uitgang_mag(const char* naam) {
     if (!v[0]) return false;
     String k = String(";") + v + "=";
     int i = _sh_lst.indexOf(k);
-    if (i >= 0) return _sh_lst.charAt(i + k.length()) == '1';
-    return !smarthome_uitgang_kritiek(naam);
+    if (i >= 0) return _sh_lst.charAt(i + k.length()) != '0';
+    return true;
 }
 
 void smarthome_uitgang_zet(const char* naam, bool mag) {
@@ -138,9 +131,9 @@ void smarthome_uitgang_zet(const char* naam, bool mag) {
     int i = _sh_lst.indexOf(k);
     if (i >= 0) _sh_lst.remove(i, k.length() + 1);            // ";naam=x" weg (de ; erna blijft staan)
     if (_sh_lst == ";") _sh_lst = "";
-    if (mag == smarthome_uitgang_kritiek(naam)) {               // alleen afwijkingen van de standaard bewaren
+    if (!mag) {                                                // alleen de uitgangen die NEE staan bewaren
         if (!_sh_lst.length()) _sh_lst = ";";
-        _sh_lst += String(v) + "=" + (mag ? "1;" : "0;");
+        _sh_lst += String(v) + "=0;";
     }
     if (_sh_lst.length() > 900) return;                         // NVS-waarde begrensd houden
     Preferences p; p.begin("bkos_sh", false); p.putString("lst", _sh_lst); p.end();
@@ -261,7 +254,8 @@ int smarthome_opdracht(const char* c, const char* bron, char* uit, size_t n) {
         for (int k = 0; k < nk; k++) {   // wel bekend, maar een ingang of door BKOS zelf gestuurd
             if (!shz_naam_gelijk(z.rest, io_namen[k])) continue;
             char l2[IO_NAAM_LEN + 2]; _sh_label(io_namen[k], l2, sizeof(l2));
-            snprintf(uit, n, "%s kan niet via spraak.", l2);
+            if (io_richting[k] == IO_RICHTING_IN) snprintf(uit, n, "%s is een ingang. Die kan ik alleen aflezen, niet schakelen.", l2);
+            else snprintf(uit, n, "%s regelt de boordcomputer zelf. Zeg bijvoorbeeld: lampen aan, of vaarmodus haven.", l2);
             return 403;
         }
         snprintf(uit, n, z.licht ? "Ik ken geen lampen %s." : "Ik ken geen %s op deze boot.", z.rest);
@@ -272,9 +266,9 @@ int smarthome_opdracht(const char* c, const char* bron, char* uit, size_t n) {
     // Schakelen gaat op naam-begin (zoals de paneelknoppen): elke uitgang die meeschakelt moet mogen.
     for (int k = 0; k < nk; k++) {
         if (io_richting[k] == IO_RICHTING_IN || !io_naam_match(k, naam)) continue;
-        if (!smarthome_uitgang_mag(io_namen[k])) {
+        if (!smarthome_uitgang_mag(io_namen[k])) {   // ook een systeemuitgang die toevallig meeschakelt: nooit
             char l2[IO_NAAM_LEN + 2]; _sh_label(io_namen[k], l2, sizeof(l2));
-            snprintf(uit, n, "%s mag niet via spraak. Dat kun je aanzetten bij de uitgang in IO CONFIG.", l2);
+            snprintf(uit, n, "%s staat uit voor spraak. Dat kun je aanzetten bij de uitgang in IO CONFIG (VIA SPRAAK).", l2);
             logboek_log("smarthome: geweigerd %s (%s)", io_namen[k], bron);
             return 403;
         }
@@ -298,7 +292,6 @@ const char* smarthome_sleutel() { return ""; }
 bool smarthome_sleutel_ok(const char*) { return false; }
 int smarthome_opdracht(const char*, const char*, char* uit, size_t n) { snprintf(uit, n, "Niet beschikbaar."); return 403; }
 bool smarthome_uitgang_systeem(const char*) { return true; }
-bool smarthome_uitgang_kritiek(const char*) { return true; }
 bool smarthome_uitgang_mag(const char*) { return false; }
 void smarthome_uitgang_zet(const char*, bool) {}
 #endif

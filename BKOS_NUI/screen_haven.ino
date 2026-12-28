@@ -734,7 +734,7 @@ void haven_terug_knop_teken(int y0) {
 // Zelfde indeling in de webapp (webapp_scherm.js, schermHavenStaand).
 #define HVS_X0  6
 #define HVS_W   (TFT_W - UI_SB_W - 12)
-struct _HvsLay { int grid_top, lamp_w, apps_lbl_y, app_grid_top, app_sq, hoogte; };
+// struct _HvsLay staat in screen_haven.h (prototype-hoisting: anders onbekend in de gegenereerde prototypes)
 static void _hvs_layout(int y0, _HvsLay& L) {
     L.grid_top = HV_VERLICHT_GRID_TOP(y0, HVS_W);
     L.lamp_w   = (HVS_W - HV_GAP) / 2;

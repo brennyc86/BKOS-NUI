@@ -15,7 +15,10 @@ static int meteo_detail_dag = -1;  // -1=overzicht, 0-6=detailweergave dag
 
 // RWS getij data cache
 #define GETIJ_SCHERM_MAX 500
-static GetijExtreme rws_ext[GETIJ_SCHERM_MAX];
+// Op de heap (pas bij het eerste gebruik): 2x 8 KB vast in het interne geheugen paste niet meer op de classic ESP32.
+static GetijExtreme* rws_ext = nullptr;
+// Macro i.p.v. functie: een vrije functie met GetijExtreme in de signatuur breekt de prototypegenerator.
+#define _getij_buf(pp) (*(pp) ? *(pp) : (*(pp) = (GetijExtreme*)PLATFORM_MALLOC(sizeof(GetijExtreme) * GETIJ_SCHERM_MAX)))
 static int          rws_ext_cnt   = 0;
 static int          rws_geladen_idx = -1;
 
@@ -602,7 +605,7 @@ static void _getij_hdr_teken() {
 // ─── GETIJ: now-balk + tabel hertekenen (geen full-panel clear nodig) ────
 static void _getij_tabel_teken() {
     if (rws_geladen_idx != getijdata_station_idx) {
-        getijdata_get(getijdata_station_idx, rws_ext, GETIJ_SCHERM_MAX, &rws_ext_cnt);
+        { if (_getij_buf(&rws_ext)) getijdata_get(getijdata_station_idx, rws_ext, GETIJ_SCHERM_MAX, &rws_ext_cnt); else rws_ext_cnt = 0; }
         rws_geladen_idx = getijdata_station_idx;
     }
     bool heeft_data = (rws_ext_cnt > 0);
@@ -815,7 +818,7 @@ static void meteo_getij_teken() {
     tft.fillRect(0, PANEL_Y, TFT_W, PANEL_H, C_BG);
 
     if (rws_geladen_idx != getijdata_station_idx) {
-        getijdata_get(getijdata_station_idx, rws_ext, GETIJ_SCHERM_MAX, &rws_ext_cnt);
+        { if (_getij_buf(&rws_ext)) getijdata_get(getijdata_station_idx, rws_ext, GETIJ_SCHERM_MAX, &rws_ext_cnt); else rws_ext_cnt = 0; }
         rws_geladen_idx = getijdata_station_idx;
     }
 
@@ -966,7 +969,7 @@ static int    str_scroll     = 0;
 static int    str_dag        = 0;      // dag-offset (0=vandaag)
 static int    str_uur_detail = -1;     // -1=uuroverzicht, anders detail-uur
 
-static GetijExtreme str_rex[GETIJ_SCHERM_MAX];
+static GetijExtreme* str_rex = nullptr;   // heap, zie _getij_buf
 static int    str_rcnt       = 0;
 static int    str_rstation   = -1;
 static time_t str_hw[176];
@@ -1206,7 +1209,8 @@ static void _str_laad_ref() {
         if (getijdata_beschikbaar(prio[i])) { keuze = prio[i]; break; }
     if (keuze < 0) { str_rcnt = 0; str_hwn = 0; str_rstation = -1; return; }
     if (keuze == str_rstation && str_hwn > 0) return;
-    getijdata_get(keuze, str_rex, GETIJ_SCHERM_MAX, &str_rcnt);
+    if (_getij_buf(&str_rex)) getijdata_get(keuze, str_rex, GETIJ_SCHERM_MAX, &str_rcnt);
+    else str_rcnt = 0;
     str_rstation = keuze;
     str_hwn = 0;
     for (int i = 0; i < str_rcnt && str_hwn < 176; i++)
@@ -1721,7 +1725,7 @@ void screen_meteo_teken() {
         getij_raw_modus = false;
         // Laad data eerst zodat scroll-positie correct berekend kan worden
         if (getijdata_beschikbaar(getijdata_station_idx) && rws_geladen_idx != getijdata_station_idx) {
-            getijdata_get(getijdata_station_idx, rws_ext, GETIJ_SCHERM_MAX, &rws_ext_cnt);
+            { if (_getij_buf(&rws_ext)) getijdata_get(getijdata_station_idx, rws_ext, GETIJ_SCHERM_MAX, &rws_ext_cnt); else rws_ext_cnt = 0; }
             rws_geladen_idx = getijdata_station_idx;
         }
         getij_scroll = _getij_scroll_voor_nu();
@@ -1754,7 +1758,7 @@ void screen_meteo_run(int x, int y, bool aanraking) {
         rws_geladen_idx = -1;
         rws_ext_cnt = 0;
         if (!getij_raw_modus) {
-            getijdata_get(getijdata_station_idx, rws_ext, GETIJ_SCHERM_MAX, &rws_ext_cnt);
+            { if (_getij_buf(&rws_ext)) getijdata_get(getijdata_station_idx, rws_ext, GETIJ_SCHERM_MAX, &rws_ext_cnt); else rws_ext_cnt = 0; }
             rws_geladen_idx = getijdata_station_idx;
             getij_scroll = _getij_scroll_voor_nu();
         }

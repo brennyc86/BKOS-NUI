@@ -8,8 +8,17 @@
 #include "webapp.h"
 #include "bkos_client.h"   // bkos_boten_aantal() — bootkeuze
 #include "bkos_net.h"      // net_modus, net_eigen_naam, NET_NAAM_LEN — bootkeuze
-#include "webapp_html.h"
-#include "webapp_haven_html.h"
+// Pagina's gzip-gecomprimeerd (tools/genereer_webapp_gz.py, de CI draait dat vóór het compileren): ±150 KB
+// minder flash. Zonder de _gz.h (oude checkout) de platte versie.
+#if __has_include("webapp_html_gz.h") && __has_include("webapp_haven_html_gz.h")
+  #include "webapp_html_gz.h"
+  #include "webapp_haven_html_gz.h"
+  #define WEBAPP_GZIP 1
+#else
+  #include "webapp_html.h"
+  #include "webapp_haven_html.h"
+  #define WEBAPP_GZIP 0
+#endif
 #include "webapp_scherm_js.h"   // BKOS-weergave: renderer van het boordcomputerscherm (gegenereerd)
 #include "lettertype.h"   // BK_LETTERTYPEN: /bkos_font.bin stuurt deze data aan de webapp
 #include "haven_achtergrond.h"
@@ -232,7 +241,12 @@ void webapp_setup() {
     if (_http_handlers_klaar) { _http.begin(); _http_gestart = true; return; }
     _http.on("/", HTTP_GET, []() {
         bkos_spoor("http:/");
+#if WEBAPP_GZIP
+        _http.sendHeader("Content-Encoding", "gzip");
+        _http.send_P(200, "text/html; charset=utf-8", (PGM_P)WEBAPP_HTML_GZ, WEBAPP_HTML_GZ_LEN);
+#else
         _http.send_P(200, "text/html; charset=utf-8", WEBAPP_HTML);
+#endif
     });
     // Ingebakken HAVEN-voorbeeldfoto's (voor de BKOS-weergave: de webapp tekent de foto zelf op haar canvas)
     _http.on("/haven/ingebakken", HTTP_GET, []() {
@@ -542,7 +556,12 @@ void webapp_setup() {
     // ─── HAVEN-fotobeheer ───────────────────────────────────────────────────
     _http.on("/fotos", HTTP_GET, []() {
         bkos_spoor("http:/fotos");
+#if WEBAPP_GZIP
+        _http.sendHeader("Content-Encoding", "gzip");
+        _http.send_P(200, "text/html; charset=utf-8", (PGM_P)WEBAPP_HAVEN_HTML_GZ, WEBAPP_HAVEN_HTML_GZ_LEN);
+#else
         _http.send_P(200, "text/html; charset=utf-8", WEBAPP_HAVEN_HTML);
+#endif
     });
 
     _http.on("/fotos/info", HTTP_GET, []() {

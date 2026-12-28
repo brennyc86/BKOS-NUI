@@ -4441,6 +4441,7 @@ var _lkNr = 0, _lkT = null, _lkLang = false;
 function lampKleurKies(nr, naam){
   if (needAuth()) return;
   var l = null; ((lampData && lampData.items) || []).forEach(function(x){ if (x.nr === nr) l = x; });
+  if (l && l.rood == null) { volToast('Kleur per lampgroep kan vanaf firmware 0.2.261228.1. Werk de boordcomputer bij.'); return; }
   _lkNr = nr;
   document.getElementById('lkKop').textContent = naam || (l && l.naam) || ('Lamp ' + nr);
   var rood = l ? !!l.rood : !!(lampData && lampData.kleur);

@@ -83,6 +83,9 @@ jobs:
             printf '#define FOUTLOG_INGEST_KEY "%s"\n#define FOUTLOG_INGEST_URL "https://bkos-meldingen.brennycc86.workers.dev/ingest"\n' "$FOUTLOG_INGEST_KEY" >> BKOS_NUI/fout_token_default.h
           fi
 
+      - name: Webapp comprimeren (gzip-pagina's voor de firmware)
+        run: python3 tools/genereer_webapp_gz.py
+
       - name: Compile ESP32-S3 firmware
         run: |
           # Compilefouten ook als annotatie (leesbaar via de openbare check-runs-API, zonder login)
@@ -193,6 +196,9 @@ jobs:
           arduino-cli lib install "WebSockets"
           arduino-cli lib install "TJpg_Decoder"
 
+      - name: Webapp comprimeren (gzip-pagina's voor de firmware)
+        run: python3 tools/genereer_webapp_gz.py
+
       - name: Compile WROOM firmware
         run: |
           arduino-cli compile \
@@ -248,6 +254,9 @@ jobs:
           arduino-cli lib install "ArduinoJson"
           arduino-cli lib install "WebSockets"
           arduino-cli lib install "TJpg_Decoder"
+
+      - name: Webapp comprimeren (gzip-pagina's voor de firmware)
+        run: python3 tools/genereer_webapp_gz.py
 
       - name: Compile CYD28 firmware
         run: |
@@ -305,6 +314,9 @@ jobs:
           arduino-cli lib install "WebSockets"
           arduino-cli lib install "TJpg_Decoder"
 
+      - name: Webapp comprimeren (gzip-pagina's voor de firmware)
+        run: python3 tools/genereer_webapp_gz.py
+
       - name: Compile CYD40H firmware
         run: |
           arduino-cli compile \
@@ -361,6 +373,9 @@ jobs:
           arduino-cli lib install "WebSockets"
           arduino-cli lib install "TJpg_Decoder"
 
+      - name: Webapp comprimeren (gzip-pagina's voor de firmware)
+        run: python3 tools/genereer_webapp_gz.py
+
       - name: Compile CYD40V firmware
         run: |
           arduino-cli compile \
@@ -416,6 +431,9 @@ jobs:
           arduino-cli lib install "WebSockets"
           arduino-cli lib install "Preferences@2.2.2"
           arduino-cli lib install "TJpg_Decoder"
+
+      - name: Webapp comprimeren (gzip-pagina's voor de firmware)
+        run: python3 tools/genereer_webapp_gz.py
 
       - name: Compile Pico W firmware
         run: |

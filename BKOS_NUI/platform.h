@@ -209,6 +209,12 @@
 #else
   #define PLATFORM_FREE_HEAP() ((unsigned)ESP.getFreeHeap())
 #endif
+// Vrij INTERN geheugen (zonder PSRAM), O(1). Nooit heap_caps_get_largest_free_block (herstarts).
+#if PLATFORM_PICO
+  #define PLATFORM_FREE_INTERN() ((size_t)rp2040.getFreeHeap())
+#else
+  #define PLATFORM_FREE_INTERN() ((size_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL))
+#endif
 
 // ─── Herstart ─────────────────────────────────────────────────────────────────
 #if PLATFORM_PICO

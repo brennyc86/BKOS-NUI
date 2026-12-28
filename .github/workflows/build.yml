@@ -207,10 +207,23 @@ jobs:
         if: failure()
         run: |
           # Bij "dram0_0_seg overflowed": de grootste vaste variabelen in het interne geheugen (.data/.bss)
-          ELF=$(ls -t ~/.cache/arduino/sketches/*/BKOS_NUI.ino.elf 2>/dev/null | head -1)
-          [ -n "$ELF" ] || { echo "geen ELF"; exit 0; }
+          ELF=$(find / -name 'BKOS_NUI.ino.elf' -newer BKOS_NUI/ota.h 2>/dev/null | head -1)
+          [ -n "$ELF" ] || { echo "geen ELF"; find / -name 'BKOS_NUI.ino.*' 2>/dev/null | head; exit 0; }
           NM=$(ls ~/.arduino15/packages/esp32/tools/xtensa-esp32-elf-gcc/*/bin/xtensa-esp32-elf-nm | head -1)
-          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -45 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -40 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [rRtT] " | tail -40 | while IFS= read -r l; do echo "::notice::FLASH $l"; done
+          # per objectbestand (grof): grootte van .text/.rodata per .o in de map
+          MAP=$(dirname "$ELF")/BKOS_NUI.ino.map
+          [ -f "$MAP" ] && python3 - "$MAP" <<'PY'
+          import re,sys,collections
+          tot=collections.Counter()
+          cur=None
+          for l in open(sys.argv[1],errors='replace'):
+              m=re.match(r'^ \.(text|rodata|literal)\S*\s+0x[0-9a-f]+\s+0x([0-9a-f]+)\s+(\S+)',l)
+              if m:
+                  tot[m.group(3).split('/')[-1]]+=int(m.group(2),16)
+          for k,v in tot.most_common(35): print("::notice::OBJ %7d %s"%(v,k))
+          PY
 
       - name: Commit WROOM firmware
         if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
@@ -273,10 +286,23 @@ jobs:
         if: failure()
         run: |
           # Bij "dram0_0_seg overflowed": de grootste vaste variabelen in het interne geheugen (.data/.bss)
-          ELF=$(ls -t ~/.cache/arduino/sketches/*/BKOS_NUI.ino.elf 2>/dev/null | head -1)
-          [ -n "$ELF" ] || { echo "geen ELF"; exit 0; }
+          ELF=$(find / -name 'BKOS_NUI.ino.elf' -newer BKOS_NUI/ota.h 2>/dev/null | head -1)
+          [ -n "$ELF" ] || { echo "geen ELF"; find / -name 'BKOS_NUI.ino.*' 2>/dev/null | head; exit 0; }
           NM=$(ls ~/.arduino15/packages/esp32/tools/xtensa-esp32-elf-gcc/*/bin/xtensa-esp32-elf-nm | head -1)
-          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -45 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -40 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [rRtT] " | tail -40 | while IFS= read -r l; do echo "::notice::FLASH $l"; done
+          # per objectbestand (grof): grootte van .text/.rodata per .o in de map
+          MAP=$(dirname "$ELF")/BKOS_NUI.ino.map
+          [ -f "$MAP" ] && python3 - "$MAP" <<'PY'
+          import re,sys,collections
+          tot=collections.Counter()
+          cur=None
+          for l in open(sys.argv[1],errors='replace'):
+              m=re.match(r'^ \.(text|rodata|literal)\S*\s+0x[0-9a-f]+\s+0x([0-9a-f]+)\s+(\S+)',l)
+              if m:
+                  tot[m.group(3).split('/')[-1]]+=int(m.group(2),16)
+          for k,v in tot.most_common(35): print("::notice::OBJ %7d %s"%(v,k))
+          PY
 
       - name: Commit CYD28 firmware
         if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
@@ -339,10 +365,23 @@ jobs:
         if: failure()
         run: |
           # Bij "dram0_0_seg overflowed": de grootste vaste variabelen in het interne geheugen (.data/.bss)
-          ELF=$(ls -t ~/.cache/arduino/sketches/*/BKOS_NUI.ino.elf 2>/dev/null | head -1)
-          [ -n "$ELF" ] || { echo "geen ELF"; exit 0; }
+          ELF=$(find / -name 'BKOS_NUI.ino.elf' -newer BKOS_NUI/ota.h 2>/dev/null | head -1)
+          [ -n "$ELF" ] || { echo "geen ELF"; find / -name 'BKOS_NUI.ino.*' 2>/dev/null | head; exit 0; }
           NM=$(ls ~/.arduino15/packages/esp32/tools/xtensa-esp32-elf-gcc/*/bin/xtensa-esp32-elf-nm | head -1)
-          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -45 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -40 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [rRtT] " | tail -40 | while IFS= read -r l; do echo "::notice::FLASH $l"; done
+          # per objectbestand (grof): grootte van .text/.rodata per .o in de map
+          MAP=$(dirname "$ELF")/BKOS_NUI.ino.map
+          [ -f "$MAP" ] && python3 - "$MAP" <<'PY'
+          import re,sys,collections
+          tot=collections.Counter()
+          cur=None
+          for l in open(sys.argv[1],errors='replace'):
+              m=re.match(r'^ \.(text|rodata|literal)\S*\s+0x[0-9a-f]+\s+0x([0-9a-f]+)\s+(\S+)',l)
+              if m:
+                  tot[m.group(3).split('/')[-1]]+=int(m.group(2),16)
+          for k,v in tot.most_common(35): print("::notice::OBJ %7d %s"%(v,k))
+          PY
 
       - name: Commit CYD40H firmware
         if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
@@ -405,10 +444,23 @@ jobs:
         if: failure()
         run: |
           # Bij "dram0_0_seg overflowed": de grootste vaste variabelen in het interne geheugen (.data/.bss)
-          ELF=$(ls -t ~/.cache/arduino/sketches/*/BKOS_NUI.ino.elf 2>/dev/null | head -1)
-          [ -n "$ELF" ] || { echo "geen ELF"; exit 0; }
+          ELF=$(find / -name 'BKOS_NUI.ino.elf' -newer BKOS_NUI/ota.h 2>/dev/null | head -1)
+          [ -n "$ELF" ] || { echo "geen ELF"; find / -name 'BKOS_NUI.ino.*' 2>/dev/null | head; exit 0; }
           NM=$(ls ~/.arduino15/packages/esp32/tools/xtensa-esp32-elf-gcc/*/bin/xtensa-esp32-elf-nm | head -1)
-          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -45 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -40 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [rRtT] " | tail -40 | while IFS= read -r l; do echo "::notice::FLASH $l"; done
+          # per objectbestand (grof): grootte van .text/.rodata per .o in de map
+          MAP=$(dirname "$ELF")/BKOS_NUI.ino.map
+          [ -f "$MAP" ] && python3 - "$MAP" <<'PY'
+          import re,sys,collections
+          tot=collections.Counter()
+          cur=None
+          for l in open(sys.argv[1],errors='replace'):
+              m=re.match(r'^ \.(text|rodata|literal)\S*\s+0x[0-9a-f]+\s+0x([0-9a-f]+)\s+(\S+)',l)
+              if m:
+                  tot[m.group(3).split('/')[-1]]+=int(m.group(2),16)
+          for k,v in tot.most_common(35): print("::notice::OBJ %7d %s"%(v,k))
+          PY
 
       - name: Commit CYD40V firmware
         if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten

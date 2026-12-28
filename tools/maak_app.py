@@ -78,7 +78,11 @@ css = r"""
 #bkosTegels .tegel small,#bkosOnlineTegels .tegel small{display:block;font-size:11px;color:#8fb3c7;margin-top:2px}
 #bkosTegels .tegel .dot,#bkosOnlineTegels .tegel .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#555;margin-right:5px}
 #bkosTegels .tegel.in .dot,#bkosOnlineTegels .tegel.in .dot{background:#00dc64}
-#bkosTegels a.wifi{font-size:11px;color:#7fe3ff;margin-top:6px;display:inline-block}
+#bkosTegels a.wifi,#bkosOnlineTegels a.wifi{font-size:11px;color:#7fe3ff;margin-top:6px;display:inline-block}
+#bkosSpraak{margin:0 0 12px;padding:10px;border-radius:10px;background:#06131f}
+#bkosSpraak b{color:#7fe3ff}
+#bkosSpraak input{width:100%;box-sizing:border-box;padding:8px;border-radius:8px;border:1px solid #1d4660;background:#0a1c2a;color:#e6f1f7;font:12px monospace;margin:6px 0}
+#bkosSpraak button{display:inline-block;width:auto;margin:4px 6px 0 0;padding:8px 12px;font-size:13px}
 #bkosBanner{display:none;position:sticky;top:0;z-index:50;background:#1b2a35;color:#ffd58a;font-size:12px;padding:6px 10px;text-align:center}
 #bkosBanner a{color:#7fe3ff}
 body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weergave: beeldvullend; verlaten/foto zitten onder CONFIG (tandwiel) */
@@ -110,6 +114,7 @@ overlay = r"""
     <div id="bkosIn" style="display:none">
       <div class="wie"><span id="bkosWie"></span> <button class="klein" onclick="BKOS_UI.uitloggen()">uitloggen</button></div>
       <div id="bkosOnlineTegels" class="bkosRaster"></div>
+      <div id="bkosSpraak" style="display:none"></div>
       <div class="wie">Boot toevoegen: op de Bootcomputer CONFIG &rarr; TOEGANG &rarr; KOPPELEN, en die code hier invullen.</div>
       <div class="rij"><input id="bkosCode" maxlength="6" placeholder="CODE" autocomplete="off"><button onclick="BKOS_UI.koppel()">Koppelen</button></div>
     </div>
@@ -359,9 +364,28 @@ js = r"""
     onlineBoten.forEach(function(b){
       h+='<div><button class="tegel '+(b.online?'in':'uit')+'" onclick="BKOS_UI.openOnline(\''+esc(b.id)+'\')">'
         +'<span class="ico">&#127760;</span><span><b>'+esc(b.naam||'Boot')+'</b>'
-        +'<small><span class="dot"></span>'+(b.online?'online':'offline')+'</small></span></button></div>';
+        +'<small><span class="dot"></span>'+(b.online?'online':'offline')+'</small></span></button>'
+        +(b.niveau==='eigenaar'?'<a class="wifi" href="#" onclick="BKOS_UI.spraak(\''+esc(b.id)+'\');return false;">spraakbediening</a>':'')+'</div>';
     });
     $('bkosOnlineTegels').innerHTML=h;
+  }
+  // Spraakbediening (Siri, later Google Home): aan/uit en sleutel per boot, bewaard in de relay (smarthome fase 1)
+  function spraakToon(id,d){
+    var e=$('bkosSpraak'), b=null; onlineBoten.forEach(function(x){ if(x.id===id) b=x; });
+    if(!d||!d.ok){ e.innerHTML=esc((d&&d.fout)||'Lukt niet.'); e.style.display='block'; return; }
+    var dt=function(ms){ return ms?new Date(ms).toLocaleString('nl-NL'):'nog nooit'; }, q='\''+esc(id)+'\'';
+    var h='<b>Spraakbediening '+esc(b?b.naam:'')+'</b><br>Staat <b>'+(d.aan?'AAN':'UIT')+'</b>. '
+      +'<button onclick="BKOS_UI.spraakZet('+q+',{aan:'+(d.aan?0:1)+'})">'+(d.aan?'Uitzetten':'Aanzetten')+'</button><br>';
+    if(d.nieuwe_sleutel){
+      h+='<div style="margin-top:8px">Je nieuwe sleutel. Bewaar hem nu: hij wordt hierna niet meer getoond.</div>'
+        +'<input readonly id="bkosSpraakSl" value="'+esc(d.nieuwe_sleutel)+'" onclick="this.select()">'
+        +'<button onclick="BKOS_UI.spraakKopieer()">Kopiëren</button>';
+    } else h+='<div style="margin-top:8px">'+(d.sleutel?'Er is een sleutel (gemaakt '+esc(dt(d.gemaakt))+', laatst gebruikt '+esc(dt(d.gebruikt))+').':'Nog geen sleutel.')+'</div>';
+    h+='<button onclick="BKOS_UI.spraakZet('+q+',{nieuw:1})">Nieuwe sleutel</button>';
+    if(d.sleutel) h+='<button onclick="BKOS_UI.spraakZet('+q+',{intrekken:1})">Sleutel intrekken</button>';
+    h+='<div style="margin-top:8px">Zet op de Bootcomputer ook CONFIG &rarr; TOEGANG &rarr; SMARTHOME aan. '
+      +'<a href="https://github.com/brennyc86/BKOS-NUI/blob/main/docs/SMARTHOME_SIRI.md" target="_blank">Handleiding Siri</a></div>';
+    e.innerHTML=h; e.style.display='block';
   }
   var autoGeprobeerd=false;
   function onlineLaad(){
@@ -486,6 +510,22 @@ js = r"""
       melding(''); device=null; info=null; online=b; fetchUit(); connect();
       try{ localStorage.setItem('bkos_app_laatste',b.id); }catch(e){}
     },
+    spraak:function(id){
+      relayVraag('/spraakinstelling?boot='+encodeURIComponent(id)).then(function(d){ spraakToon(id,d); })
+        .catch(function(){ spraakToon(id,{fout:'Geen verbinding met de server.'}); });
+    },
+    spraakZet:function(id,body){
+      if(body.nieuw && !confirm('Nieuwe sleutel maken? Een oude sleutel werkt dan meteen niet meer.')) return;
+      if(body.intrekken && !confirm('Sleutel intrekken? Spraakopdrachten werken dan niet meer.')) return;
+      body.boot=id;
+      relayVraag('/spraakinstelling',body).then(function(d){ spraakToon(id,d); })
+        .catch(function(){ spraakToon(id,{fout:'Geen verbinding met de server.'}); });
+    },
+    spraakKopieer:function(){
+      var i=$('bkosSpraakSl'); if(!i) return; i.select();
+      if(navigator.clipboard) navigator.clipboard.writeText(i.value).catch(function(){ try{document.execCommand('copy');}catch(e){} });
+      else try{document.execCommand('copy');}catch(e){}
+    },
     nuProberen:function(){ relay.fouten=0; if(relay.wekker) relay.wek(); else if(huidigSocket) huidigSocket.close(); },
     inloggen:function(){
       melding('');
@@ -576,7 +616,8 @@ print("app/index.html geschreven,", len(html), "bytes")
 
 # Zelfde app op brennyc86.github.io/bkos (map in de repo brennyc86.github.io), met de lettertypen erbij.
 # Committen en pushen gebeurt in die repo zelf.
-if STARTPAGINA.is_dir():
+import os
+if STARTPAGINA.is_dir() and not os.environ.get("BKOS_ALLEEN_APP"):
     import shutil
     doel = STARTPAGINA / "bkos"
     (doel / "fonts").mkdir(parents=True, exist_ok=True)

@@ -28,3 +28,11 @@ CREATE INDEX IF NOT EXISTS leden_uid ON leden(uid);
 CREATE TABLE IF NOT EXISTS fouten (   -- geweigerde app-verzoeken met reden (diagnose)
   t INTEGER NOT NULL, pad TEXT, reden TEXT, info TEXT
 );
+CREATE TABLE IF NOT EXISTS spraak (   -- spraakbediening (Siri/Google) per boot, los van PIN en Google-inlog
+  boot         TEXT PRIMARY KEY,
+  aan          INTEGER NOT NULL DEFAULT 0,   -- uitzetknop in BKOS Online connect; uit = relay weigert
+  sleutel_hash TEXT,                         -- sha256(spraaksleutel); NULL = ingetrokken
+  gemaakt      INTEGER DEFAULT 0,            -- ms
+  gebruikt     INTEGER DEFAULT 0             -- ms, laatste geslaagde doorgifte
+);
+CREATE UNIQUE INDEX IF NOT EXISTS spraak_hash ON spraak(sleutel_hash);

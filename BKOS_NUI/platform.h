@@ -233,6 +233,11 @@
       xTaskCreatePinnedToCore((fn), (naam), (stack), (param), (prio), (handle), 0)
 #endif
 
+// ─── RTC-geheugen dat een herstart overleeft: alleen op de ESP32 ─────────────
+#if PLATFORM_PICO && !defined(RTC_NOINIT_ATTR)
+  #define RTC_NOINIT_ATTR
+#endif
+
 // ─── FreeRTOS stubs voor RP2040 ──────────────────────────────────────────────
 #if PLATFORM_PICO && !defined(INC_FREERTOS_H)
   struct tskTaskControlBlock;
@@ -242,5 +247,6 @@
   #define pdTRUE             ((BaseType_t)1)
   #define portTICK_PERIOD_MS 1
   #define vTaskDelay(ms)     delay((unsigned long)(ms))
+  #define pdMS_TO_TICKS(ms)  ((TickType_t)(ms))
   static inline void vTaskDelete(TaskHandle_t) {}
 #endif

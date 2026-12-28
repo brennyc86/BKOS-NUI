@@ -198,9 +198,19 @@ jobs:
           arduino-cli compile \
             --fqbn "esp32:esp32:esp32:PartitionScheme=min_spiffs,FlashFreq=80,FlashMode=dio" \
             --build-property "compiler.cpp.extra_flags=-DPLATFORM_WROOM=1" \
+            --build-property "compiler.c.elf.extra_flags=-Wl,--noinhibit-exec" \
             --library BKOS_NUI/libraries/LuaBKOS \
             --output-dir build_wroom/ \
             BKOS_NUI/
+
+      - name: Geheugenoverzicht WROOM (alleen bij een fout)
+        if: failure()
+        run: |
+          # Bij "dram0_0_seg overflowed": de grootste vaste variabelen in het interne geheugen (.data/.bss)
+          ELF=$(ls -t ~/.cache/arduino/sketches/*/BKOS_NUI.ino.elf 2>/dev/null | head -1)
+          [ -n "$ELF" ] || { echo "geen ELF"; exit 0; }
+          NM=$(ls ~/.arduino15/packages/esp32/tools/xtensa-esp32-elf-gcc/*/bin/xtensa-esp32-elf-nm | head -1)
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -45 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
 
       - name: Commit WROOM firmware
         if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
@@ -254,9 +264,19 @@ jobs:
           arduino-cli compile \
             --fqbn "esp32:esp32:esp32:PartitionScheme=min_spiffs,FlashFreq=80,FlashMode=dio" \
             --build-property "compiler.cpp.extra_flags=-DPLATFORM_CYD28=1" \
+            --build-property "compiler.c.elf.extra_flags=-Wl,--noinhibit-exec" \
             --library BKOS_NUI/libraries/LuaBKOS \
             --output-dir build_cyd28/ \
             BKOS_NUI/
+
+      - name: Geheugenoverzicht CYD28 (alleen bij een fout)
+        if: failure()
+        run: |
+          # Bij "dram0_0_seg overflowed": de grootste vaste variabelen in het interne geheugen (.data/.bss)
+          ELF=$(ls -t ~/.cache/arduino/sketches/*/BKOS_NUI.ino.elf 2>/dev/null | head -1)
+          [ -n "$ELF" ] || { echo "geen ELF"; exit 0; }
+          NM=$(ls ~/.arduino15/packages/esp32/tools/xtensa-esp32-elf-gcc/*/bin/xtensa-esp32-elf-nm | head -1)
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -45 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
 
       - name: Commit CYD28 firmware
         if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
@@ -310,9 +330,19 @@ jobs:
           arduino-cli compile \
             --fqbn "esp32:esp32:esp32:PartitionScheme=min_spiffs,FlashFreq=80,FlashMode=dio" \
             --build-property "compiler.cpp.extra_flags=-DPLATFORM_CYD40H=1" \
+            --build-property "compiler.c.elf.extra_flags=-Wl,--noinhibit-exec" \
             --library BKOS_NUI/libraries/LuaBKOS \
             --output-dir build_cyd40h/ \
             BKOS_NUI/
+
+      - name: Geheugenoverzicht CYD40H (alleen bij een fout)
+        if: failure()
+        run: |
+          # Bij "dram0_0_seg overflowed": de grootste vaste variabelen in het interne geheugen (.data/.bss)
+          ELF=$(ls -t ~/.cache/arduino/sketches/*/BKOS_NUI.ino.elf 2>/dev/null | head -1)
+          [ -n "$ELF" ] || { echo "geen ELF"; exit 0; }
+          NM=$(ls ~/.arduino15/packages/esp32/tools/xtensa-esp32-elf-gcc/*/bin/xtensa-esp32-elf-nm | head -1)
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -45 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
 
       - name: Commit CYD40H firmware
         if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
@@ -366,9 +396,19 @@ jobs:
           arduino-cli compile \
             --fqbn "esp32:esp32:esp32:PartitionScheme=min_spiffs,FlashFreq=80,FlashMode=dio" \
             --build-property "compiler.cpp.extra_flags=-DPLATFORM_CYD40V=1" \
+            --build-property "compiler.c.elf.extra_flags=-Wl,--noinhibit-exec" \
             --library BKOS_NUI/libraries/LuaBKOS \
             --output-dir build_cyd40v/ \
             BKOS_NUI/
+
+      - name: Geheugenoverzicht CYD40V (alleen bij een fout)
+        if: failure()
+        run: |
+          # Bij "dram0_0_seg overflowed": de grootste vaste variabelen in het interne geheugen (.data/.bss)
+          ELF=$(ls -t ~/.cache/arduino/sketches/*/BKOS_NUI.ino.elf 2>/dev/null | head -1)
+          [ -n "$ELF" ] || { echo "geen ELF"; exit 0; }
+          NM=$(ls ~/.arduino15/packages/esp32/tools/xtensa-esp32-elf-gcc/*/bin/xtensa-esp32-elf-nm | head -1)
+          "$NM" -S --size-sort -C "$ELF" | grep -E " [bBdD] " | tail -45 | while IFS= read -r l; do echo "::notice::DRAM $l"; done
 
       - name: Commit CYD40V firmware
         if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten

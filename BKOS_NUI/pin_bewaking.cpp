@@ -29,7 +29,7 @@ static uint8_t _ble_id[6] = { 0xBE, 0xBE, 0xBE, 0xBE, 0xBE, 0xBE };
 
 // Laatste beoordeling kort onthouden: een webverzoek roept pin_niveau() soms meerdere keren aan
 // voor dezelfde pincode (upload-callbacks); dat mag niet als meerdere foute pogingen tellen.
-static struct { uint8_t id[6]; char pin[8]; uint32_t ms; int niveau; PinStatus st; uint32_t sec; bool geldig; } _cache = {};
+static struct { uint8_t id[6]; char pin[8]; uint32_t ms; int niveau; PinBewStatus st; uint32_t sec; bool geldig; } _cache = {};
 
 static bool _buf() {
     if (_app) return true;
@@ -125,7 +125,7 @@ void pin_bewaking_id_ble(uint8_t id[6]) { memcpy(id, _ble_id, 6); }
 
 // ─── Status en beoordeling ───────────────────────────────────────────────────
 
-static PinStatus _status_van(const PinApp* a, uint32_t* sec) {
+static PinBewStatus _status_van(const PinApp* a, uint32_t* sec) {
     if (!a) return PINSTAT_OK;
     if (a->zwart) return PINSTAT_ZWART;
     if (a->blok_tot) {
@@ -136,9 +136,9 @@ static PinStatus _status_van(const PinApp* a, uint32_t* sec) {
     return PINSTAT_OK;
 }
 
-PinStatus pin_bewaking_status(const uint8_t id[6], uint32_t* sec_uit) {
+PinBewStatus pin_bewaking_status(const uint8_t id[6], uint32_t* sec_uit) {
     uint32_t s = 0;
-    PinStatus st = _status_van(_vind(id), &s);
+    PinBewStatus st = _status_van(_vind(id), &s);
     if (sec_uit) *sec_uit = s;
     return st;
 }
@@ -163,7 +163,7 @@ static PinApp* _maak(const uint8_t id[6]) {
     return a;
 }
 
-int pin_niveau_bewaakt(const uint8_t id[6], const char* pin, PinStatus* status_uit, uint32_t* sec_uit) {
+int pin_niveau_bewaakt(const uint8_t id[6], const char* pin, PinBewStatus* status_uit, uint32_t* sec_uit) {
     if (status_uit) *status_uit = PINSTAT_OK;
     if (sec_uit) *sec_uit = 0;
     if (!pin) pin = "";
@@ -178,7 +178,7 @@ int pin_niveau_bewaakt(const uint8_t id[6], const char* pin, PinStatus* status_u
 
     PinApp* a = _vind(id);
     uint32_t sec = 0;
-    PinStatus st = _status_van(a, &sec);
+    PinBewStatus st = _status_van(a, &sec);
     int niveau = NIVEAU_GEEN;
 
     if (st == PINSTAT_OK) {
@@ -225,7 +225,7 @@ void pin_bewaking_lijst_json(String& uit) {
     uit = F("{\"t\":\"blok_lijst\",\"items\":[");
     for (int i = 0; i < _cnt; i++) {
         const PinApp& a = _app[i];
-        uint32_t sec = 0; PinStatus st = _status_van(&a, &sec);
+        uint32_t sec = 0; PinBewStatus st = _status_van(&a, &sec);
         if (i) uit += ',';
         char naam[24];
         if (a.id[0] == 0xFE && a.id[5] == 0) snprintf(naam, sizeof(naam), "IP %u.%u.%u.%u", a.id[1], a.id[2], a.id[3], a.id[4]);
@@ -251,8 +251,8 @@ void pin_bewaking_wis_alles() { _cnt = 0; _opslaan(); _cache.geldig = false; }
 
 void pin_bewaking_id_voor_ip(IPAddress, uint8_t id[6]) { memset(id, 0, 6); }
 void pin_bewaking_id_ble(uint8_t id[6]) { memset(id, 0, 6); }
-PinStatus pin_bewaking_status(const uint8_t*, uint32_t* s) { if (s) *s = 0; return PINSTAT_OK; }
-int  pin_niveau_bewaakt(const uint8_t*, const char*, PinStatus* st, uint32_t* s) { if (st) *st = PINSTAT_OK; if (s) *s = 0; return 0; }
+PinBewStatus pin_bewaking_status(const uint8_t*, uint32_t* s) { if (s) *s = 0; return PINSTAT_OK; }
+int  pin_niveau_bewaakt(const uint8_t*, const char*, PinBewStatus* st, uint32_t* s) { if (st) *st = PINSTAT_OK; if (s) *s = 0; return 0; }
 void pin_bewaking_laden() {}
 int  pin_bewaking_zwart_aantal() { return 0; }
 int  pin_bewaking_geblokkeerd_aantal() { return 0; }

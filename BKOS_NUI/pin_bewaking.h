@@ -18,7 +18,7 @@
 #define PINB_BLOK_BEGIN_SEC  300UL    // eerste blokkade: 5 minuten, daarna steeds verdubbeld
 #define PINB_ZWART_VANAF     30       // aantal foute pogingen waarna het apparaat op de zwarte lijst komt
 
-enum PinStatus { PINSTAT_OK = 0, PINSTAT_WACHT = 1, PINSTAT_ZWART = 2 };
+enum PinBewStatus { PINSTAT_OK = 0, PINSTAT_WACHT = 1, PINSTAT_ZWART = 2 };
 
 // Apparaat-ID (6 bytes) bepalen: voor een webclient aan de hand van het IP-adres van de verbinding.
 void pin_bewaking_id_voor_ip(IPAddress ip, uint8_t id_uit[6]);
@@ -26,11 +26,11 @@ void pin_bewaking_id_voor_ip(IPAddress ip, uint8_t id_uit[6]);
 void pin_bewaking_id_ble(uint8_t id_uit[6]);
 
 // Is dit apparaat nu geblokkeerd? *sec_uit = resterende seconden (bij WACHT).
-PinStatus pin_bewaking_status(const uint8_t id[6], uint32_t* sec_uit = nullptr);
+PinBewStatus pin_bewaking_status(const uint8_t id[6], uint32_t* sec_uit = nullptr);
 
 // Controleert de pincode en houdt de teller bij. Geeft het niveau terug (NIVEAU_GEEN bij fout of
 // blokkade); *status_uit (optioneel) vertelt of de reden een blokkade was.
-int pin_niveau_bewaakt(const uint8_t id[6], const char* pin, PinStatus* status_uit = nullptr, uint32_t* sec_uit = nullptr);
+int pin_niveau_bewaakt(const uint8_t id[6], const char* pin, PinBewStatus* status_uit = nullptr, uint32_t* sec_uit = nullptr);
 
 void pin_bewaking_laden();                           // bij het opstarten
 int  pin_bewaking_zwart_aantal();                    // apparaten op de zwarte lijst

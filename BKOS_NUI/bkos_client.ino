@@ -820,7 +820,7 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
             t.substring(s2, e2).toCharArray(buf, sizeof(buf));
             uint8_t pid[6];
             if (num >= BKOS_BLE_NUM) pin_bewaking_id_ble(pid); else pin_bewaking_id_voor_ip(_ws.remoteIP(num), pid);   // BLE + internet: geen IP
-            PinStatus pst; uint32_t psec;
+            PinBewStatus pst; uint32_t psec;
             int niveau = pin_niveau_bewaakt(pid, buf, &pst, &psec);
             // Alleen bij een geldige pincode wisselen: een foute poging ("inloggen met een andere
             // pincode") laat een bestaande login staan in plaats van je uit te loggen.

@@ -1,10 +1,6 @@
 #pragma once
 #include "ui_draw.h"
 
-// Layout van het staande (SCREEN_SMALL) HAVEN-scherm. Hier en niet in de .ino: de Arduino-prototypegenerator
-// zet de prototypes van _hvs_layout()/_hvs_app_rect() vóór een struct die pas in de .ino staat.
-struct _HvsLay { int grid_top, lamp_w, apps_lbl_y, app_grid_top, app_sq, hoogte; };
-
 // "Google Home"-achtig bedieningsdashboard voor gebruik in de haven: tegels
 // voor interieurverlichting, alle genummerde IL-lampgroepen (LAMPEN) en alle
 // PANEEL-apparaten (behalve PANEEL-knoppen die zelf al een IL-lampgroep zijn

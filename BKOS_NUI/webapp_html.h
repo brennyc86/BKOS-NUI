@@ -221,6 +221,16 @@ button.pbtn.locked, button.sw:disabled{opacity:.5;}
 #botenOverlay button.boot small{display:block;font-weight:400;color:var(--text-dim);font-size:.72rem;margin-top:2px;}
 
 /* ─── BKOS-weergave: het scherm van de boordcomputer, pixel voor pixel (canvas 800x480) ── */
+#lkOverlay{position:fixed;inset:0;background:rgba(4,10,16,.82);z-index:56;display:flex;align-items:center;justify-content:center;padding:20px;}
+#lkOverlay.hidden{display:none;}
+#lkCard{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px 20px;width:100%;max-width:340px;}
+#lkCard h3{color:var(--cyan);font-size:1rem;margin-bottom:6px;}
+#lkCard p{color:var(--text-dim);font-size:.8rem;margin-bottom:14px;}
+#lkCard .row{display:flex;gap:8px;margin-bottom:8px;}
+#lkCard button{flex:1;border-radius:10px;padding:14px 10px;font-size:.95rem;font-weight:600;border:1px solid var(--border);background:var(--surface2);color:var(--text);}
+#lkCard button.gekozen{border-color:var(--cyan);color:var(--cyan);}
+#lkCard button .dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:8px;vertical-align:-1px;}
+#lkCard button.cancel{color:var(--text-dim);}
 #berOverlay{position:fixed;inset:0;background:rgba(4,10,16,.82);z-index:55;display:flex;align-items:center;justify-content:center;padding:20px;}
 #berOverlay.hidden{display:none;}
 #berCard{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px 20px;width:100%;max-width:360px;}
@@ -615,6 +625,17 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
 </div>
 
 <div id="volToast"></div>
+<div id="lkOverlay" class="hidden" onclick="if(event.target===this)lkSluit()">
+  <div id="lkCard">
+    <h3 id="lkKop">Lampgroep</h3>
+    <p>Kleur voor alleen deze groep. Kies je daarna de hoofdkleur (WIT of ROOD) of wisselt die vanzelf, dan zijn alle lampen weer gelijk.</p>
+    <div class="row">
+      <button id="lkWit" onclick="lkKies(false)"><span class="dot" style="background:#fff"></span>WIT</button>
+      <button id="lkRood" onclick="lkKies(true)"><span class="dot" style="background:#ff1e32"></span>ROOD</button>
+    </div>
+    <div class="row"><button class="cancel" onclick="lkSluit()">ANNULEER</button></div>
+  </div>
+</div>
 <div id="berOverlay" class="hidden">
   <div id="berCard">
     <h3 id="berKop">Wie stuurt dit bericht?</h3>
@@ -969,6 +990,23 @@ function toggleHuispaneel(i){ if (needAuth()) return; send({t:'huispaneel_toggle
 function hoofdToggle(){ if (needAuth()) return; send({t:'interieur_toggle'}); }
 function kleurKiezen(rood){ if (needAuth()) return; send({t:'interieur_kleur', rood:(rood?1:0)}); }
 function lampToggle(nr){ if (needAuth()) return; send({t:'lamp_toggle', nr:nr}); }
+// Kleur per lampgroep: lang indrukken op een lampgroep (Huis-tab of BKOS-weergave) opent deze keuze
+var _lkNr = 0, _lkT = null, _lkLang = false;
+function lampKleurKies(nr, naam){
+  if (needAuth()) return;
+  var l = null; ((lampData && lampData.items) || []).forEach(function(x){ if (x.nr === nr) l = x; });
+  _lkNr = nr;
+  document.getElementById('lkKop').textContent = naam || (l && l.naam) || ('Lamp ' + nr);
+  var rood = l ? !!l.rood : !!(lampData && lampData.kleur);
+  document.getElementById('lkWit').className = rood ? '' : 'gekozen';
+  document.getElementById('lkRood').className = rood ? 'gekozen' : '';
+  document.getElementById('lkOverlay').classList.remove('hidden');
+}
+function lkSluit(){ _lkNr = 0; document.getElementById('lkOverlay').classList.add('hidden'); }
+function lkKies(rood){ if (_lkNr) send({t:'lamp_kleur', nr:_lkNr, rood:(rood?1:0)}); lkSluit(); }
+function lkDruk(nr){ _lkLang = false; clearTimeout(_lkT); _lkT = setTimeout(function(){ _lkLang = true; lampKleurKies(nr); }, 700); }
+function lkLos(){ clearTimeout(_lkT); }
+function lampKlik(nr){ if (_lkLang) { _lkLang = false; return; } lampToggle(nr); }
 function lampAlles(aan){ if (needAuth()) return; send({t:'lamp_alles', aan:(aan?1:0)}); }
 
 function openPin(){
@@ -1033,7 +1071,8 @@ function renderHuis(){
              '<button class="sw" disabled title="Vereist niveau ' + esc(NIVEAU_NAMEN[minNiveau]) + '">' + esc(NIVEAU_NAMEN[minNiveau]) + '</button></div>';
     }
     return '<div class="iorow"><div class="naam">' + esc(l.naam) + '</div>' +
-           '<button class="sw' + (l.aan?' aan':'') + '" onclick="lampToggle(' + l.nr + ')">' + (l.aan?'AAN':'UIT') + '</button></div>';
+           '<button class="sw' + (l.aan?' aan':'') + '" onclick="lampKlik(' + l.nr + ')" onpointerdown="lkDruk(' + l.nr + ')" onpointerup="lkLos()" onpointerleave="lkLos()" oncontextmenu="return false" title="Lang indrukken: kleur voor alleen deze groep">' +
+           (l.aan ? ((l.eigen ? (l.rood ? 'ROOD' : 'WIT') : 'AAN')) : 'UIT') + '</button></div>';
   }).join('');
 }
 
@@ -2527,6 +2566,7 @@ function bkosActie(a){
   if (a.bericht != null) { berKies(a.bericht); return; }
   if (a.nood != null) { noodKies(a.nood); return; }
   if (a.gaNaar != null) { bkosGa(a.gaNaar); return; }
+  if (a.lampKleur) { lampKleurKies(a.lampKleur.nr, a.lampKleur.naam); return; }
   if (a.stuur) { if (needAuth()) return; send(a.stuur); }
 }
 function bkosAchtergrond(){}

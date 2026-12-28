@@ -4,6 +4,7 @@
 #include "app_state.h"
 #include "io.h"
 #include "lamp.h"
+#include "lamp_menu.h"   // lang indrukken op een lamptegel: kleur voor alleen die groep
 #include "paneel.h"
 #include "huispaneel.h"
 #include "bkos_net.h"      // net_io_apparaat_toggle/net_app_staat_sturen
@@ -336,7 +337,7 @@ static void _hv_uit_symbool(int cx, int cy, int r, uint16_t kleur) {
 static void _hv_lamp_teken(int nr, int x, int y, int w, int h) {
     bool aan = io_lamp_effectief_aan(nr);
     _hv_tile_frame(x, y, w, h, aan);
-    teken_icoon_lamp(x + w / 2, y + h * 3 / 8, aan, interieur_kleur_rood, HV_CONTENT_UIT);
+    teken_icoon_lamp(x + w / 2, y + h * 3 / 8, aan, io_lamp_rood(nr), HV_CONTENT_UIT);
 
     char lbl[IO_NAAM_LEN]; lamp_label(nr, lbl, sizeof(lbl));
     tft.setTextSize(1); tft.setTextColor(aan ? C_CYAN : HV_CONTENT_UIT);
@@ -350,6 +351,13 @@ static void _hv_lamp_teken(int nr, int x, int y, int w, int h) {
 static void _hv_lamp_toggle(int nr) {
     char naam[8]; snprintf(naam, sizeof(naam), "**IL_%d", nr);
     net_io_apparaat_toggle(naam);
+}
+
+// Uitgestelde tik op een lamptegel (lamp_menu.h): na het schakelen alleen die tegel opnieuw.
+static int _hv_tik_nr = 0, _hv_tik_x = 0, _hv_tik_y = 0, _hv_tik_w = 0;
+static void _hv_na_lamp_tik() {
+    if (actief_scherm != SCREEN_HAVEN || _hv_tik_nr <= 0) return;
+    _hv_lamp_teken(_hv_tik_nr, _hv_tik_x, _hv_tik_y, _hv_tik_w, HV_TILE_H);
 }
 
 // ─── Tegel: "OVERIGE LAMPEN" — de ongenummerde **IL_wit/**IL_rood-kanalen
@@ -783,6 +791,7 @@ void screen_haven_teken() {
         huisnaam_teken(0, HV_BACK_X);
         haven_terug_knop_teken(0);
         nav_bar_teken();
+        if (lamp_menu_open()) lamp_menu_teken();
         return;
     }
 #endif
@@ -813,6 +822,7 @@ void screen_haven_teken() {
     ui_scrollbar(TFT_W - UI_SB_W, HV_START_Y, HV_LIST_BOT - HV_START_Y, hv_scroll_y, hv_max_scroll);
 
     nav_bar_teken();
+    if (lamp_menu_open()) lamp_menu_teken();   // blijft open bij een volledige hertekening
 }
 
 // Test of (x,y) een tegel in een sectie-grid raakt die bij (x0,y_top) begint;
@@ -830,6 +840,10 @@ static int _hv_grid_hit(int x, int y, int x0, int y_top, int aantal, int cols, i
 }
 
 void screen_haven_run(int x, int y, bool aanraking) {
+    if (lamp_menu_open()) {   // kleurmenu van een lampgroep heeft voorrang (en niets eroverheen tekenen)
+        if (aanraking && lamp_menu_run(x, y)) scherm_bouwen = true;
+        return;
+    }
     if (!aanraking) { haven_achtergrond_tick(); return; }
 
     // Swipe scrollen (vóór klik-detectie)
@@ -918,8 +932,9 @@ void screen_haven_run(int x, int y, bool aanraking) {
     if (vi >= 0) {
         int tx, ty; _hv_tegel_rect(x0, verlicht_grid_top, vi, cols_l, tw_l, &tx, &ty);
         if (vi < hv_lamp_cnt) {
-            _hv_lamp_toggle(hv_lamp_nrs[vi]);
-            _hv_lamp_teken(hv_lamp_nrs[vi], tx, ty, tw_l, HV_TILE_H);
+            // Pas bij loslaten schakelen: lang indrukken opent het kleurmenu voor alleen deze groep
+            _hv_tik_nr = hv_lamp_nrs[vi]; _hv_tik_x = tx; _hv_tik_y = ty; _hv_tik_w = tw_l;
+            lamp_tik_uitstellen(hv_lamp_nrs[vi], _hv_na_lamp_tik);
         } else if (vi < hv_lamp_cnt + hv_licht_paneel_cnt) {
             int pidx = hv_licht_paneel_idx[vi - hv_lamp_cnt];
             _hv_paneel_toggle(pidx);

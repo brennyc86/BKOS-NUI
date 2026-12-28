@@ -6,6 +6,7 @@
 #include "nav_bar.h"
 #include "paneel.h"
 #include "lamp.h"
+#include "lamp_menu.h"   // lang indrukken op een lampgroep: kleur voor alleen die groep
 #include "screen_info.h"
 #include "screen_huisnaam.h"   // scheepsnaam in dezelfde stijl als het huispaneel
 #include "victron_ble.h"
@@ -644,6 +645,12 @@ static void _paneel_label_effectief(const char* naam, char* buf, int len) {
     paneel_label(naam, buf, len);
 }
 
+void screen_main_update_controls();
+static void _main_na_lamp_tik() {   // uitgestelde lamptik is uitgevoerd (lamp_tik_los)
+    screen_main_update_controls();
+    boot_lichten_teken();
+}
+static int _pk_lamp_nr = 0;   // lampgroep van de knop die nu getekend wordt (eigen kleur per groep)
 void paneel_knop_teken(int x, int y, int w, int h, const char* label,
                         int icoon, bool aan, bool mix) {
     tft.fillRoundRect(x, y, w, h, KNOP_R, aan ? C_SURFACE2 : C_SURFACE);
@@ -653,7 +660,7 @@ void paneel_knop_teken(int x, int y, int w, int h, const char* label,
     tft.setTextSize(2); tft.setTextColor(fg);
     int tw = strlen(label) * 12;
     if (icoon == I_LAMP) {
-        teken_icoon_lamp(x + w / 2, y + h * 3 / 8, aan, interieur_kleur_rood);
+        teken_icoon_lamp(x + w / 2, y + h * 3 / 8, aan, _pk_lamp_nr > 0 ? io_lamp_rood(_pk_lamp_nr) : interieur_kleur_rood);
         tft.setCursor(x + (w - tw) / 2, y + h * 6 / 8 - 8); // label onder
     } else if (icoon >= 0) {
         teken_icoon(icoon, x + w / 2, y + h * 3 / 8, fg);   // icoon boven
@@ -696,7 +703,9 @@ static void apparaat_knoppen_teken() {
         int bx, by, bw, bh; _paneel_rect(i, totaal, &bx, &by, &bw, &bh);
         byte s3 = (io_totaal() > 0) ? io_apparaat_staat3(naam) : (dev_lokaal[i] ? 2 : 0);
         char lab[16]; _paneel_label_effectief(naam, lab, sizeof(lab));
+        _pk_lamp_nr = io_il_lamp_nr(naam);
         paneel_knop_teken(bx, by, bw, bh, lab, paneel_icoon(naam), (s3 == 2), (s3 == 1));
+        _pk_lamp_nr = 0;
     }
 }
 
@@ -909,6 +918,7 @@ static void licht_auto_menu_run(int x, int y) {
 }
 
 void screen_main_lang_indruk(int x, int y) {
+    if (lamp_lang_indruk()) return;   // lang op een lampgroep-knop: kleur voor alleen die groep
 #if !SCREEN_SMALL
     if (x >= LKNOP_X3 && x < LKNOP_X3 + LKNOP_W &&
         y >= LKNOP_Y  && y < LKNOP_Y  + LKNOP_H) {
@@ -1083,7 +1093,7 @@ static void pico_apparaten_teken() {
         tft.setTextSize(1); tft.setTextColor(fg);
         int tw = strlen(lab) * 6;
         if (icoon == I_LAMP) {
-            teken_icoon_lamp(bx + bw / 2, PICO_DKNOP_Y + 11, aan, interieur_kleur_rood);
+            teken_icoon_lamp(bx + bw / 2, PICO_DKNOP_Y + 11, aan, io_lamp_rood(io_il_lamp_nr(naam)));
             tft.setCursor(bx + (bw - tw) / 2, PICO_DKNOP_Y + PICO_DKNOP_H - 9);
         } else if (icoon >= 0) {
             teken_icoon(icoon, bx + bw / 2, PICO_DKNOP_Y + 11, fg);
@@ -1139,6 +1149,10 @@ static void pico_screen_main_teken() {
 }
 
 static void pico_screen_main_run(int x, int y, bool aanraking) {
+    if (lamp_menu_open()) {   // kleurmenu van een lampgroep heeft voorrang
+        if (aanraking && lamp_menu_run(x, y)) scherm_bouwen = true;
+        return;
+    }
     if (!aanraking) {
         if (io_runned) {
             pico_apparaten_teken();
@@ -1205,6 +1219,8 @@ static void pico_screen_main_run(int x, int y, bool aanraking) {
             for (int i = 0; i < totaal; i++) {
                 int bx = 4 + i * (bw + gap);
                 if (x >= bx && x < bx + bw) {
+                    int lnr = io_il_lamp_nr(lijst[i]);
+                    if (lnr > 0) { lamp_tik_uitstellen(lnr, _main_na_lamp_tik); continue; }   // lang indrukken = kleur
                     net_io_apparaat_toggle(lijst[i]);
                     dev_lokaal[i] = !dev_lokaal[i];
                     gewijzigd = true;
@@ -1372,6 +1388,7 @@ void screen_main_teken() {
     interieur_status_teken();
     nav_bar_teken();
 #endif
+    if (lamp_menu_open()) lamp_menu_teken();   // blijft open bij een volledige hertekening
 }
 
 void screen_main_update_boot() {
@@ -1400,6 +1417,7 @@ void screen_main_run(int x, int y, bool aanraking) {
     return;
 #else
     if (!aanraking) {
+        if (lamp_menu_open()) return;   // kleurmenu open: niets eroverheen tekenen
         if (io_runned) {
             boot_lichten_teken();
             interieur_status_teken();
@@ -1418,6 +1436,10 @@ void screen_main_run(int x, int y, bool aanraking) {
     }
 
     // Overlay heeft voorrang op alle andere aanrakingen
+    if (lamp_menu_open()) {
+        if (lamp_menu_run(x, y)) scherm_bouwen = true;
+        return;
+    }
     if (licht_auto_menu_open) {
         licht_auto_menu_run(x, y);
         return;
@@ -1500,6 +1522,8 @@ void screen_main_run(int x, int y, bool aanraking) {
         for (int i = 0; i < totaal; i++) {
             int bx, by, bw, bh; _paneel_rect(i, totaal, &bx, &by, &bw, &bh);
             if (x >= bx && x < bx + bw && y >= by && y < by + bh) {
+                int lnr = io_il_lamp_nr(lijst[i]);
+                if (lnr > 0) { lamp_tik_uitstellen(lnr, _main_na_lamp_tik); continue; }   // lang indrukken = kleur
                 net_io_apparaat_toggle(lijst[i]);
                 dev_lokaal[i] = !dev_lokaal[i];
                 gewijzigd = true;
@@ -1515,6 +1539,7 @@ void screen_main_run(int x, int y, bool aanraking) {
             x >= CTRL_PANEL_X + 10 && x < CTRL_PANEL_X + 10 + INT_STATUS_KNOP_W &&
             y >= isy && y < isy + 38) {
             interieur_modus = (interieur_modus + 1) % 4;   // UIT->WIT->ROOD->AUTO->UIT
+            io_lamp_kleur_wis();   // hoofdkleur gekozen: losse groepskleuren weer gelijk
             io_verlichting_update();
             net_app_staat_sturen();
             gewijzigd = true;

@@ -219,6 +219,7 @@ static String _paneel_json() {
         s += F("{\"naam\":\""); s += lbl;
         s += F("\",\"lb\":\""); s += lb2;
         s += F("\",\"ic\":"); s += paneel_icoon(naam);
+        if (lnr > 0) { s += F(",\"ln\":"); s += lnr; }   // lampgroep: kleur staat in het lampen-bericht
         s += F(",\"staat\":"); s += io_apparaat_staat3(naam);
         s += F(",\"minNiveau\":"); s += io_min_niveau_voor_naam(naam); s += '}';
     }
@@ -268,6 +269,12 @@ static bool _ws_prev_hoofd_aan = false;
 static int8_t _ws_prev_kleur    = -1;
 static int8_t _ws_prev_overrule = -2;
 static bool* _ws_prev_lamp_aan = nullptr;
+static uint32_t _ws_prev_lamp_kleur = 0;   // som over de kleur per groep (kleur per lampgroep)
+static uint32_t _ws_lamp_kleur_som() {
+    uint32_t h = 0;
+    for (int i = 0; i < _ws_lamp_cnt; i++) h = h * 31u + (uint32_t)(io_lamp_rood(_ws_lamp_nrs[i]) ? 2 : 1) + (io_lamp_kleur_afwijking(_ws_lamp_nrs[i]) >= 0 ? 4u : 0u);
+    return h;
+}
 static unsigned long _ws_lamp_scan_ms = 0;
 
 static bool _ws_lamp_buf_klaar() {
@@ -307,6 +314,8 @@ static String _lamp_json() {
         s += F("{\"nr\":"); s += nr;
         s += F(",\"naam\":\""); s += naam;
         s += F("\",\"aan\":"); s += io_lamp_effectief_aan(nr) ? F("true") : F("false");
+        s += F(",\"rood\":"); s += io_lamp_rood(nr) ? 1 : 0;                  // effectieve kleur van deze groep
+        s += F(",\"eigen\":"); s += io_lamp_kleur_afwijking(nr) >= 0 ? 1 : 0;  // eigen kleur (afwijkend van de rest)
         s += F(",\"minNiveau\":"); s += io_min_niveau_voor_lamp(nr);
         s += '}';
     }
@@ -1012,6 +1021,7 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
     } else if (t.indexOf(F("\"interieur_cyclus\"")) >= 0) {
         // Statusbalk op het hoofdscherm: UIT -> WIT -> ROOD -> AUTO -> UIT
         interieur_modus = (interieur_modus + 1) % 4;
+        io_lamp_kleur_wis();   // hoofdkleur gekozen: losse groepskleuren weer gelijk
         io_verlichting_update();
         net_app_staat_sturen();
         state_save();
@@ -1023,6 +1033,22 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
             if (_ws_niveau[num] >= io_min_niveau_voor_lamp(nr)) {
                 char naam[16]; snprintf(naam, sizeof(naam), "**IL_%d", nr);
                 net_io_apparaat_toggle(naam);
+            } else {
+                String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r);
+            }
+        }
+
+    } else if (t.indexOf(F("\"lamp_kleur\"")) >= 0) {
+        // Lang indrukken op een lampgroep in de webapp: kleur voor alleen die groep (en die groep aan)
+        int idx = t.indexOf(F("\"nr\":"));
+        if (idx >= 0) {
+            int nr = t.substring(idx + 5).toInt();
+            if (nr >= 1 && nr <= LAMP_MAX && _ws_niveau[num] >= io_min_niveau_voor_lamp(nr)) {
+                io_lamp_kleur_zet(nr, t.indexOf(F("\"rood\":1")) >= 0);
+                if (!lamp_aan[nr]) { char naam[16]; snprintf(naam, sizeof(naam), "**IL_%d", nr); net_io_apparaat_toggle(naam); }
+                io_verlichting_update();
+                net_app_staat_sturen();
+                scherm_bouwen = true;
             } else {
                 String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r);
             }
@@ -1779,13 +1805,14 @@ void bkos_client_loop() {
         int  kleur     = interieur_kleur_rood ? 1 : 0;
         int  overrule  = interieur_overrule_kleur();
         bool gewijzigd = (hoofd_aan != _ws_prev_hoofd_aan) || (kleur != _ws_prev_kleur) ||
-                         (overrule != _ws_prev_overrule);
+                         (overrule != _ws_prev_overrule) || (_ws_lamp_kleur_som() != _ws_prev_lamp_kleur);
         for (int i = 0; i < _ws_lamp_cnt && !gewijzigd; i++)
             if (io_lamp_effectief_aan(_ws_lamp_nrs[i]) != _ws_prev_lamp_aan[i]) gewijzigd = true;
         if (gewijzigd) {
             _ws_prev_hoofd_aan = hoofd_aan;
             _ws_prev_kleur     = kleur;
             _ws_prev_overrule  = overrule;
+            _ws_prev_lamp_kleur = _ws_lamp_kleur_som();
             for (int i = 0; i < _ws_lamp_cnt; i++) _ws_prev_lamp_aan[i] = io_lamp_effectief_aan(_ws_lamp_nrs[i]);
             String l = _lamp_json(); _bc(l);
         }

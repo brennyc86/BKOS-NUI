@@ -12,6 +12,21 @@ int  interieur_overrule_kleur();  // -1 = geen overrule actief, 0 = wit, 1 = roo
 byte interieur_overrule_vaarmodus();                      // vaar_modus waarbij de kleurkeuze gemaakt is (gedeelde IO)
 void interieur_overrule_zet(int kleur, byte vaarmodus);   // kleurkeuze van een andere computer overnemen (-1/0/1)
 
+// ─── Kleur per lampgroep (0.2.261228) ─────────────────────────────────────────
+// Eén genummerde lampgroep mag een andere kleur hebben dan de rest (bv. vooronder wit terwijl de salon
+// rood blijft). Een afwijking is altijd "de andere kleur dan de hoofdkleur op het moment van kiezen".
+// Wisselt de hoofdkleur van de binnenverlichting (WIT/ROOD-knop, AUTO bij zonsondergang, vaarmodus,
+// spraak "alle lampen rood"), dan vervallen alle afwijkingen: alles weer gelijk. Niet bewaard over een
+// herstart. Gedeeld met de andere boordcomputers via het lamppakket (io_deel.ino).
+bool io_lamp_rood(int nr);                 // effectieve kleur van lampgroep nr (true = rood)
+int  io_lamp_kleur_afwijking(int nr);      // -1 = volgt de hoofdkleur, 0 = los op wit, 1 = los op rood
+void io_lamp_kleur_zet(int nr, bool rood); // kies de kleur voor één groep (gelijk aan de hoofdkleur = afwijking weg)
+void io_lamp_kleur_wis();                  // alle afwijkingen weg
+int  io_lamp_kleur_afwijkingen();          // aantal groepen met een eigen kleur
+// Voor het lamppakket: 13 bytes bitmap (groep 0..103) + basis (0 = geen, 1 = basis wit, 2 = basis rood)
+void io_lamp_kleur_export(uint8_t* bits13, uint8_t* basis);
+void io_lamp_kleur_import(const uint8_t* bits13, uint8_t basis);
+
 // Cross-core signalering (Core 0 = io_taak, Core 1 = UI loop)
 extern volatile bool io_direct_aanvraag;  // Core 1 → Core 0: voer io_cyclus direct uit
 extern volatile bool io_handmatig_aanvraag; // idem, maar vanuit de Flikkerlog-app: draait ook als de reguliere cycli gepauzeerd zijn

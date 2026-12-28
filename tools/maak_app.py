@@ -136,7 +136,7 @@ js = r"""
       INF='b4b05a01-5d3e-4c6b-9a77-0c4b05000004';
   var LS='bkos_app_boten';
   var device=null, info=null, huidigId=null, huidigSocket=null;
-  var RELAY='https://bkos-relay.brennycc86.workers.dev', online=null, onlineBoten=[], fbAuth=null;
+  var RELAY='https://bkos-relay.brennycc86.workers.dev', online=null, onlineBoten=[], fbAuth=null, relaySpraak=false;   // relaySpraak: de relay kent /spraakinstelling (meldt hij zelf in /boten)
   var FB={apiKey:"AIzaSyAaA8n67JaBUmjMJfOJsxBGBOUS7foOfJA",authDomain:"brennycc86-apps.firebaseapp.com",projectId:"brennycc86-apps",
           appId:"1:144197829489:web:7ded3fe52355e9f9f92cd0"};
   var bekend={};   // id -> {id,naam,boot,ip,ap,dev,gezien}
@@ -192,7 +192,7 @@ js = r"""
   // probeert hij stil opnieuw (oplopende wachttijd tot 30 s, meteen bij terugkomen in beeld of weer internet),
   // met een balk onderin die zegt wat er aan de hand is. Alleen als het echt niet kan (account niet gekoppeld,
   // uitgelogd bij Google, of de allereerste verbinding lukt 3x niet) terug naar het startscherm.
-  var relay={reden:'', fouten:0, tokenVers:false, wekker:null, wekTimer:null, ooitVerbonden:false, authKlaar:false, parkTimer:null};
+  var relay={reden:'', fouten:0, tokenVers:false, wekker:null, wekTimer:null, ooitVerbonden:false, authKlaar:false, parkTimer:null, sinds:0};
   function startZichtbaar(){ return $('bkosStart').style.display!=='none'; }
   function relayStatus(t, klaar){
     var b=$('bkosStatus'); if(!b) return;
@@ -208,7 +208,14 @@ js = r"""
     var f=relay.wekker; if(!f) return;
     relay.wekker=null; clearTimeout(relay.wekTimer); f();
   };
+  function metLimiet(p, ms, fout, bijTijd){
+    return new Promise(function(ok, nee){
+      var t=setTimeout(function(){ if(bijTijd) bijTijd(); nee(fout); }, ms);
+      p.then(function(v){ clearTimeout(t); ok(v); }, function(e){ clearTimeout(t); nee(e); });
+    });
+  }
   function RelaySocket(boot){
+    relay.sinds=Date.now();
     window.BKOS_VIA_INTERNET=true;   // webapp: geen pincode, geen BERICHT (ingelogd met Google)
     var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null;
     var w=null, dicht=false, gemeld=false, geopend=false, gegevens=false, authOk=false, wasOffline=false, timers=[];
@@ -219,7 +226,10 @@ js = r"""
     function meldDicht(){ if(gemeld) return; gemeld=true; s.readyState=3; if(s.onclose) s.onclose({}); }   // precies één keer
     s.close=function(){
       dicht=true; stopTimers(); if(relay.wekker===start) relay.wekker=null;
-      if(w && w.onclose){ try{w.close();}catch(e){ meldDicht(); } }   // w.onclose meldt het
+      if(w && w.onclose){
+        try{w.close();}catch(e){ meldDicht(); }   // w.onclose meldt het ...
+        var ww=w; setTimeout(function(){ if(!gemeld){ ww.onclose=null; meldDicht(); } }, 2500);   // ... maar een dode verbinding (telefoon sliep) doet dat soms pas na minuten
+      }
       else setTimeout(meldDicht,0);                                     // nog geen WebSocket (wachten/token/check)
     };
     // Poging mislukt: definitief = terug naar het startscherm, anders sluiten → de webapp verbindt opnieuw
@@ -244,10 +254,12 @@ js = r"""
       if(!fbAuth.currentUser){ mislukt('Je bent niet (meer) ingelogd met Google. Log opnieuw in.', true); return; }
       relayStatus(relay.fouten?(relay.reden+' Opnieuw verbinden…'):'Verbinden met '+naam+' via internet…', true);
       var token=null, vers=relay.tokenVers;
-      fbAuth.currentUser.getIdToken(vers).then(function(tok){
+      // Niets mag eeuwig blijven hangen (na de achtergrond kan een netwerkaanvraag stil blijven staan): tijdslimieten
+      metLimiet(fbAuth.currentUser.getIdToken(vers), 15000, {code:'auth/timeout'}).then(function(tok){
         token=tok;
         // Eerst controleren (gewone https-aanvraag): bij een weigering zie je de echte reden
-        return fetchEcht(RELAY+'/check?boot='+encodeURIComponent(boot.id),{headers:{'Authorization':'Bearer '+tok}}).catch(function(){
+        var ac=window.AbortController?new AbortController():null;
+        return metLimiet(fetchEcht(RELAY+'/check?boot='+encodeURIComponent(boot.id),{headers:{'Authorization':'Bearer '+tok},signal:ac?ac.signal:undefined}), 12000, 'limiet', function(){ if(ac) try{ac.abort();}catch(e){} }).catch(function(){
           throw new Error('Geen verbinding met de BKOS-server'+(navigator.onLine?' (internet hapert?).':' (geen internet).'));
         }).then(function(r){
           return r.json().catch(function(){ return {ok:false, fout:'server antwoordt niet goed ('+r.status+')'}; }).then(function(c){ c=c||{}; c._status=r.status; return c; });
@@ -269,6 +281,7 @@ js = r"""
         relay.tokenVers=false;
         w=new WebSocket(RELAY.replace('https','wss')+'/verbind?boot='+encodeURIComponent(boot.id)+'&token='+encodeURIComponent(token));
         w.onopen=function(){ geopend=true; };
+        na(12000,function(){ if(!geopend && !dicht) mislukt('De BKOS-server antwoordt niet (internet hapert?).'); });
         w.onmessage=function(ev){
           if(dicht) return;
           if(typeof ev.data==='string' && ev.data.indexOf('{"t":"relay"')===0){
@@ -344,6 +357,8 @@ js = r"""
     if(relay.wekker){ relay.wek(); return; }
     var stil=Date.now()-(window.wsLaatste||0);
     if(huidigSocket && huidigSocket.readyState===1 && stil>10000){ relay.fouten=0; huidigSocket.close(); }
+    // Poging die al lang 'bezig' is (bv. een aanvraag die tijdens de slaap is blijven hangen): opnieuw beginnen
+    else if(huidigSocket && huidigSocket.readyState===0 && Date.now()-(relay.sinds||0)>30000){ relay.fouten=0; huidigSocket.close(); }
   }
   document.addEventListener('visibilitychange',function(){
     if(!document.hidden){ relayWakker(); if(fbAuth&&fbAuth.currentUser&&startZichtbaar()) onlineLaad(); return; }
@@ -365,7 +380,7 @@ js = r"""
       h+='<div><button class="tegel '+(b.online?'in':'uit')+'" onclick="BKOS_UI.openOnline(\''+esc(b.id)+'\')">'
         +'<span class="ico">&#127760;</span><span><b>'+esc(b.naam||'Boot')+'</b>'
         +'<small><span class="dot"></span>'+(b.online?'online':'offline')+'</small></span></button>'
-        +(b.niveau==='eigenaar'?'<a class="wifi" href="#" onclick="BKOS_UI.spraak(\''+esc(b.id)+'\');return false;">spraakbediening</a>':'')+'</div>';
+        +(b.niveau==='eigenaar'&&relaySpraak?'<a class="wifi" href="#" onclick="BKOS_UI.spraak(\''+esc(b.id)+'\');return false;">spraakbediening</a>':'')+'</div>';
     });
     $('bkosOnlineTegels').innerHTML=h;
   }
@@ -391,7 +406,7 @@ js = r"""
   function onlineLaad(){
     relayVraag('/boten').then(function(d){
       if(d&&d.ok){
-        onlineBoten=d.boten||[]; onlineTeken();
+        onlineBoten=d.boten||[]; relaySpraak=!!d.spraak; onlineTeken();
         // Eenmaal gekoppeld: bij het openen van de app meteen naar de (laatst gebruikte) boot
         if(!autoGeprobeerd && !online && !device){
           autoGeprobeerd=true;
@@ -421,8 +436,15 @@ js = r"""
   }
 
   // Zonder netwerk-endpoints (alleen WiFi): netjes falen i.p.v. 404's van github.io
+  // Alleen de eigen paden van de boordcomputer ('/bestanden', '/bericht', ...) blokkeren. Al het andere gaat gewoon
+  // door: Firebase ververst de Google-inlog via self.fetch (securetoken.googleapis.com). Tot 28 dec 2026 blokkeerde
+  // dit dat ook: na een uur (token verlopen, bv. app op de achtergrond) lukte opnieuw verbinden nooit meer, alleen
+  // de app helemaal sluiten en opnieuw openen hielp.
   function fetchUit(){ window.fetch=function(u,o){
-    if(typeof u==='string' && u.indexOf('fonts/')===0) return fetchEcht(u,o);   // lettertypen staan in de app zelf
+    var a=(typeof u==='string')?u:((u&&u.url)||'');
+    if(a.indexOf('fonts/')===0) return fetchEcht(u,o);   // lettertypen staan in de app zelf
+    var eigen=true; try{ eigen=new URL(a,location.href).origin===location.origin; }catch(e){}
+    if(!eigen) return fetchEcht(u,o);
     return Promise.reject(new Error('Alleen via WiFi'));
   }; }
   // Eigen achtergrondfoto (HAVEN-scherm) per apparaat, alleen in deze browser; de boordcomputer stuurt geen foto's.

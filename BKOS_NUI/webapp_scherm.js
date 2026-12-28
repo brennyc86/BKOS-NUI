@@ -862,11 +862,11 @@ var BKS = (function () {
     var rowW = k * DKNOP_W + (k - 1) * 6, startX = CTRL_X + ((CTRL_W - rowW) >> 1);
     return { x: startX + pos * (DKNOP_W + 6), y: [DKNOP_Y1, DKNOP_Y2, DKNOP_Y3][rij], w: DKNOP_W, h: DKNOP_H };
   }
-  function paneelKnop(x, y, w, h, label, ic, aan, mix) {
+  function paneelKnop(x, y, w, h, label, ic, aan, mix, kleurRood) {
     fillRoundRect(x, y, w, h, KNOP_R, aan ? C_SURFACE2 : C_SURFACE);
     if (aan) { drawRoundRect(x, y, w, h, KNOP_R, C_CYAN); fillRoundRect(x, y, 5, h, 3, C_CYAN); } else drawRoundRect(x, y, w, h, KNOP_R, C_SURFACE2);
     var fg = aan ? C_CYAN : C_TEXT_DIM, tw = label.length * 12;
-    if (ic === I.LAMP) { iconLamp(x + (w >> 1), y + Math.trunc(h * 3 / 8), aan, !!(S.ui && S.ui.ik), fg); tekst(label, x + ((w - tw) >> 1), y + Math.trunc(h * 6 / 8) - 8, 2, fg); }
+    if (ic === I.LAMP) { iconLamp(x + (w >> 1), y + Math.trunc(h * 3 / 8), aan, kleurRood != null ? kleurRood : !!(S.ui && S.ui.ik), fg); tekst(label, x + ((w - tw) >> 1), y + Math.trunc(h * 6 / 8) - 8, 2, fg); }
     else if (ic >= 0) { icoon(ic, x + (w >> 1), y + Math.trunc(h * 3 / 8), fg); tekst(label, x + ((w - tw) >> 1), y + Math.trunc(h * 6 / 8) - 8, 2, fg); }
     else tekst(label, x + ((w - tw) >> 1), y + (h >> 1) - 8, 2, fg);
     if (mix) fillRoundRect(x + 4, y + h - 6, w - 8, 4, 2, C_ORANGE);
@@ -876,8 +876,10 @@ var BKS = (function () {
     var lijst = S.paneel || [], totaal = Math.min(9, lijst.length);
     for (var i = 0; i < totaal; i++) {
       var p = lijst[i], r = paneelRect(i, totaal);
-      paneelKnop(r.x, r.y, r.w, r.h, (p.lb != null ? p.lb : p.naam) || '', p.ic == null ? -1 : p.ic, p.staat === 2, p.staat === 1);
-      zone(r.x, r.y, r.w, r.h, (function (idx) { return function () { return { stuur: { t: 'paneel_toggle', i: idx } }; }; })(i));
+      var li = p.ln ? lampItem(p.ln) : null;
+      paneelKnop(r.x, r.y, r.w, r.h, (p.lb != null ? p.lb : p.naam) || '', p.ic == null ? -1 : p.ic, p.staat === 2, p.staat === 1, li && li.rood != null ? !!li.rood : null);
+      zone(r.x, r.y, r.w, r.h, (function (idx) { return function () { return { stuur: { t: 'paneel_toggle', i: idx } }; }; })(i),
+           p.ln ? lampLang(li || { nr: p.ln, naam: p.lb }) : null);
     }
   }
   function interieurStatus() {
@@ -1049,9 +1051,12 @@ var BKS = (function () {
     var maxch = Math.trunc((w - 8) / 6); if (label.length > maxch && maxch > 0) label = label.substr(0, maxch);
     tekst(label, x + ((w - label.length * 6) >> 1), y, 1, aan ? C_CYAN : HV_CONTENT_UIT);
   }
+  // Lang indrukken op een lampgroep: kleur voor alleen die groep (de webapp toont de keuze, zie lampKleurKies)
+  function lampLang(it) { var nr = it.nr, naam = it.naam || ('Lamp ' + it.nr); return function () { return { lampKleur: { nr: nr, naam: naam } }; }; }
+  function lampItem(nr) { var l = (S.lampen && S.lampen.items) || []; for (var i = 0; i < l.length; i++) if (l[i].nr === nr) return l[i]; return null; }
   function hvLampTegel(it, x, y, w, h) {
     var aan = !!it.aan; tegelFrame(x, y, w, h, aan);
-    iconLamp(x + (w >> 1), y + Math.trunc(h * 3 / 8), aan, !!S.lampen.kleur, HV_CONTENT_UIT);
+    iconLamp(x + (w >> 1), y + Math.trunc(h * 3 / 8), aan, it.rood != null ? !!it.rood : !!S.lampen.kleur, HV_CONTENT_UIT);   // eigen kleur per groep
     hvLabel(it.naam || '', x, y + Math.trunc(h * 6 / 8) - 2, w, aan);
   }
   function hvOverigTegel(x, y, w, h) {
@@ -1123,7 +1128,7 @@ var BKS = (function () {
     for (var t = 0; t < totaal; t++) {
       var tx = 8 + (t % cols) * (tileW + HV_GAP), ty = gridTop + Math.trunc(t / cols) * (HV_TILE_H + HV_GAP);
       if (ty + HV_TILE_H <= HV_START_Y || ty >= HV_LIST_BOT) continue;
-      if (t < lampen.length) { hvLampTegel(lampen[t], tx, ty, tileW, HV_TILE_H); zone(tx, ty, tileW, HV_TILE_H, (function (nr) { return function () { return { stuur: { t: 'lamp_toggle', nr: nr } }; }; })(lampen[t].nr)); }
+      if (t < lampen.length) { hvLampTegel(lampen[t], tx, ty, tileW, HV_TILE_H); zone(tx, ty, tileW, HV_TILE_H, (function (nr) { return function () { return { stuur: { t: 'lamp_toggle', nr: nr } }; }; })(lampen[t].nr), lampLang(lampen[t])); }
       else if (t < lampen.length + licht.length) { var lp = licht[t - lampen.length]; hvPaneelTegel(lp.p, tx, ty, tileW, HV_TILE_H); zone(tx, ty, tileW, HV_TILE_H, (function (i) { return function () { return { stuur: { t: 'huispaneel_toggle', i: i } }; }; })(lp.i)); }
       else { hvOverigTegel(tx, ty, tileW, HV_TILE_H); zone(tx, ty, tileW, HV_TILE_H, function () { return { stuur: { t: 'interieur_toggle' } }; }); }
     }
@@ -1275,11 +1280,12 @@ var BKS = (function () {
         var bx = 4 + i * (bw + 4), aan = p.staat === 2, mix = p.staat === 1, fg = aan ? C_CYAN : C_TEXT_DIM;
         var lab = ((p.lb != null ? p.lb : p.naam) || '').substr(0, 15), tw = lab.length * 6, ic = p.ic == null ? -1 : p.ic;
         fillRoundRect(bx, DY, bw, DH, 4, aan ? C_SURFACE2 : C_SURFACE); drawRoundRect(bx, DY, bw, DH, 4, aan ? C_CYAN : C_SURFACE2);
-        if (ic === I.LAMP) { iconLamp(bx + (bw >> 1), DY + 11, aan, !!u.ik, fg); tekst(lab, bx + ((bw - tw) >> 1), DY + DH - 9, 1, fg); }
+        var li = p.ln ? lampItem(p.ln) : null;
+        if (ic === I.LAMP) { iconLamp(bx + (bw >> 1), DY + 11, aan, li && li.rood != null ? !!li.rood : !!u.ik, fg); tekst(lab, bx + ((bw - tw) >> 1), DY + DH - 9, 1, fg); }
         else if (ic >= 0) { icoon(ic, bx + (bw >> 1), DY + 11, fg); tekst(lab, bx + ((bw - tw) >> 1), DY + DH - 9, 1, fg); }
         else tekst(lab, bx + ((bw - tw) >> 1), DY + (DH >> 1) - 4, 1, fg);
         if (mix) fillRect(bx + 2, DY + DH - 4, bw - 4, 3, C_ORANGE);
-        zone(bx, DY, bw, DH, function () { return { stuur: { t: 'paneel_toggle', i: i } }; });
+        zone(bx, DY, bw, DH, function () { return { stuur: { t: 'paneel_toggle', i: i } }; }, p.ln ? lampLang(li || { nr: p.ln, naam: p.lb }) : null);
       });
     }
     navStaand(SC.MAIN);
@@ -1290,9 +1296,9 @@ var BKS = (function () {
     for (var yy = 0; yy < H; yy++) for (var xx = 0; xx < W; xx++) fb[yy * W + xx] = LUT[fotoPx(xx, yy)];
     tintFn = tintHaven;
     var X0 = 6, CW = W - UI_SB_W - 12, TH = SCY(44), BOT = NAV_Y - 8, y0 = CONTENT_Y - hvScroll;
-    function zoneIn(x, y, w, h, fn) {   // alleen het zichtbare deel is aanraakbaar (niet onder de balken)
+    function zoneIn(x, y, w, h, fn, lang) {   // alleen het zichtbare deel is aanraakbaar (niet onder de balken)
       var y1 = Math.max(y, CONTENT_Y), y2 = Math.min(y + h, BOT);
-      if (y2 > y1) zone(x, y1, w, y2 - y1, fn);
+      if (y2 > y1) zone(x, y1, w, y2 - y1, fn, lang);
     }
     function zicht(y, h) { return y + h > CONTENT_Y && y < BOT; }
     var lampen = S.lampen.items || [], huis = S.huis || [], licht = [], apps = [];
@@ -1321,7 +1327,7 @@ var BKS = (function () {
     for (var t = 0; t < totaal; t++) {
       var tx = X0 + (t % 2) * (tileW + HV_GAP), ty = gridTop + Math.trunc(t / 2) * (TH + HV_GAP);
       if (!zicht(ty, TH)) continue;
-      if (t < lampen.length) { hvLampTegel(lampen[t], tx, ty, tileW, TH); zoneIn(tx, ty, tileW, TH, (function (nr) { return function () { return { stuur: { t: 'lamp_toggle', nr: nr } }; }; })(lampen[t].nr)); }
+      if (t < lampen.length) { hvLampTegel(lampen[t], tx, ty, tileW, TH); zoneIn(tx, ty, tileW, TH, (function (nr) { return function () { return { stuur: { t: 'lamp_toggle', nr: nr } }; }; })(lampen[t].nr), lampLang(lampen[t])); }
       else if (t < lampen.length + licht.length) { var lp = licht[t - lampen.length]; hvPaneelTegel(lp.p, tx, ty, tileW, TH); zoneIn(tx, ty, tileW, TH, (function (i) { return function () { return { stuur: { t: 'huispaneel_toggle', i: i } }; }; })(lp.i)); }
       else { hvOverigTegel(tx, ty, tileW, TH); zoneIn(tx, ty, tileW, TH, function () { return { stuur: { t: 'interieur_toggle' } }; }); }
     }

@@ -31,6 +31,14 @@ int main() {
     t("omvormer uit", SHZ_UIT, 0, 0, -1, "omvormer");
     t("dek licht aan", SHZ_AAN, 1, 0, -1, "dek");
     t("", SHZ_GEEN, 0, 0, -1, "");
+    // Kleur per lampgroep (0.2.261228): één groep wit, of alles rood
+    t("lampen vooronder wit", SHZ_WIT, 1, 0, -1, "vooronder");
+    t("alle lampen rood", SHZ_ROOD, 1, 1, -1, "");
+    // Geen weigerlijst op naam meer: dit zijn gewone uitgangen (de firmware beslist per poort, VIA SPRAAK)
+    t("marifoon aan", SHZ_AAN, 0, 0, -1, "marifoon");
+    t("stuurautomaat uit", SHZ_UIT, 0, 0, -1, "stuurautomaat");
+    t("zet de ankerlier aan", SHZ_AAN, 0, 0, -1, "ankerlier");
+    t("lier uit", SHZ_UIT, 0, 0, -1, "lier");
     g("230 v", "**230", true);  g("omvormer", "**230", true); g("230", "230V", true);
     g("tv", "**tv", true);      g("televisie", "**TV", true);  g("dek", "**E_dek", true);
     g("deklicht", "**E_dek", true); g("salon", "Salon", true); g("voor onder", "vooronder", true);

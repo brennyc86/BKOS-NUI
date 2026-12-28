@@ -19,19 +19,23 @@ Je hoeft niets aan de opdracht of de software te veranderen.
 |---|---|
 | lampen aan | alle binnenlampen aan |
 | lampen uit, alles uit | alle binnenlampen uit |
-| lampen wit, alle verlichting rood | alle binnenlampen aan, in die kleur |
+| lampen wit, alle verlichting rood | alle binnenlampen aan, in die kleur (losse groepskleuren vervallen) |
 
 **Eén lampgroep** (de naam uit CONFIG → BOOT → LAMPEN)
 
 | Je zegt | Wat er gebeurt |
 |---|---|
 | lampen salon aan | groep Salon aan |
-| lampen vooronder rood | groep Vooronder aan, rood |
+| lampen vooronder wit | groep Vooronder aan, wit; de andere lampen blijven zoals ze zijn |
 | licht kajuit uit | groep Kajuit uit |
 | lamp 3 aan | groep 3 (als die nog geen naam heeft) |
 
-Let op: wit of rood geldt voor alle binnenlampen samen, net als op het scherm.
-Staan er andere lampen aan, dan krijgen die dezelfde kleur. Siri zegt dat er dan bij.
+Wit of rood bij één groep geldt alleen voor die groep. Zo kan het vooronder wit zijn
+terwijl de salon rood blijft (handig 's nachts onderweg). Op het scherm en in de webapp
+doe je hetzelfde door een lampgroep **lang ingedrukt** te houden.
+Kies je daarna de kleur voor alles ("alle lampen rood", "licht wit", of WIT/ROOD op het
+scherm), of wisselt de kleur vanzelf (AUTO bij zonsondergang, andere vaarmodus), dan zijn
+alle lampen weer gelijk.
 
 **Vaarmodus**
 
@@ -62,25 +66,22 @@ Apparaten kunnen alleen **aan** of **uit**.
 
 ## Wat nooit kan
 
-- **Ingangen.** Die worden nooit aangestuurd.
+- **Ingangen.** Die worden nooit aangestuurd. Motor en dynamo zijn ingangen, dus die ook niet.
 - Uitgangen die de Bootcomputer zelf stuurt: navigatieverlichting (`**L_...`),
   de lampkanalen (`**IL_...`) en de vaarmodus-relais (`**haven`, `**zeilen`, `**motor`, `**anker`).
   Bedien die via "lampen ..." en "vaarmodus ...".
 
-## Kritieke apparaten: eerst zelf toestaan
+## Een apparaat uitzetten voor spraak
 
-Een uitgang met een van deze woorden in de naam mag standaard **niet** via spraak:
-motor, dynamo, bilge, lens(pomp), pomp, start, gas, brand(stof), anker(lier), lier, schroef,
-stuur, (auto)pilot, navi, accu, hoofd(schakelaar), alarm, marifoon, vhf, ais, radar, walstroom.
+Elke andere uitgang mag standaard via spraak: ook de marifoon, de stuurautomaat, een lier
+of het anker. Spraak zet zo'n apparaat alleen aan of uit, het bedient het niet.
 
-Siri zegt dan: "Lenspomp mag niet via spraak."
-
-Wil je het toch, bijvoorbeeld voor een waterpomp:
+Wil je een uitgang niet via spraak kunnen schakelen:
 
 1. CONFIG → IO CONFIG, tik op de uitgang.
-2. Bij **VIA SPRAAK** kies je **JA**. Tik op **OPSLAAN**.
+2. Bij **VIA SPRAAK** kies je **NEE**. Tik op **OPSLAAN**.
 
-Zo kun je ook een gewoon apparaat juist uitsluiten: kies **NEE**.
+Siri zegt dan: "Lier staat uit voor spraak."
 De keuze hoort bij de naam. Heb je twee uitgangen die hetzelfde heten, dan geldt hij voor allebei.
 Zet de keuze op de Bootcomputer die online is (die ontvangt de opdracht).
 
@@ -125,7 +126,8 @@ Opdrachten uit de eerste versie (`?c=licht-wit`, `?c=tv-aan`) blijven werken.
 |---|---|
 | Salon is rood. / Tv is aan. / Vaarmodus is nu zeilen. | Gelukt. |
 | Ik ken geen lampen ... / Ik ken geen ... op deze boot. | Die naam bestaat niet. Kijk hoe de lampgroep of uitgang heet. |
-| ... mag niet via spraak. | Kritiek apparaat. Zet VIA SPRAAK op JA bij de uitgang. |
+| ... staat uit voor spraak. | Bij die uitgang staat VIA SPRAAK op NEE. Zet hem op JA in IO CONFIG. |
+| ... is een ingang. | Ingangen (ook motor en dynamo) worden nooit geschakeld. |
 | ... kan niet via spraak. | Een ingang of iets wat de Bootcomputer zelf stuurt. |
 | ... kan alleen aan of uit. | Wit of rood gezegd bij een apparaat. |
 | Zeg erbij: aan, uit, wit of rood. | Siri hoorde een naam maar geen actie. |

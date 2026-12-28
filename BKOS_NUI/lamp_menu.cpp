@@ -1,4 +1,6 @@
-// lamp_menu.ino — zie lamp_menu.h. Bewust geen library-types in de signaturen (prototype-hoisting).
+// lamp_menu.cpp — zie lamp_menu.h. Een .cpp (geen .ino): de Arduino-prototypegenerator kent het
+// functiepointertype lamp_na_fn niet als hij de prototypes bovenaan het sketch zet.
+#include <Arduino.h>
 #include "lamp_menu.h"
 #include "app_state.h"   // actief_scherm, scherm_bouwen, state_save
 #include "hw_scherm.h"   // tft, TFT_W/TFT_H
@@ -6,7 +8,6 @@
 #include "io.h"          // io_lamp_kleur_zet/io_lamp_rood, io_verlichting_update
 #include "lamp.h"        // lamp_aan, lamp_label
 #include "bkos_net.h"    // net_io_apparaat_toggle, net_app_staat_sturen
-#include "logboek.h"
 
 static int        _lt_nr = 0;          // uitgestelde tik op lampgroep (0 = geen)
 static lamp_na_fn _lt_na = nullptr;

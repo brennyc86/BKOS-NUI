@@ -482,7 +482,9 @@ static bool _ins_download(int idx) {
             http.setTimeout(20000);
             code = http.GET();
             _laatste_tls[0] = '\0';
+#if PLATFORM_ESP32
             if (code <= 0) sc.lastError(_laatste_tls, sizeof(_laatste_tls));   // reden van de TLS-fout (bv. geheugen)
+#endif
             if (code == 200) {
                 // getSize() (Content-Length) vóór getString() opvragen -- een
                 // verbinding die halverwege wegvalt (precies het soort hik dat

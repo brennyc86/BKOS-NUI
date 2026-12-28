@@ -209,6 +209,12 @@
 #else
   #define PLATFORM_FREE_HEAP() ((unsigned)ESP.getFreeHeap())
 #endif
+// Vrij INTERN geheugen (zonder PSRAM), O(1). Nooit heap_caps_get_largest_free_block (herstarts).
+#if PLATFORM_PICO
+  #define PLATFORM_FREE_INTERN() ((size_t)rp2040.getFreeHeap())
+#else
+  #define PLATFORM_FREE_INTERN() ((size_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL))
+#endif
 
 // ─── Herstart ─────────────────────────────────────────────────────────────────
 #if PLATFORM_PICO
@@ -227,6 +233,11 @@
       xTaskCreatePinnedToCore((fn), (naam), (stack), (param), (prio), (handle), 0)
 #endif
 
+// ─── RTC-geheugen dat een herstart overleeft: alleen op de ESP32 ─────────────
+#if PLATFORM_PICO && !defined(RTC_NOINIT_ATTR)
+  #define RTC_NOINIT_ATTR
+#endif
+
 // ─── FreeRTOS stubs voor RP2040 ──────────────────────────────────────────────
 #if PLATFORM_PICO && !defined(INC_FREERTOS_H)
   struct tskTaskControlBlock;
@@ -236,5 +247,6 @@
   #define pdTRUE             ((BaseType_t)1)
   #define portTICK_PERIOD_MS 1
   #define vTaskDelay(ms)     delay((unsigned long)(ms))
+  #define pdMS_TO_TICKS(ms)  ((TickType_t)(ms))
   static inline void vTaskDelete(TaskHandle_t) {}
 #endif

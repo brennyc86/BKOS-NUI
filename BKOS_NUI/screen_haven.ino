@@ -742,22 +742,26 @@ void haven_terug_knop_teken(int y0) {
 // Zelfde indeling in de webapp (webapp_scherm.js, schermHavenStaand).
 #define HVS_X0  6
 #define HVS_W   (TFT_W - UI_SB_W - 12)
-struct _HvsLay { int grid_top, lamp_w, apps_lbl_y, app_grid_top, app_sq, hoogte; };
-static void _hvs_layout(int y0, _HvsLay& L) {
-    L.grid_top = HV_VERLICHT_GRID_TOP(y0, HVS_W);
-    L.lamp_w   = (HVS_W - HV_GAP) / 2;
-    int rijen  = (_hv_verlicht_totaal() + 1) / 2;
-    int na     = L.grid_top + rijen * (HV_TILE_H + HV_GAP);
-    L.apps_lbl_y   = na + 4;
-    L.app_grid_top = L.apps_lbl_y + HV_SECTIE_H;
-    L.app_sq       = (HVS_W - 2 * HV_GAP) / 3;
-    int ra = (hv_paneel_cnt + 2) / 3;
-    L.hoogte = (hv_paneel_cnt > 0 ? L.app_grid_top + ra * (L.app_sq + HV_GAP) : na) - y0;
-}
-static void _hvs_app_rect(const _HvsLay& L, int i, int* tx, int* ty) {
-    *tx = HVS_X0 + (i % 3) * (L.app_sq + HV_GAP);
-    *ty = L.app_grid_top + (i / 3) * (L.app_sq + HV_GAP);
-}
+// Lidfuncties i.p.v. vrije functies met _HvsLay in de signatuur: die laatste zet de Arduino-
+// prototypegenerator bovenaan het sketch, vóór deze struct (brak WROOM/CYD sinds november).
+struct _HvsLay {
+    int grid_top, lamp_w, apps_lbl_y, app_grid_top, app_sq, hoogte;
+    void maak(int y0) {
+        grid_top = HV_VERLICHT_GRID_TOP(y0, HVS_W);
+        lamp_w   = (HVS_W - HV_GAP) / 2;
+        int rijen  = (_hv_verlicht_totaal() + 1) / 2;
+        int na     = grid_top + rijen * (HV_TILE_H + HV_GAP);
+        apps_lbl_y   = na + 4;
+        app_grid_top = apps_lbl_y + HV_SECTIE_H;
+        app_sq       = (HVS_W - 2 * HV_GAP) / 3;
+        int ra = (hv_paneel_cnt + 2) / 3;
+        hoogte = (hv_paneel_cnt > 0 ? app_grid_top + ra * (app_sq + HV_GAP) : na) - y0;
+    }
+    void app_rect(int i, int* tx, int* ty) const {
+        *tx = HVS_X0 + (i % 3) * (app_sq + HV_GAP);
+        *ty = app_grid_top + (i / 3) * (app_sq + HV_GAP);
+    }
+};
 #endif
 
 void screen_haven_teken() {
@@ -766,9 +770,9 @@ void screen_haven_teken() {
     {
         haven_achtergrond_teken();
         int y0 = HV_START_Y - hv_scroll_y;
-        _HvsLay L; _hvs_layout(y0, L);
+        _HvsLay L; L.maak(y0);
         hv_max_scroll = max(0, (HV_START_Y + L.hoogte + 8) - HV_LIST_BOT);
-        if (hv_scroll_y > hv_max_scroll) { hv_scroll_y = hv_max_scroll; y0 = HV_START_Y - hv_scroll_y; _hvs_layout(y0, L); }
+        if (hv_scroll_y > hv_max_scroll) { hv_scroll_y = hv_max_scroll; y0 = HV_START_Y - hv_scroll_y; L.maak(y0); }
         _hv_verlichting_teken(HVS_X0, HVS_W, y0, 2, L.lamp_w);
         if (hv_paneel_cnt > 0) {
             if (L.apps_lbl_y + HV_SECTIE_H > HV_START_Y && L.apps_lbl_y < HV_LIST_BOT) {
@@ -776,7 +780,7 @@ void screen_haven_teken() {
                 tft.setCursor(HVS_X0, L.apps_lbl_y + 4); tft.print("APPARATEN");
             }
             for (int i = 0; i < hv_paneel_cnt; i++) {
-                int tx, ty; _hvs_app_rect(L, i, &tx, &ty);
+                int tx, ty; L.app_rect(i, &tx, &ty);
                 if (ty + L.app_sq <= HV_START_Y || ty >= HV_LIST_BOT) continue;
                 _hv_paneel_teken(hv_paneel_idx[i], tx, ty, L.app_sq, L.app_sq);
             }
@@ -946,9 +950,9 @@ void screen_haven_run(int x, int y, bool aanraking) {
 #if SCREEN_SMALL
     // ── APPARATEN (staand: scrollt mee, 3 naast elkaar) ──
     {
-        _HvsLay L; _hvs_layout(y0, L);
+        _HvsLay L; L.maak(y0);
         for (int i = 0; i < hv_paneel_cnt; i++) {
-            int tx, ty; _hvs_app_rect(L, i, &tx, &ty);
+            int tx, ty; L.app_rect(i, &tx, &ty);
             if (x >= tx && x < tx + L.app_sq && y >= ty && y < ty + L.app_sq) {
                 int pidx = hv_paneel_idx[i];
                 _hv_paneel_toggle(pidx);

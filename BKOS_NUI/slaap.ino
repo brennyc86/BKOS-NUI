@@ -526,7 +526,11 @@ static void _bw_lees() {
     _bw_magic = 0;
 #endif
 }
+#if PLATFORM_ESP32
 const char* bkos_bewaker_rapport() { _bw_lees(); return _bw_vorig; }
+#else
+const char* bkos_bewaker_rapport() { _bw_lees(); return ""; }
+#endif
 
 const char* bkos_sporen_rtc() {
     static char b[64] = "";

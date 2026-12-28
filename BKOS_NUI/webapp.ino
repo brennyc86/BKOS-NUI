@@ -155,7 +155,7 @@ static bool _http_handlers_klaar = false;
 // Alle pincode-controles van de webpagina lopen via pin_bewaking (vertraging na foute pogingen,
 // zwarte lijst). _pin_status/_pin_wacht bevatten de uitkomst van de laatste controle, zodat
 // /verify de client kan vertellen dat hij geblokkeerd is.
-static PinStatus _pin_status = PINSTAT_OK;
+static PinBewStatus _pin_status = PINSTAT_OK;
 static uint32_t  _pin_wacht  = 0;
 static int _pin_niveau_van(const String& ingevoerd) {
     uint8_t id[6];

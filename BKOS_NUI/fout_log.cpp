@@ -1,7 +1,9 @@
 #include "logboek.h"
-#include <esp_heap_caps.h>
 #include "fout_log.h"
 #include "platform.h"
+#if PLATFORM_ESP32
+#include <esp_heap_caps.h>
+#endif
 #include "app_state.h"
 #include "ota.h"
 #include "screen_info.h"   // info_boot_naam() — "op naam van de boot", zie Lua bkos.fout.rapport()
@@ -152,7 +154,7 @@ static void _flog_taak(void* param) {
         // (interrupts uit) vast; dat duurde >300 ms -> interrupt-waakhond op kern 0 -> crash, die zich als
         // "taak-waakhond" voordeed (crash-vanger .12: taak fout_log, multi_heap_get_info_tlsf). Alleen het
         // vrije totaal (O(1)) gebruiken.
-        size_t vrij = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        size_t vrij = PLATFORM_FREE_INTERN();
         logboek_log("melding: versturen (%s) | RAM %u", p->soort ? p->soort : "fout", (unsigned)vrij);
         // .17: op de S3 staan de grote TLS-blokken in PSRAM (online_tls_psram); daar kost een melding nog maar
         // ±10-15 KB intern. De oude 60 KB werd op de master (±42 KB vrij sinds online toegang) nooit gehaald:

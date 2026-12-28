@@ -902,7 +902,11 @@ static void netwerk_taak(void* param) {
                 bool bekend = false; WifiCred wc[WIFI_MAX_CREDS]; int cnt = _wc_laad(wc);
                 for (int i = 0; i < cnt; i++) if (_wv_master[0] && !strcmp(wc[i].ssid, _wv_master)) bekend = true;
                 bool sta_zicht = false, ap_zicht = false;
+#if PLATFORM_PICO
+                int ns = WiFi.scanNetworks();
+#else
                 int ns = WiFi.scanNetworks(false, false);
+#endif
                 for (int s = 0; s < ns; s++) {
                     if (bekend && WiFi.SSID(s) == _wv_master) sta_zicht = true;
                     if (_wv_ap()[0] && WiFi.SSID(s) == _wv_ap()) ap_zicht = true;

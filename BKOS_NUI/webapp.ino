@@ -28,6 +28,7 @@
 #include "wifi.h"           // wifi_mac_voor_ip()
 #include "slaap.h"          // crash-spoor (bkos_spoor) + /status
 #include "fout_log.h"      // fout_log_token_zet/_aanwezig — token plakken via webapp
+#include "smarthome.h"     // /smarthome: Siri-opdrachten aan boord (CONFIG → TOEGANG → SMARTHOME)
 #include <WebServer.h>
 #include "esp_heap_caps.h"   // heap_caps_get_free_size() — diagnose intern RAM
 
@@ -335,6 +336,18 @@ void webapp_setup() {
         s += "dns: "; s += (unsigned long)dns_veilig_vragen(); s += " opvragingen via lwIP-taak, "; s += (unsigned long)dns_veilig_te_laat(); s += " te late antwoorden weggegooid\n";
         bkos_diag_tekst(s);
         _http.send(200, "text/plain; charset=utf-8", s);
+    });
+
+    // Spraakbediening aan boord (Siri "URL-inhoud ophalen"): /smarthome?c=licht-wit&k=<sleutel>.
+    // Alleen de vaste lijst uit smarthome.ino; uit zolang CONFIG → TOEGANG → SMARTHOME uit staat.
+    _http.on("/smarthome", HTTP_ANY, []() {
+        bkos_spoor("http:/smarthome");
+        char t[64];
+        int code = 403;
+        if (!smarthome_is_aan()) snprintf(t, sizeof(t), "Smarthome staat uit op de boordcomputer.");
+        else if (!smarthome_sleutel_ok(_http.arg("k").c_str())) snprintf(t, sizeof(t), "Sleutel klopt niet.");
+        else code = smarthome_opdracht(_http.arg("c").c_str(), "lokaal", t, sizeof(t));
+        _http.send(code, "text/plain; charset=utf-8", t);
     });
 
     // Bootkeuze: via bkos.local alle computers in het netwerk, via <scheepsnaam>.local alleen de

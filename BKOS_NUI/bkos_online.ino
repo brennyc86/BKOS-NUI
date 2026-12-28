@@ -18,6 +18,7 @@
 #include "gast.h"
 #include "wifi.h"        // wifi_verbonden, wifi_ota_modus
 #include "app_state.h"   // scherm_bouwen
+#include "smarthome.h"   // s-frames: spraakopdrachten via de relay
 
 #define ONLINE_HOST "bkos-relay.brennycc86.workers.dev"
 #define ONLINE_PAD  "/apparaat/verbind"
@@ -322,6 +323,19 @@ void online_verwerk() {
                     }
                     logboek_log("online: onbekende app-klant %d, opnieuw aanmelden gevraagd", c);
                 }
+            }
+        } else if (t == 's') {                         // s<n>|<opdracht>  → s<n>|<code>|<tekst>
+            // Spraakopdracht (Siri/Google) via de relay. De relay heeft zijn eigen spraaksleutel al
+            // gecontroleerd; hier beslist de boordcomputer zelf (SMARTHOME aan + vaste lijst).
+            const char* a = strchr(p, '|');
+            int nr = atoi(p + 1);
+            char tekst[64];
+            int code = a ? smarthome_opdracht(a + 1, "online", tekst, sizeof(tekst)) : 400;
+            if (!a) snprintf(tekst, sizeof(tekst), "Onbekende opdracht.");
+            char* q = (char*)heap_caps_malloc(96, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (q) {
+                snprintf(q, 96, "s%d|%d|%s", nr, code, tekst);
+                if (xQueueSend(_uit_q, &q, 0) != pdTRUE) { free(q); _weg++; }
             }
         } else if (t == 'k') {                         // k<code>|<seconden>|<leden>
             const char* a = strchr(p, '|');

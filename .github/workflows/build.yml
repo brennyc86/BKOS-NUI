@@ -3,7 +3,8 @@ name: Build Firmware
 on:
   workflow_dispatch:   # handmatig starten via Actions > Run workflow
   push:
-    branches: [main]
+    # smarthome-*: testbranches. Die bouwen alleen (grootte + fouten), committen geen firmware.
+    branches: [main, 'smarthome-*']
     paths:
       - 'BKOS_NUI/**.ino'
       - 'BKOS_NUI/**.h'
@@ -96,6 +97,8 @@ jobs:
               grep -E "error|Error|undefined reference" compile_s3.log | head -15 | while IFS= read -r l; do echo "::error::${l}"; done
               exit 1
             }
+          # Flashgebruik als annotatie (leesbaar via de openbare check-runs-API)
+          grep -E "Sketch uses|Global variables use" compile_s3.log | while IFS= read -r l; do echo "::notice::S3 ${l}"; done
 
       - name: Bewaar ELF (crashfoto/coredump ontleden)
         uses: actions/upload-artifact@v4
@@ -125,6 +128,7 @@ jobs:
           python3 "$GEN" BKOS_NUI/partitions_s3_16mb_spiffs.csv build_esp32s3/BKOS_NUI.ino.partitions_spiffs.bin
 
       - name: Commit ESP32-S3 firmware
+        if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
         run: |
           git config user.name  "GitHub Actions"
           git config user.email "actions@github.com"
@@ -199,6 +203,7 @@ jobs:
             BKOS_NUI/
 
       - name: Commit WROOM firmware
+        if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
         run: |
           git config user.name  "GitHub Actions"
           git config user.email "actions@github.com"
@@ -254,6 +259,7 @@ jobs:
             BKOS_NUI/
 
       - name: Commit CYD28 firmware
+        if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
         run: |
           git config user.name  "GitHub Actions"
           git config user.email "actions@github.com"
@@ -309,6 +315,7 @@ jobs:
             BKOS_NUI/
 
       - name: Commit CYD40H firmware
+        if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
         run: |
           git config user.name  "GitHub Actions"
           git config user.email "actions@github.com"
@@ -364,6 +371,7 @@ jobs:
             BKOS_NUI/
 
       - name: Commit CYD40V firmware
+        if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
         run: |
           git config user.name  "GitHub Actions"
           git config user.email "actions@github.com"
@@ -417,6 +425,7 @@ jobs:
             BKOS_NUI/
 
       - name: Commit Pico firmware
+        if: ${{ !startsWith(github.ref_name, 'smarthome-') }}   # testbranches: niets terugcommitten
         run: |
           git config user.name  "GitHub Actions"
           git config user.email "actions@github.com"

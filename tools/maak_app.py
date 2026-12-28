@@ -136,7 +136,7 @@ js = r"""
       INF='b4b05a01-5d3e-4c6b-9a77-0c4b05000004';
   var LS='bkos_app_boten';
   var device=null, info=null, huidigId=null, huidigSocket=null;
-  var RELAY='https://bkos-relay.brennycc86.workers.dev', online=null, onlineBoten=[], fbAuth=null;
+  var RELAY='https://bkos-relay.brennycc86.workers.dev', online=null, onlineBoten=[], fbAuth=null, relaySpraak=false;   // relaySpraak: de relay kent /spraakinstelling (meldt hij zelf in /boten)
   var FB={apiKey:"AIzaSyAaA8n67JaBUmjMJfOJsxBGBOUS7foOfJA",authDomain:"brennycc86-apps.firebaseapp.com",projectId:"brennycc86-apps",
           appId:"1:144197829489:web:7ded3fe52355e9f9f92cd0"};
   var bekend={};   // id -> {id,naam,boot,ip,ap,dev,gezien}
@@ -365,7 +365,7 @@ js = r"""
       h+='<div><button class="tegel '+(b.online?'in':'uit')+'" onclick="BKOS_UI.openOnline(\''+esc(b.id)+'\')">'
         +'<span class="ico">&#127760;</span><span><b>'+esc(b.naam||'Boot')+'</b>'
         +'<small><span class="dot"></span>'+(b.online?'online':'offline')+'</small></span></button>'
-        +(b.niveau==='eigenaar'?'<a class="wifi" href="#" onclick="BKOS_UI.spraak(\''+esc(b.id)+'\');return false;">spraakbediening</a>':'')+'</div>';
+        +(b.niveau==='eigenaar'&&relaySpraak?'<a class="wifi" href="#" onclick="BKOS_UI.spraak(\''+esc(b.id)+'\');return false;">spraakbediening</a>':'')+'</div>';
     });
     $('bkosOnlineTegels').innerHTML=h;
   }
@@ -391,7 +391,7 @@ js = r"""
   function onlineLaad(){
     relayVraag('/boten').then(function(d){
       if(d&&d.ok){
-        onlineBoten=d.boten||[]; onlineTeken();
+        onlineBoten=d.boten||[]; relaySpraak=!!d.spraak; onlineTeken();
         // Eenmaal gekoppeld: bij het openen van de app meteen naar de (laatst gebruikte) boot
         if(!autoGeprobeerd && !online && !device){
           autoGeprobeerd=true;

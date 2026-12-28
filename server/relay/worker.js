@@ -163,7 +163,8 @@ export default {
       if (!g) { await logFout(env, '/boten', laatsteReden); return json({ ok: false, fout: 'niet ingelogd (' + laatsteReden + ')' }, 401); }
       const r = await env.DB.prepare('SELECT b.id, b.naam, b.online, b.gezien, l.niveau FROM leden l JOIN boten b ON b.id = l.boot WHERE l.uid = ? ORDER BY b.naam')
         .bind(g.uid).all();
-      return json({ ok: true, gebruiker: { email: g.email, naam: g.naam }, boten: r.results || [] });
+      // spraak: deze relay kent /spraakinstelling (de app toont de link 'spraakbediening' pas dan)
+      return json({ ok: true, gebruiker: { email: g.email, naam: g.naam }, boten: r.results || [], spraak: true });
     }
     if (pad === '/ontkoppel' && req.method === 'POST') {
       const g = await gebruiker(bearer(req));

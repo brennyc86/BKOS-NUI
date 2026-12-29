@@ -89,6 +89,12 @@ bool io_naam_match(int kanaal, const char* naam);    // tolerant: "**" optioneel
 String io_naam_clean(int kanaal);
 byte  io_licht_staat(int kanaal);
 void  io_verlichting_update();
+// Handmatige schakeling (IO-scherm/webapp IO-tab, ook op verzoek van een andere computer) van een EIGEN uitgang
+// die BKOS zelf stuurt (vaarmodus-relais, **L_, **IL_): blijft staan tot een gebeurtenis voor dat kanaal
+// (andere vaarmodus/verlichtingsmodus, AUTO donker/licht, die lampgroep geschakeld). Zie io_handmatig.h.
+void  io_handmatig_gezet(int kanaal);    // aanroepen NA het zetten van io_output[kanaal]
+bool  io_handmatig_lokaal(int kanaal);   // eigen kanaal staat handmatig
+bool  io_handmatig(int kanaal);          // idem, ook voor kanalen van andere computers (gedeelde IO)
 void  io_zekering_check();
 byte  io_apparaat_staat3(const char* prefix);  // 0=all off, 1=mix, 2=all on
 void  io_apparaat_toggle(const char* prefix);

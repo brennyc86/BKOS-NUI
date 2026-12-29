@@ -40,6 +40,7 @@ struct IoDeelComp {
     uint8_t  out[MAX_IO_KANALEN];
     uint8_t  in[MAX_IO_KANALEN];
     uint8_t  richting[MAX_IO_KANALEN];
+    uint8_t  hand[(MAX_IO_KANALEN + 7) / 8];   // kanalen die daar handmatig staan (alleen voor de weergave)
     char     namen[MAX_IO_KANALEN][IO_NAAM_LEN];
 };
 static IoDeelComp* _comp[IO_DEEL_MAX_COMP] = {nullptr};
@@ -187,6 +188,15 @@ void io_deel_wis() {
 // ─── Opvragen ─────────────────────────────────────────────────────────────────
 bool io_is_lokaal(int k) { return k >= 0 && k < io_zichtbaar(); }
 
+bool io_handmatig(int k) {   // ook voor een kanaal van een andere computer (bitmap uit zijn toestandspakket)
+    if (io_is_lokaal(k)) return io_handmatig_lokaal(k);
+    int j = k - io_ext_basis;
+    if (j < 0 || j >= io_ext_cnt) return false;
+    const IoDeelComp* d = _comp[_ext_comp[j]];
+    int i = _ext_idx[j];
+    return d && d->geldig && ((d->hand[i >> 3] >> (i & 7)) & 1);
+}
+
 int io_comp_van(int k) {
     if (io_is_lokaal(k)) return io_eigen_comp;
     int j = k - io_ext_basis;
@@ -248,6 +258,7 @@ static void _lokaal_zet(int idx, uint8_t staat) {
     }
     io_gewijzigd[idx]  = true;
     io_direct_aanvraag = true;
+    io_handmatig_gezet(idx);   // handmatig geschakeld op een andere computer: ook hier respecteren
     _dz_ontv++;
     if (!_eigen_zet_ms) _eigen_zet_ms = millis() ? millis() : 1;
 }
@@ -335,6 +346,17 @@ static void _stuur_state(uint8_t c, bool eigen, int naar_peer, int behalve_peer)
         for (int i = 0; i < ch; i++) buf[p++] = d ? d->out[off + i] : io_output[off + i];
         for (int i = 0; i < ch; i++) buf[p++] = d ? d->in[off + i] : (io_kanaal_input_effectief(off + i) ? 1 : 0);
         for (int i = 0; i < ch; i++) buf[p++] = d ? d->richting[off + i] : io_richting[off + i];
+        // 0.2.261229: daarachter een bitmap van handmatig gezette kanalen (oudere computers lezen dit niet)
+        int nb = (ch + 7) / 8;
+        if (p + nb <= (int)sizeof(buf)) {
+            for (int i = 0; i < nb; i++) buf[p + i] = 0;
+            for (int i = 0; i < ch; i++) {
+                int k = off + i;
+                bool h = d ? ((d->hand[k >> 3] >> (k & 7)) & 1) : io_handmatig_lokaal(k);
+                if (h) buf[p + (i >> 3)] |= (uint8_t)(1 << (i & 7));
+            }
+            p += nb;
+        }
         if (naar_peer == -2)      net_deel_naar_master(NET_MSG_DEEL_STATE, buf, p, false);
         else if (naar_peer >= 0)  net_deel_naar_peer(naar_peer, NET_MSG_DEEL_STATE, buf, p);
         else                      net_deel_naar_alle(NET_MSG_DEEL_STATE, buf, p, behalve_peer);
@@ -744,6 +766,15 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
         for (int i = 0; i < ch; i++) d->out[off + i]      = q[i];
         for (int i = 0; i < ch; i++) d->in[off + i]       = q[ch + i];
         for (int i = 0; i < ch; i++) d->richting[off + i] = q[2 * ch + i];
+        {   // handmatig-bitmap (ontbreekt bij een oudere afzender: dan niets handmatig)
+            bool met = len >= 5 + mn + 3 * ch + (ch + 7) / 8;
+            const uint8_t* hb = &q[3 * ch];
+            for (int i = 0; i < ch; i++) {
+                int k = off + i;
+                bool h = met && ((hb[i >> 3] >> (i & 7)) & 1);
+                if (h) d->hand[k >> 3] |= (uint8_t)(1 << (k & 7)); else d->hand[k >> 3] &= (uint8_t)~(1 << (k & 7));
+            }
+        }
         if (indeling) for (int i = 0; i < cnt; i++) if (!d->namen[i][0]) snprintf(d->namen[i], IO_NAAM_LEN, "...");
         d->geldig = true; d->gezien_ms = millis();
         _dz_st_in++;
@@ -1127,6 +1158,7 @@ bool io_deel_lamp_volgt_master() { return net_modus != NET_MASTER && _lamp_van_m
 bool io_deel_lamp_volgt_master() { return false; }
 
 bool io_is_lokaal(int k) { return k >= 0 && k < io_zichtbaar(); }
+bool io_handmatig(int k) { return io_handmatig_lokaal(k); }
 int  io_comp_van(int k) { return 0; }
 bool io_deel_actief() { return false; }
 int  io_weergave_kanaal(int p) { return p; }

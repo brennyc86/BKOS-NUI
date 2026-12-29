@@ -1066,10 +1066,15 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
     case NET_MSG_APP_STATE: {
         if (pkt.modus == NET_MASTER && net_modus != NET_MASTER &&
             net_master_bekend() && _mac_gelijk(mac, net_master_mac)) {
-            // Van master → slave: werk display-staat bij en herteken scherm
+            // Van master → slave: de master beslist over vaarmodus en verlichting. Sinds de gedeelde IO drijft
+            // de slave zijn eigen modules, dus bij een ECHTE wijziging ook zijn eigen verlichting herberekenen
+            // (een herhaald bericht met dezelfde stand is geen gebeurtenis: handmatige schakelingen blijven staan).
+            bool anders = vaar_modus != (byte)pkt.data[0] || licht_instelling != (byte)pkt.data[1] ||
+                          licht_cfg_idx != (byte)pkt.data[2];
             vaar_modus       = (byte)pkt.data[0];
             licht_instelling = (byte)pkt.data[1];
             licht_cfg_idx    = (byte)pkt.data[2];
+            if (anders) io_verlichting_update();
             if (actief_scherm == SCREEN_MAIN) scherm_bouwen = true;
         } else if (pkt.modus != NET_MASTER && net_modus == NET_MASTER &&
                    idx >= 0 && net_peers[idx].bevestigd) {
@@ -1322,6 +1327,7 @@ static void _kanaal_zet(int k, uint8_t staat) {   // staat = IO_AAN / IO_UIT / N
     }
     io_gewijzigd[k]    = true;
     io_direct_aanvraag = true;
+    io_handmatig_gezet(k);   // BKOS-gestuurde uitgang (L_/IL_/vaarmodus-relais): handmatige stand respecteren
 }
 
 void net_io_kanaal_zet(int kanaal, uint8_t staat) { _kanaal_zet(kanaal, staat); }

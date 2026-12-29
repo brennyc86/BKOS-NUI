@@ -1,5 +1,6 @@
 #include "io_deel.h"   // gedeelde IO: kanalen van andere computers achter de eigen kanalen
 #include "io.h"
+#include "io_handmatig.h"   // override bij handmatig schakelen in het IO-scherm (pc-test: tools/test_io_handmatig.cpp)
 #include <ctype.h>
 #include "app_state.h"
 #include "meteo.h"
@@ -1426,17 +1427,52 @@ int licht_dagfase() {
     return _int_rood_auto_aan() ? 2 : 1;
 }
 
+// ─── Handmatige schakeling in het IO-scherm (override), zie io_handmatig.h ────────────────────────
+// Per eigen kanaal één uint16_t (heap, 480 B): BKOS laat een handmatig gezette uitgang staan tot er een
+// gebeurtenis is die dat kanaal normaal zelf zou schakelen (andere signatuur). Niet bewaard over een herstart.
+static uint16_t* _ovr = nullptr;
+static bool _ovr_klaar() {
+    if (!_ovr) _ovr = (uint16_t*)calloc(MAX_IO_KANALEN, sizeof(uint16_t));
+    return _ovr != nullptr;
+}
+static bool _is_nav_naam(int i) {
+    return io_naam_is(i, "**L_3kl") || io_naam_is(i, "**L_navi") || io_naam_is(i, "**L_stoom") ||
+           io_naam_is(i, "**L_hek") || io_naam_is(i, "**L_anker");
+}
+static bool _is_modus_naam(int i) {
+    return io_naam_is(i, "**haven") || io_naam_is(i, "**zeilen") || io_naam_is(i, "**motor") || io_naam_is(i, "**anker");
+}
+// Signatuur van alles waaruit io_verlichting_update() de stand van kanaal i berekent (0 = BKOS stuurt het niet).
+static uint8_t _ovr_sig(int i, bool nav_ok, bool int_aan, bool int_rood) {
+    if (_is_modus_naam(i)) return ovr_sig_modus(vaar_modus);
+    if (_is_nav_naam(i))   return ovr_sig_nav(vaar_modus, licht_instelling, licht_cfg_idx, nav_ok);
+    int w = _il_kleur_lamp_nr(i, "**IL_wit"), r = _il_kleur_lamp_nr(i, "**IL_rood");
+    if (w == -1 || r == -1) return ovr_sig_int(vaar_modus, interieur_modus, int_aan, int_rood);
+    int nr = (w >= 1) ? w : r;
+    if (nr >= 1) return ovr_sig_int(vaar_modus, interieur_modus, lamp_aan[nr], io_lamp_rood(nr));
+    return 0;
+}
+// Automatische stand schrijven, behalve als het kanaal handmatig staat (dan alleen onthouden wat BKOS wilde).
+static inline void _vl_zet(int i, uint8_t v) {
+    if (_ovr && !ovr_auto(&_ovr[i], v == IO_AAN)) return;
+    io_output[i] = v;
+}
+
+bool io_handmatig_lokaal(int k) {
+    return _ovr && k >= 0 && k < io_zichtbaar() && k < MAX_IO_KANALEN && ovr_actief(_ovr[k]);
+}
+
+void io_handmatig_gezet(int k) {
+    if (k < 0 || k >= io_zichtbaar() || k >= MAX_IO_KANALEN) return;
+    if (io_richting[k] == IO_RICHTING_IN) return;            // ingang: nooit
+    if (!_ovr_sig(k, false, false, false)) return;            // geen kanaal dat BKOS zelf stuurt: niets te onthouden
+    if (!_ovr_klaar()) return;
+    ovr_markeer(&_ovr[k], io_output[k] == IO_AAN || io_output[k] == IO_INV_AAN);
+    io_verlichting_update();   // signatuur van nu vastleggen (zelfde berekening als elke volgende keer)
+}
+
 void io_verlichting_update() {
     int n = io_zichtbaar();
-
-    // Modi relais
-    for (int i = 0; i < n; i++) {
-        if (io_richting[i] == IO_RICHTING_IN) continue;  // ingang: nooit aansturen
-        if (io_naam_is(i, "**haven"))  io_output[i] = (vaar_modus == MODE_HAVEN)  ? IO_AAN : IO_UIT;
-        if (io_naam_is(i, "**zeilen")) io_output[i] = (vaar_modus == MODE_ZEILEN) ? IO_AAN : IO_UIT;
-        if (io_naam_is(i, "**motor"))  io_output[i] = (vaar_modus == MODE_MOTOR)  ? IO_AAN : IO_UIT;
-        if (io_naam_is(i, "**anker"))  io_output[i] = (vaar_modus == MODE_ANKER)  ? IO_AAN : IO_UIT;
-    }
 
     // --- Navigatielichten ---
     // LICHT_UIT: alles uit.
@@ -1489,21 +1525,38 @@ void io_verlichting_update() {
     // (anders zou een slave die heel even een andere hoofdkleur berekent de keuze op de hele boot wissen).
     if (_lk_basis >= 0 && _lk_basis != (int8_t)int_rood && !io_deel_lamp_volgt_master()) io_lamp_kleur_wis();
 
-    // Alle navigatielichten eerst uit
-    for (int i = 0; i < n; i++) {
-        if (io_richting[i] == IO_RICHTING_IN) continue;  // ingang: nooit aansturen
-        if (io_naam_is(i, "**L_3kl")   || io_naam_is(i, "**L_navi") ||
-            io_naam_is(i, "**L_stoom") || io_naam_is(i, "**L_hek")  ||
-            io_naam_is(i, "**L_anker"))
-            io_output[i] = IO_UIT;
-    }
-
-    // Clamp cfg index op geldig bereik per modus
+    // Clamp cfg index op geldig bereik per modus (vóór de signaturen: die bevatten licht_cfg_idx)
     byte max_cfg = 0;
     if      (vaar_modus == MODE_ZEILEN) max_cfg = 1;
     else if (vaar_modus == MODE_MOTOR)  max_cfg = 2;
     else if (vaar_modus == MODE_ANKER)  max_cfg = 1;
     if (licht_cfg_idx > max_cfg) licht_cfg_idx = 0;
+
+    // Handmatige schakelingen: zelfde signatuur = blijft staan (herhaalde lus, andere lampgroep, ...),
+    // andere signatuur = gebeurtenis voor dat kanaal (vaarmodus, verlichtingsmodus, donker/licht) = vervalt.
+    bool ovr = (_ovr != nullptr);
+    if (ovr) {
+        for (int i = 0; i < MAX_IO_KANALEN; i++) {
+            if (!_ovr[i]) continue;
+            if (i >= n || io_richting[i] == IO_RICHTING_IN) { _ovr[i] = 0; continue; }
+            ovr_begin(&_ovr[i], _ovr_sig(i, nav_licht_ok, int_aan, int_rood));
+        }
+    }
+
+    // Modi relais
+    for (int i = 0; i < n; i++) {
+        if (io_richting[i] == IO_RICHTING_IN) continue;  // ingang: nooit aansturen
+        if (io_naam_is(i, "**haven"))  _vl_zet(i, (vaar_modus == MODE_HAVEN)  ? IO_AAN : IO_UIT);
+        if (io_naam_is(i, "**zeilen")) _vl_zet(i, (vaar_modus == MODE_ZEILEN) ? IO_AAN : IO_UIT);
+        if (io_naam_is(i, "**motor"))  _vl_zet(i, (vaar_modus == MODE_MOTOR)  ? IO_AAN : IO_UIT);
+        if (io_naam_is(i, "**anker"))  _vl_zet(i, (vaar_modus == MODE_ANKER)  ? IO_AAN : IO_UIT);
+    }
+
+    // Alle navigatielichten eerst uit
+    for (int i = 0; i < n; i++) {
+        if (io_richting[i] == IO_RICHTING_IN) continue;  // ingang: nooit aansturen
+        if (_is_nav_naam(i)) _vl_zet(i, IO_UIT);
+    }
 
     // Navigatielichten per modus + configuratie (alleen als nav_licht_ok)
     if (nav_licht_ok) {
@@ -1512,26 +1565,26 @@ void io_verlichting_update() {
             switch (vaar_modus) {
                 case MODE_ZEILEN:
                     if (licht_cfg_idx == 0) {
-                        if (io_naam_is(i, "**L_3kl")) io_output[i] = IO_AAN;
+                        if (io_naam_is(i, "**L_3kl")) _vl_zet(i, IO_AAN);
                     } else {
-                        if (io_naam_is(i, "**L_navi") || io_naam_is(i, "**L_hek")) io_output[i] = IO_AAN;
+                        if (io_naam_is(i, "**L_navi") || io_naam_is(i, "**L_hek")) _vl_zet(i, IO_AAN);
                     }
                     break;
                 case MODE_MOTOR:
                     if (licht_cfg_idx == 0) {
                         if (io_naam_is(i, "**L_stoom") || io_naam_is(i, "**L_hek") ||
-                            io_naam_is(i, "**L_navi"))  io_output[i] = IO_AAN;
+                            io_naam_is(i, "**L_navi"))  _vl_zet(i, IO_AAN);
                     } else if (licht_cfg_idx == 1) {
-                        if (io_naam_is(i, "**L_navi") || io_naam_is(i, "**L_anker")) io_output[i] = IO_AAN;
+                        if (io_naam_is(i, "**L_navi") || io_naam_is(i, "**L_anker")) _vl_zet(i, IO_AAN);
                     } else {
-                        if (io_naam_is(i, "**L_3kl") || io_naam_is(i, "**L_stoom")) io_output[i] = IO_AAN;
+                        if (io_naam_is(i, "**L_3kl") || io_naam_is(i, "**L_stoom")) _vl_zet(i, IO_AAN);
                     }
                     break;
                 case MODE_ANKER:
                     if (licht_cfg_idx == 0) {
-                        if (io_naam_is(i, "**L_anker")) io_output[i] = IO_AAN;
+                        if (io_naam_is(i, "**L_anker")) _vl_zet(i, IO_AAN);
                     } else {
-                        if (io_naam_is(i, "**L_stoom") || io_naam_is(i, "**L_hek")) io_output[i] = IO_AAN;
+                        if (io_naam_is(i, "**L_stoom") || io_naam_is(i, "**L_hek")) _vl_zet(i, IO_AAN);
                     }
                     break;
                 default: break;
@@ -1549,10 +1602,19 @@ void io_verlichting_update() {
         if (io_richting[i] == IO_RICHTING_IN) continue;  // ingang: nooit aansturen
         int wit_nr  = _il_kleur_lamp_nr(i, "**IL_wit");
         int rood_nr = _il_kleur_lamp_nr(i, "**IL_rood");
-        if      (wit_nr  == -1) io_output[i] = (int_aan && !int_rood) ? IO_AAN : IO_UIT;
-        else if (wit_nr  >=  1) io_output[i] = (lamp_aan[wit_nr]  && !io_lamp_rood(wit_nr))  ? IO_AAN : IO_UIT;
-        else if (rood_nr == -1) io_output[i] = (int_aan &&  int_rood) ? IO_AAN : IO_UIT;
-        else if (rood_nr >=  1) io_output[i] = (lamp_aan[rood_nr] &&  io_lamp_rood(rood_nr)) ? IO_AAN : IO_UIT;
+        if      (wit_nr  == -1) _vl_zet(i, (int_aan && !int_rood) ? IO_AAN : IO_UIT);
+        else if (wit_nr  >=  1) _vl_zet(i, (lamp_aan[wit_nr]  && !io_lamp_rood(wit_nr))  ? IO_AAN : IO_UIT);
+        else if (rood_nr == -1) _vl_zet(i, (int_aan &&  int_rood) ? IO_AAN : IO_UIT);
+        else if (rood_nr >=  1) _vl_zet(i, (lamp_aan[rood_nr] &&  io_lamp_rood(rood_nr)) ? IO_AAN : IO_UIT);
+    }
+
+    // Handmatige stand terugzetten (gelijk aan wat BKOS nu zou doen: geen override meer nodig)
+    if (ovr) {
+        for (int i = 0; i < n; i++) {
+            if (!_ovr[i] || io_richting[i] == IO_RICHTING_IN) continue;
+            int h = ovr_einde(&_ovr[i]);
+            if (h >= 0) io_output[i] = h ? IO_AAN : IO_UIT;
+        }
     }
 
     // Markeer gewijzigd zodat de IO-taak meteen schrijft. Sinds de gedeelde IO (0.2.261129.3) drijft
@@ -1574,7 +1636,7 @@ void io_zekering_check() {
         if ((io_naam_is(i, "**L_3kl") || io_naam_is(i, "**L_navi") ||
              io_naam_is(i, "**L_stoom") || io_naam_is(i, "**L_hek") ||
              io_naam_is(i, "**L_anker")) &&
-            io_output[i] == IO_AAN &&
+            io_output[i] == IO_AAN && !io_handmatig_lokaal(i) &&   // handmatig: niet zelf van configuratie wisselen
             io_licht_staat(i) == LSTATE_GEEN_SIGNAAL) {
             gevonden = true;
             break;
@@ -1710,6 +1772,7 @@ void io_apparaat_toggle(const char* prefix) {
         if (io_is_lokaal(i)) {
             io_output[i]    = nieuw;
             io_gewijzigd[i] = true;
+            io_handmatig_gezet(i);   // bv. een paneelknop op **L_anker: handmatige stand respecteren
         } else {
             io_deel_zet(i, nieuw);   // kanaal van een andere computer: opdracht naar die computer
         }

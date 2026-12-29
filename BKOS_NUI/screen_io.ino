@@ -41,6 +41,12 @@ static void pico_io_rij_teken(int pos, int rij_y) {
     char naam_k[11]; strncpy(naam_k, io_namen[kanaal], 10); naam_k[10] = '\0';
     tft.print(naam_k);
 
+    if (!is_in && io_handmatig(kanaal)) {   // handmatig geschakeld: BKOS laat deze stand staan
+        tft.setTextColor(C_AMBER);
+        tft.setCursor(134, rij_y + (PICO_IO_RIJ_H - 8) / 2);
+        tft.print("H");
+    }
+
     const uint16_t staat_kleur[] = {C_LIGHT_OFF, C_LIGHT_COOLING, C_LIGHT_PENDING, C_GREEN};
     tft.fillRoundRect(144, rij_y + 4, 36, PICO_IO_RIJ_H - 8, 3, staat_kleur[staat]);
     tft.setTextSize(1); tft.setTextColor(staat == LSTATE_ECHT_AAN ? C_TEXT_DARK : C_TEXT_DIM);
@@ -118,6 +124,12 @@ static void io_rij_teken(int pos, int rij_y) {
         tft.setTextSize(1); tft.setTextColor(C_WHITE);
         tft.setCursor(UI_SCX(440) + 9, rij_y + (IO_RIJ_H - 8) / 2);
         tft.print("INGANG");
+    } else if (io_handmatig(kanaal)) {
+        // Handmatig geschakeld: BKOS laat deze stand staan tot een vaarmodus-/verlichtingswissel
+        tft.drawRoundRect(UI_SCX(440), rij_y + 8, UI_SCX(62), IO_RIJ_H - 16, 4, C_AMBER);
+        tft.setTextSize(1); tft.setTextColor(C_AMBER);
+        tft.setCursor(UI_SCX(440) + (UI_SCX(62) - 4 * 6) / 2, rij_y + (IO_RIJ_H - 8) / 2);
+        tft.print("HAND");
     }
 
     // Status indicator
@@ -242,7 +254,7 @@ void screen_io_run(int x, int y, bool aanraking) {
             for (int r = 0; r < IO_RIJEN_PER_PAGINA; r++) {
                 int pos = io_pagina * IO_RIJEN_PER_PAGINA + r;
                 int k   = (pos < n_vis) ? io_weergave_kanaal(pos) : MAX_IO_KANALEN;
-                byte cur_out = (k < MAX_IO_KANALEN) ? io_output[k] : 0xFF;
+                byte cur_out = (k < MAX_IO_KANALEN) ? (byte)(io_output[k] | (io_handmatig(k) ? 0x80 : 0)) : 0xFF;
                 bool cur_in  = (k < MAX_IO_KANALEN) ? io_input[k]  : false;
                 if (pagina_veranderd || cur_out != prev_io_output[r] || cur_in != prev_io_input[r]) {
                     io_rij_teken(pos, CONTENT_Y + r * IO_RIJ_H);
@@ -290,7 +302,7 @@ void screen_io_run(int x, int y, bool aanraking) {
             if (io_richting[kanaal] != IO_RICHTING_IN) {
                 net_io_kanaal_toggle(kanaal);
                 io_rij_teken(pos, CONTENT_Y + rij * IO_RIJ_H);
-                prev_io_output[rij] = io_output[kanaal];
+                prev_io_output[rij] = (byte)(io_output[kanaal] | (io_handmatig(kanaal) ? 0x80 : 0));
             }
         }
     }

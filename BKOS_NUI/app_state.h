@@ -33,6 +33,7 @@
 #define SCREEN_POST       25 // Post van de ontwikkelaar (belletje in de statusbalk)
 #define SCREEN_HUISNAAM   26 // Naam in huispaneel: kleur/achtergrond/lettertype, via CONFIG → BOOT
 #define SCREEN_HUISPANEEL 24 // Configureerbare HUISPANEEL-knoppen (HAVEN-dashboard), via CONFIG → BOOT
+#define SCREEN_SLOT       27 // Sloten: overzicht per slot + toegang voor anderen (hangslot lang indrukken, CONFIG → BOOT → SLOTEN)
 
 // Vaarmodi
 #define MODE_HAVEN   0

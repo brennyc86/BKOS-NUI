@@ -32,6 +32,10 @@ PinBewStatus pin_bewaking_status(const uint8_t id[6], uint32_t* sec_uit = nullpt
 // blokkade); *status_uit (optioneel) vertelt of de reden een blokkade was.
 int pin_niveau_bewaakt(const uint8_t id[6], const char* pin, PinBewStatus* status_uit = nullptr, uint32_t* sec_uit = nullptr);
 
+// Andere pincodes (bv. de slotcodes van 6 cijfers, slot.cpp) met dezelfde teller en blokkade per apparaat.
+// Eerst pin_bewaking_status() vragen; na de controle dit aanroepen (goed = de code klopte).
+void pin_bewaking_registreer(const uint8_t id[6], bool goed);
+
 void pin_bewaking_laden();                           // bij het opstarten
 int  pin_bewaking_zwart_aantal();                    // apparaten op de zwarte lijst
 int  pin_bewaking_geblokkeerd_aantal();              // apparaten die nu wachten

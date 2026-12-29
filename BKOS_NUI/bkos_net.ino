@@ -4,6 +4,7 @@
 #include "platform_fs.h"
 #include "screen_info.h"  // info_boot_naam(), info_sync_verwerken(), net_info_sync_sturen()
 #include "io.h"           // io_zichtbaar, io_naam_is, io_apparaat_toggle
+#include "slot.h"         // slot-uitgangen via slot_zet()
 #include "hw_io.h"        // io_aparaten_cnt, io_kanalen_cnt
 #include "io_deel.h"      // gedeelde IO tussen master en slaves
 #if PLATFORM_ESP32
@@ -971,13 +972,15 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
     case NET_MSG_DEEL_UPDATE:
     case NET_MSG_DEEL_WIFI:
     case NET_MSG_DEEL_CRASH:
+    case NET_MSG_DEEL_SLOT:
     case NET_MSG_DEEL_WENS: {
         int dlen = _rx_len_huidig - (int)(sizeof(NetPaket) - sizeof(pkt.data));
         if (dlen < 0) dlen = 0;
         if (dlen > (int)sizeof(pkt.data)) dlen = sizeof(pkt.data);
         // Betrouwbare berichten van een slave (data[2] = req_id) bevestigen
         if (net_modus == NET_MASTER && idx >= 0 && net_peers[idx].bevestigd &&
-            (pkt.type == NET_MSG_DEEL_LAMP || pkt.type == NET_MSG_DEEL_WENS || pkt.type == NET_MSG_DEEL_UPDATE || pkt.type == NET_MSG_DEEL_CRASH) && dlen >= 3)
+            (pkt.type == NET_MSG_DEEL_LAMP || pkt.type == NET_MSG_DEEL_WENS || pkt.type == NET_MSG_DEEL_UPDATE || pkt.type == NET_MSG_DEEL_CRASH ||
+             (pkt.type == NET_MSG_DEEL_SLOT && pkt.data[0] == 2)) && dlen >= 3)
             _stuur_cmd_ack(mac, pkt.data[2]);
         io_deel_ontvang(mac, idx, pkt.type, pkt.data, dlen);
         break;
@@ -1318,6 +1321,15 @@ static void _stuur_io_naam(const char* naam, uint8_t staat, uint8_t match_type) 
 // eigen veiligheidsregels toepast. Dus ook een gekoppelde slave stuurt zijn eigen modules gewoon aan.
 static void _kanaal_zet(int k, uint8_t staat) {   // staat = IO_AAN / IO_UIT / NET_IO_TOGGLE
     if (k < 0 || k >= io_totaal()) return;
+    {   // Slot-uitgang: via de slotlogica (master beslist, logboek). Alle aanroepers zijn het toestel zelf
+        // (IO-scherm, ook van een slave) of de eigenaar (IO-tab webapp, alleen NIVEAU_EIGENAAR).
+        int sn = slot_uitgang_nr(k);
+        if (sn) {
+            bool dicht = (staat == NET_IO_TOGGLE) ? !slot_dicht[sn] : (staat == IO_AAN || staat == IO_INV_AAN);
+            slot_zet(sn, dicht, "IO-bediening");
+            return;
+        }
+    }
     if (!io_is_lokaal(k)) { io_deel_zet(k, staat); return; }
     if (staat == NET_IO_TOGGLE) {
         bool aan = (io_output[k] == IO_AAN || io_output[k] == IO_INV_AAN);

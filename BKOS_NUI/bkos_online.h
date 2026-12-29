@@ -24,3 +24,5 @@ int         online_leden();                    // gekoppelde accounts (bij de la
 void        online_verwerk();                  // hoofdlus: ontvangen frames afhandelen
 void        online_stuur(int slot, const String& s);   // slot -1 = alle app-klanten via internet
 bool        online_klant(int slot);
+const char* online_boot_id();                  // "" = (nog) niet aangemeld bij de relay
+const char* online_relay_host();

@@ -8,6 +8,7 @@
 #include "ota.h"                // ota_nieuwer_beschikbaar/ota_versie_github — update-icoon
 #include "screen_main.h"        // teken_icoon (vaarmodus), I_*
 #include "io.h"                 // motor/walstroom/dagfase
+#include "slot.h"               // hangslot in de statusbalk
 #include <math.h>
 
 // ─── Getinte achtergrond i.p.v. vlakke kleur op het HAVEN-dashboard ─────────
@@ -243,6 +244,32 @@ void sb_waarschuwing_wis() {
 
 // ─── Status bar ───────────────────────────────────────────────────────────────
 int  sb_iconen_eind_x = SB_HOTSPOT_X + SB_HOTSPOT_W;   // bijgewerkt door sb_teken_basis()
+int  sb_slot_x = -1;
+
+// ─── Hangslot (0.2.261229.2) ─────────────────────────────────────────────────
+static void _dikke_lijn(int x0, int y0, int x1, int y1, int d, uint16_t k) {
+    for (int i = 0; i < d; i++) { tft.drawLine(x0 + i, y0, x1 + i, y1, k); }
+}
+void slot_icoon(int x, int cy, bool dicht, uint16_t k, int s) {
+    if (s < 1) s = 1;
+    int bw = 16 * s, bh = 10 * s, by = cy - 2 * s;          // body
+    int d  = 2 * s;                                          // beugeldikte
+    int lx = x + 3 * s, rx = x + bw - 3 * s - d;             // poten van de beugel
+    int top = by - 7 * s;
+    int lift = dicht ? 0 : 4 * s;                            // open: beugel omhoog, rechterpoot los
+    int t = top - lift;
+    _dikke_lijn(lx, t + 2 * s, lx, by - 1, d, k);                           // linkerpoot (altijd in de body)
+    _dikke_lijn(lx, t + 2 * s, lx + 2 * s, t, d, k);                        // bocht links
+    tft.fillRect(lx + 2 * s, t, (rx - lx) - 4 * s + d, d, k);               // bovenkant
+    _dikke_lijn(rx - 2 * s, t, rx, t + 2 * s, d, k);                        // bocht rechts
+    _dikke_lijn(rx, t + 2 * s, rx, dicht ? by - 1 : t + 4 * s, d, k);       // rechterpoot
+    tft.fillRoundRect(x, by, bw, bh, 2 * s, k);
+    tft.fillRect(x + bw / 2 - s, by + 3 * s, 2 * s, 4 * s, C_BLACK);         // sleutelgat
+}
+uint16_t slot_icoon_kleur() {
+    if (slot_ergens_waarschuwing()) return C_RED_BRIGHT;
+    return slot_staat_alle() == 3 ? C_GREEN : C_AMBER;
+}
 bool sb_paneel_open   = false;
 
 // ─── Motor, walstroom, vaarmodus en dagfase (0.2.261129.19) ────────────────
@@ -281,7 +308,7 @@ static void _sb_status_teken() {
 #endif
 }
 uint32_t sb_status_som() {
-    return (uint32_t)vaar_modus | ((uint32_t)licht_dagfase() << 4) |
+    return (slot_status_som() << 12) | (uint32_t)vaar_modus | ((uint32_t)licht_dagfase() << 4) |
            (io_motor_draait_ergens() ? 0x100 : 0) | (io_walstroom_ergens() ? 0x200 : 0);
 }
 
@@ -341,6 +368,15 @@ void sb_teken_basis() {
             x += SB_ICON_GAP;
             _alert_icon(x, SB_ICON_CY, 1.0f, C_RED_BRIGHT);
             x += SB_ALERT_W;
+        }
+        {   // sloten: hangslot (alleen als er een **SLOT-uitgang is)
+            int ss = slot_staat_alle();
+            if (ss > 0) {
+                x += SB_ICON_GAP + 2;
+                sb_slot_x = x;
+                slot_icoon(x, SB_ICON_CY, ss == 3, slot_icoon_kleur(), 1);
+                x += SB_SLOT_W;
+            } else sb_slot_x = -1;
         }
         sb_iconen_eind_x = x;
     }

@@ -18,6 +18,7 @@
 #include "huispaneel.h"
 #include "screen_main.h"     // paneel_naam_is_exterieur() — licht/apparaat-indeling huispaneel
 #include "lamp.h"            // genummerde lampgroepen — Huis-tab in de webapp
+#include "slot.h"            // elektrische sloten: bediening met eigen 6-cijferige codes
 #include "pin_bewaking.h"   // vertraging + zwarte lijst bij foute pincodes
 #include "gast.h"            // pin_niveau() — eigenaar vs. gastcode
 #include "wifi.h"            // ntp_synced() — gasten-vervaldatum, zie gast.h
@@ -345,6 +346,86 @@ static long _getal_uit(const String& t, const char* sleutel) {
     int idx = t.indexOf(zoek);
     if (idx < 0) return -1;
     return t.substring(idx + zoek.length()).toInt();
+}
+
+// ─── Sloten (0.2.261229.2) ───────────────────────────────────────────────────
+// Bewust vóór de gastencheck: wie een slotcode heeft, hoeft verder niets te mogen.
+// Eigenaar (ook BKOS Online connect via Google): alles, zonder slotcode.
+// Anderen: elk bericht draagt de 6-cijferige slotcode ("p"), stateless; per apparaat + over alles
+// samen geremd (slot_pin_controle). Een slave beheert geen codes: die staan op de master.
+static void _slot_antw(uint8_t num, const char* t, const char* tekst) {
+    String r = F("{\"t\":\""); r += t; r += F("\",\"m\":\""); r += tekst; r += F("\"}");
+    _tx(num, r);
+}
+static void _slot_cmd(uint8_t num, const String& t) {
+    bool eig = _ws_niveau[num] >= NIVEAU_EIGENAAR;
+    const char* via = (num >= BKOS_ONLINE_NUM0) ? "online" : (num == BKOS_BLE_NUM ? "bluetooth" : "webapp");
+    if (slot_volgt_master() && !eig) { _slot_antw(num, "slot_fout", "Sloten met een code bedien je via de hoofdcomputer (master)."); return; }
+
+    if (t.indexOf(F("\"t\":\"slot_toegang")) >= 0 || t.indexOf(F("\"t\":\"slot_naam\"")) >= 0) {
+        if (!eig) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); return; }
+        if (slot_volgt_master()) { _slot_antw(num, "slot_fout", "Codes en namen beheer je op de hoofdcomputer (master)."); return; }
+        if (t.indexOf(F("\"t\":\"slot_naam\"")) >= 0) {
+            long nr = _getal_uit(t, "nr");
+            if (nr >= 1 && nr <= SLOT_MAX) {
+                String nm = _veld_uit(t, "naam");
+                strncpy(slot_naam[nr], nm.c_str(), SLOT_NAAM_LEN - 1); slot_naam[nr][SLOT_NAAM_LEN - 1] = 0;
+                slot_opslaan();
+            }
+        } else if (t.indexOf(F("\"t\":\"slot_toegang_zet\"")) >= 0) {
+            SlotRegel r; memset(&r, 0, sizeof(r));
+            long v;
+            r.soort  = (uint8_t)constrain(_getal_uit(t, "soort"), 0, SLOT_T_SOORTEN - 1);
+            v = _getal_uit(t, "aan");    r.aan = (v == 0) ? 0 : 1;
+            v = _getal_uit(t, "sloten"); r.sloten = (v <= 0) ? SLOT_ALLE_SLOTEN : (uint16_t)v;
+            v = _getal_uit(t, "van");    r.van = v > 0 ? (uint32_t)v : 0;
+            v = _getal_uit(t, "tot");    r.tot = v > 0 ? (uint32_t)v : 0;
+            v = _getal_uit(t, "aantal"); r.aantal = (uint16_t)constrain(v, 0, 999);
+            long idx = _getal_uit(t, "i");
+            String nm = _veld_uit(t, "naam"), pin = _veld_uit(t, "pin");
+            char code[SLOT_PIN_LEN + 1] = "";
+            int f = slot_toegang_zet(idx >= 0 ? (int)idx : -1, nm.c_str(), pin.c_str(), &r, code, sizeof(code));
+            String a = F("{\"t\":\"slot_res\",\"ok\":"); a += f ? 0 : 1;
+            a += F(",\"m\":\""); a += slot_toegang_fout_tekst(f); a += '"';
+            if (!f && code[0]) { a += F(",\"code\":\""); a += code; a += '"'; }
+            a += '}';
+            _tx(num, a);
+        } else if (t.indexOf(F("\"t\":\"slot_toegang_wis\"")) >= 0) {
+            slot_toegang_wis((int)_getal_uit(t, "i"));
+        }
+        String r; slot_toegang_json(r); _tx(num, r);
+        return;
+    }
+
+    int idx = -1;
+    if (!eig) {
+        String p = _veld_uit(t, "p");
+        if (!p.length()) {   // nog geen code: alleen laten weten of er sloten zijn (knop tonen), telt niet als poging
+            String r = F("{\"t\":\"sloten_info\",\"n\":"); r += slot_aantal(); r += '}';
+            _tx(num, r); return;
+        }
+        uint8_t pid[6];
+        if (num >= BKOS_BLE_NUM) pin_bewaking_id_ble(pid); else pin_bewaking_id_voor_ip(_ws.remoteIP(num), pid);
+        uint32_t wacht = 0;
+        idx = slot_pin_controle(pid, p.c_str(), &wacht);
+        if (idx < 0) {
+            String r = F("{\"t\":\"slot_code_fout\",\"sec\":"); r += wacht; r += '}';
+            _tx(num, r); return;
+        }
+    }
+    if (t.indexOf(F("\"t\":\"slot_zet\"")) >= 0) {
+        long nr = _getal_uit(t, "nr");
+        bool dicht = _getal_uit(t, "d") == 1;
+        if (nr < 0 || nr > SLOT_MAX) nr = 0;
+        if (eig) {
+            char bron[40]; snprintf(bron, sizeof(bron), "eigenaar (%s)", via);
+            slot_zet((int)nr, dicht, bron);
+        } else {
+            int rd = slot_toegang_actie(idx, (int)nr, dicht, via);
+            if (rd) { _slot_antw(num, "slot_fout", slot_reden_tekst(rd)); }
+        }
+    }
+    String r; slot_json(r, eig ? -1 : idx); _tx(num, r);
 }
 
 // ─── Instellingen-tab in de webapp (eigenaar-only) — boot/eigenaar-info,
@@ -854,6 +935,7 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
         }
         return;
     }
+    if (t.indexOf(F("\"t\":\"slot_")) >= 0) { _slot_cmd(num, t); return; }   // sloten: eigen codes, vóór de gastencheck
     if (t.indexOf(F("\"online_")) >= 0) {   // online_get / online_zet / online_koppel
         if (_ws_niveau[num] < NIVEAU_EIGENAAR) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); return; }
         if (t.indexOf(F("\"online_zet\"")) >= 0) online_zet(t.indexOf(F("\"aan\":1")) >= 0);

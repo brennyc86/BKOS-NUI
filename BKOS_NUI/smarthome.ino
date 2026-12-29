@@ -8,6 +8,7 @@
 #include "lamp.h"        // lamp_aan, lamp_label, LAMP_MAX
 #include "io_deel.h"     // io_totaal
 #include "smarthome_zin.h"
+#include "slot.h"        // sloten: via spraak alleen afsluiten
 #include <Preferences.h>
 
 #ifdef ESP32
@@ -100,7 +101,7 @@ static void _sh_naam_vorm(const char* naam, char* uit, size_t n) {   // zonder *
 bool smarthome_uitgang_systeem(const char* naam) {
     if (!naam) return true;
     while (*naam == ' ') naam++;
-    static const char* const SYS[] = { "**L_", "**IL_", "**haven", "**zeilen", "**motor", "**anker", 0 };
+    static const char* const SYS[] = { "**L_", "**IL_", "**haven", "**zeilen", "**motor", "**anker", "**SLOT", 0 };
     for (const char* const* s = SYS; *s; s++) if (!strncasecmp(naam, *s, strlen(*s))) return true;
     return false;
 }
@@ -180,6 +181,31 @@ int smarthome_opdracht(const char* c, const char* bron, char* uit, size_t n) {
     if (!_sh_aan) { snprintf(uit, n, "Smarthome staat uit op de boordcomputer."); return 403; }
     ShZin z; shz_ontleed(c, &z);   // vaste opdrachten van fase 1 ("licht-wit", "tv-aan") zijn gewoon zinnen
     const char* aw = SH_ACTIE_WOORD[z.actie];
+
+    // 0) Sloten (0.2.261229.2): spraak mag een slot alleen AFSLUITEN, nooit openen. Een spraakopdracht is
+    //    niet aan een persoon gebonden (wie de telefoon/speaker hoort of de spraaksleutel heeft, praat mee)
+    //    en wordt niet bevestigd; openen kan met een slotcode in de webapp of op de boordcomputer zelf.
+    if (z.slot && slot_aantal() > 0) {
+        if (z.slot_open || z.actie == SHZ_UIT) {
+            snprintf(uit, n, "Een slot openen kan niet met spraak. Gebruik de webapp met je slotcode, of de boordcomputer.");
+            return 403;
+        }
+        int nr = 0;
+        if (z.rest[0]) {   // "voordeur afsluiten": slot met die naam
+            for (int i = 0; i < SLOT_MAX && !nr; i++) {
+                int k = slot_nr_op(i); if (!k) break;
+                char lbl[SLOT_NAAM_LEN + 8]; slot_label(k, lbl, sizeof(lbl));
+                if (shz_naam_gelijk(z.rest, lbl)) nr = k;
+            }
+            if (!nr) { snprintf(uit, n, "Ik ken geen slot dat %s heet.", z.rest); return 404; }
+        }
+        char bron2[32]; snprintf(bron2, sizeof(bron2), "spraak (%s)", bron ? bron : "?");
+        slot_zet(nr, true, bron2);
+        _sh_klaar(c, bron);
+        if (nr) { char lbl[SLOT_NAAM_LEN + 8]; slot_label(nr, lbl, sizeof(lbl)); snprintf(uit, n, "%s gaat op slot.", lbl); }
+        else snprintf(uit, n, "Alle sloten gaan op slot.");
+        return 200;
+    }
 
     // 1) Vaarmodus: "vaarmodus zeilen", "haven", "op de motor varen", "vaarmodus automatisch"
     if (z.modus >= 0 && (z.modus_woord || z.actie == SHZ_GEEN)) {

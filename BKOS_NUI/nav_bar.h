@@ -101,6 +101,7 @@ void nav_midden_bouwen();
 #define SB_ALERT_W      14          // breedte alert-icoon
 #define SB_MOTOR_W      14          // motor draait (schroef)
 #define SB_WAL_W        16          // walstroom aangesloten (stekker)
+#define SB_SLOT_W       16          // hangslot (sloten, 0.2.261229.2): tik = alles open/dicht, lang = overzicht
 #define SB_TITEL_GAP    18          // extra ruimte tussen laatste icoon en schermtitel
 
 // WIFI en HOTSPOT staan altijd op een vaste plek (SB_ICON_X0/SB_HOTSPOT_X).
@@ -109,6 +110,12 @@ void nav_midden_bouwen();
 // runtime-afhankelijk. `sb_iconen_eind_x` is de bron van waarheid daarvoor;
 // sb_scherm_teken()/sb_app_teken() gebruiken 'm i.p.v. een vast SB_TITEL_X.
 extern int sb_iconen_eind_x;
+// Hangslot in de statusbalk: linkerrand (-1 = niet getoond: geen sloten, of klein scherm). De tikzone
+// (hardware.ino) wordt vóór die van de iconenstrook getest.
+extern int sb_slot_x;
+// Hangslot tekenen: x = linkerrand, cy = midden, s = schaal (1 = 16 px breed). Ook voor het SLOTEN-scherm.
+void slot_icoon(int x, int cy, bool dicht, uint16_t kleur, int s);
+uint16_t slot_icoon_kleur();   // groen = alles dicht, amber = iets open, rood = voeler bevestigt niet
 
 // ─── Uitklap-paneel (grotere, beter klikbare versie van de statusbalk-iconen) ─
 // Opent vanuit de linkerbovenhoek zodra op de iconenstrook getikt wordt; op

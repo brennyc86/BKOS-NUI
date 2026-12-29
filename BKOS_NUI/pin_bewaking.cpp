@@ -212,6 +212,20 @@ int pin_niveau_bewaakt(const uint8_t id[6], const char* pin, PinBewStatus* statu
     return niveau;
 }
 
+void pin_bewaking_registreer(const uint8_t id[6], bool goed) {
+    PinApp* a = _vind(id);
+    if (goed) { if (a && !a->zwart) { _verwijder((int)(a - _app)); _opslaan(); } return; }
+    a = _maak(id);
+    if (!a) return;
+    if (a->fouten < 255) a->fouten++;
+    a->basis   = _tijd_ok() ? 1 : 0;
+    a->laatste = _nu(a->basis);
+    if (a->fouten >= PINB_ZWART_VANAF) { a->zwart = 1; a->blok_tot = 0; }
+    else if (a->fouten % PINB_BLOK_ELKE == 0) a->blok_tot = _nu(a->basis) + _blok_duur(a->fouten);
+    _opslaan();
+    _cache.geldig = false;
+}
+
 // ─── Beheer ──────────────────────────────────────────────────────────────────
 
 int pin_bewaking_zwart_aantal() {
@@ -254,6 +268,7 @@ void pin_bewaking_id_ble(uint8_t id[6]) { memset(id, 0, 6); }
 PinBewStatus pin_bewaking_status(const uint8_t*, uint32_t* s) { if (s) *s = 0; return PINSTAT_OK; }
 int  pin_niveau_bewaakt(const uint8_t*, const char*, PinBewStatus* st, uint32_t* s) { if (st) *st = PINSTAT_OK; if (s) *s = 0; return 0; }
 void pin_bewaking_laden() {}
+void pin_bewaking_registreer(const uint8_t*, bool) {}
 int  pin_bewaking_zwart_aantal() { return 0; }
 int  pin_bewaking_geblokkeerd_aantal() { return 0; }
 void pin_bewaking_lijst_json(String& uit) { uit = F("{\"t\":\"blok_lijst\",\"items\":[]}"); }

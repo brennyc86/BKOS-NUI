@@ -12,13 +12,20 @@
 //                 GET|POST /spraak?zin=<gesproken zin>   (Authorization: Bearer <spraaksleutel>, of &k=<sleutel>)
 //                 of POST JSON {"zin": "..."} / platte tekst; c= (fase 1) werkt ook. → text/plain om uit te spreken.
 //                 De relay begrijpt de zin niet zelf: de boordcomputer ontleedt hem en beslist (smarthome_zin.h).
+// Slot (gast met een slotcode van 6 cijfers, zonder Google-account; firmware 0.2.261229.2+):
+//                 GET  /slot?boot=<id>                     → gastenpagina (HTML)
+//                 POST /slot {boot, pin, nr, actie}        actie 'o' open, 'd' dicht, 'q' opvragen → JSON van de boot
+//                 De code gaat alleen in de POST-body (nooit in de URL/logs). De boordcomputer controleert hem
+//                 (gehasht) en remt zelf; de relay remt daarnaast per IP en per boot.
 //
 // Tekstframes boordcomputer ↔ relay (plat, zodat de S3 geen JSON-in-JSON hoeft te maken):
 //   relay → boot:  o<c>|<niveau>|<naam>   nieuwe app-klant c        d<c>  klant weg
 //                  m<c>|<bericht>          bericht van klant c       k<code>|<seconden>|<leden>  koppelcode
 //                  s<n>|<zin>              spraakopdracht n (gesproken zin, max 120 tekens, zonder |)
+//                  l<n>|<pin>|<nr>|<actie> slotopdracht n
 //   boot → relay:  m<c>|<bericht>          aan klant c (0 = iedereen)   k  vraag koppelcode   ping → pong
 //                  s<n>|<code>|<tekst>     antwoord op spraakopdracht n (de boordcomputer beslist zelf)
+//                  l<n>|<code>|<json>      antwoord op slotopdracht n
 // App ↔ relay: precies de berichten van de lokale webapp, plus {"t":"relay","status":"online|offline"}.
 
 const FIREBASE_PROJECT = 'brennycc86-apps';
@@ -27,6 +34,40 @@ const CODE_MS = 10 * 60 * 1000;
 const SPRAAK_MAX_TEKENS = 120;     // langer dan een gesproken opdracht hoeft niet
 const SPRAAK_WACHT_MS = 8000;      // zo lang wachten op het antwoord van de boordcomputer
 const SPRAAK_PER_MIN = 20;         // max opdrachten per boot per minuut
+const SLOT_PER_MIN_BOOT = 30;      // max slotopdrachten per boot per minuut
+const SLOT_PER_MIN_IP = 8;         // max slotopdrachten per IP per minuut (raden afremmen; de boot remt ook zelf)
+const SLOT_WACHT_MS = 8000;
+
+// Gastenpagina voor /slot (zonder externe bestanden; de code blijft alleen in sessionStorage van deze tab).
+const SLOT_PAGINA = `<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BKOS slot</title><style>
+body{margin:0;font-family:system-ui,sans-serif;background:#0b1a2b;color:#e6f0fa;display:flex;justify-content:center}
+main{width:100%;max-width:420px;padding:18px}h1{font-size:20px;color:#3cc8f0}
+input{width:100%;box-sizing:border-box;font-size:28px;letter-spacing:8px;text-align:center;padding:10px;border-radius:10px;border:1px solid #2a4560;background:#10263c;color:#fff}
+button{font-size:17px;padding:12px;border:0;border-radius:10px;background:#1d3b58;color:#fff;cursor:pointer}
+.rij{display:flex;align-items:center;gap:10px;background:#10263c;border-radius:12px;padding:12px;margin:10px 0}
+.rij b{flex:1}.dicht{color:#3cdc78}.open{color:#ffb400}.w{color:#ff4a5a}#m{min-height:22px;margin:10px 0}
+.g{display:flex;gap:8px;margin-top:10px}.g button{flex:1}</style></head><body><main>
+<h1>&#128274; Slot</h1><div id="in"><p>Vul je slotcode in (6 cijfers).</p>
+<input id="pin" inputmode="numeric" maxlength="6" autocomplete="off"><div class="g"><button onclick="vraag('q',0)">OK</button></div></div>
+<div id="m"></div><div id="lijst"></div><div class="g" id="alle" hidden><button onclick="vraag('d',0)">ALLES DICHT</button><button onclick="vraag('o',0)">ALLES OPEN</button></div>
+<p style="font-size:12px;opacity:.6">Na een paar foute codes moet je even wachten.</p></main><script>
+const boot=new URLSearchParams(location.search).get('boot')||'';const $=i=>document.getElementById(i);
+$('pin').value=sessionStorage.getItem('slotpin')||'';
+async function vraag(a,nr){const pin=$('pin').value.trim();$('m').textContent='Bezig...';
+ try{const r=await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({boot,pin,nr,actie:a})});
+ const j=await r.json();toon(j);}catch(e){$('m').textContent='Geen verbinding.';}}
+function toon(j){if(j.t==='slot_code_fout'){sessionStorage.removeItem('slotpin');$('lijst').innerHTML='';$('alle').hidden=true;$('in').hidden=false;
+ $('m').textContent=j.sec?('Even wachten: nog '+Math.ceil(j.sec/60)+' min.'):'Code klopt niet.';return;}
+ if(j.t==='slot_fout'){$('m').textContent=j.m;return;}
+ sessionStorage.setItem('slotpin',$('pin').value.trim());$('in').hidden=true;$('m').textContent=(j.wie?j.wie+': ':'')+(j.oms||'');
+ let h='';for(const s of j.s){const k=s.w?'w':(s.d?'dicht':'open');
+  h+='<div class="rij"><b>'+esc(s.naam)+'</b><span class="'+k+'">'+(s.w?'LET OP':(s.d?'DICHT':'OPEN'))+'</span>';
+  if(s.d&&s.om)h+='<button onclick="vraag(\\'o\\','+s.nr+')">OPEN</button>';if(!s.d&&s.dm)h+='<button onclick="vraag(\\'d\\','+s.nr+')">DICHT</button>';h+='</div>';}
+ $('lijst').innerHTML=h||'<p>Geen sloten voor deze code.</p>';$('alle').hidden=j.s.length<2;}
+function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+if(!boot)$('m').textContent='Deze link is niet compleet (boot ontbreekt).';else if($('pin').value)vraag('q',0);
+</script></body></html>`;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -246,6 +287,21 @@ export default {
       const h = new Headers(); h.set('x-rol', 'spraak'); h.set('x-boot', rij.boot); h.set('x-opdracht', encodeURIComponent(c));   // headers alleen ASCII
       return stub.fetch(new Request(req.url, { headers: h }));
     }
+    if (pad === '/slot') {   // gast met een slotcode (geen Google-account nodig)
+      if (req.method !== 'POST') return new Response(SLOT_PAGINA, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...CORS } });
+      let b = {};
+      try { b = await req.json(); } catch { return json({ t: 'slot_fout', m: 'Ongeldig verzoek.' }, 400); }
+      const id = String(b.boot || '').toLowerCase(), pin = String(b.pin || ''), nr = Math.max(0, Math.min(16, parseInt(b.nr, 10) || 0));
+      const actie = ['o', 'd'].includes(b.actie) ? b.actie : 'q';
+      if (!/^[0-9a-f]{32}$/.test(id)) return json({ t: 'slot_fout', m: 'Onbekende boot.' }, 400);
+      if (!/^[0-9]{6}$/.test(pin)) return json({ t: 'slot_code_fout', sec: 0 }, 403);
+      const rij = await env.DB.prepare('SELECT id FROM boten WHERE id = ?').bind(id).first();
+      if (!rij) return json({ t: 'slot_fout', m: 'Onbekende boot.' }, 404);
+      const stub = env.BOOT.get(env.BOOT.idFromName(id));
+      const h = new Headers(); h.set('x-rol', 'slot'); h.set('x-boot', id);
+      h.set('x-slot', pin + '|' + nr + '|' + actie); h.set('x-ip', req.headers.get('cf-connecting-ip') || '?');
+      return stub.fetch(new Request(req.url, { headers: h }));
+    }
     if (pad === '/') return json({ ok: true, dienst: 'bkos-relay' });
     return json({ ok: false, fout: 'onbekend pad' }, 404);
   },
@@ -264,6 +320,7 @@ export class Boot {
   async fetch(req) {
     const rol = req.headers.get('x-rol'), boot = req.headers.get('x-boot');
     if (rol === 'spraak') return this.spraak(decodeURIComponent(req.headers.get('x-opdracht') || ''));
+    if (rol === 'slot') return this.slot(req.headers.get('x-slot') || '', req.headers.get('x-ip') || '?');
     const [klant, server] = Object.values(new WebSocketPair());
     if (rol === 'apparaat') {
       for (const oud of this.state.getWebSockets('apparaat')) { try { oud.close(4000, 'vervangen'); } catch {} }
@@ -310,6 +367,30 @@ export class Boot {
     return tekst(a.tekst || 'Klaar.', a.code >= 200 && a.code < 600 ? a.code : 502);
   }
 
+  // Slotopdracht van een gast doorgeven; de boordcomputer controleert de code en beslist.
+  async slot(opdracht, ip) {
+    const nu = Date.now();
+    this.slotTijden = (this.slotTijden || []).filter(t => nu - t < 60000);
+    this.slotIp = this.slotIp || new Map();
+    const perIp = (this.slotIp.get(ip) || []).filter(t => nu - t < 60000);
+    if (this.slotTijden.length >= SLOT_PER_MIN_BOOT || perIp.length >= SLOT_PER_MIN_IP) return json({ t: 'slot_code_fout', sec: 60 }, 429);
+    this.slotTijden.push(nu); perIp.push(nu); this.slotIp.set(ip, perIp);
+    if (this.slotIp.size > 500) this.slotIp.clear();
+    const ap = this.apparaatWs();
+    if (!ap) return json({ t: 'slot_fout', m: 'De boot is nu niet online.' }, 503);
+    this.slotNr = ((this.slotNr || 0) % 9999) + 1;
+    const nr = this.slotNr;
+    this.slotWacht = this.slotWacht || new Map();
+    const antwoord = new Promise(klaar => {
+      this.slotWacht.set(nr, klaar);
+      setTimeout(() => { if (this.slotWacht.delete(nr)) klaar(null); }, SLOT_WACHT_MS);
+    });
+    try { ap.send('l' + nr + '|' + opdracht); } catch { this.slotWacht.delete(nr); return json({ t: 'slot_fout', m: 'De boot is nu niet online.' }, 503); }
+    const a = await antwoord;
+    if (!a) return json({ t: 'slot_fout', m: 'De boot antwoordt niet. Is de software bijgewerkt?' }, 504);
+    return new Response(a.json, { status: a.code >= 200 && a.code < 600 ? a.code : 502, headers: { 'Content-Type': 'application/json', ...CORS } });
+  }
+
   async webSocketMessage(ws, bericht) {
     if (typeof bericht !== 'string') return;
     const at = ws.deserializeAttachment() || {};
@@ -318,6 +399,13 @@ export class Boot {
         const d = bericht.slice(1).split('|'), nr = parseInt(d[0], 10);
         const klaar = this.spraakWacht && this.spraakWacht.get(nr);
         if (klaar) { this.spraakWacht.delete(nr); klaar({ code: parseInt(d[1], 10) || 502, tekst: d.slice(2).join('|').slice(0, 120) }); }
+        return;
+      }
+      if (bericht[0] === 'l') {   // l<n>|<code>|<json>: antwoord op een slotopdracht
+        const a = bericht.indexOf('|'), b = bericht.indexOf('|', a + 1);
+        const nr = parseInt(bericht.slice(1, a), 10);
+        const klaar = this.slotWacht && this.slotWacht.get(nr);
+        if (klaar && b > a) { this.slotWacht.delete(nr); klaar({ code: parseInt(bericht.slice(a + 1, b), 10) || 502, json: bericht.slice(b + 1) }); }
         return;
       }
       if (bericht === 'k') {   // koppelcode voor op het scherm

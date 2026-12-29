@@ -24,6 +24,9 @@ struct ShZin {
     bool    modus_woord;  // vaarmodus/modus/varen genoemd
     int8_t  modus;        // -1, of 0 haven 1 zeilen 2 motor 3 anker 4 automatisch
     char    rest[48];     // overige woorden met spaties, bv. "salon" of "230 v"
+    bool    slot;         // slot/sloten/deur genoemd, of afsluiten/vergrendelen (0.2.261229.2)
+    bool    slot_dicht;   // dicht/sluiten/afsluiten/vergrendelen
+    bool    slot_open;    // open/openen/ontgrendelen (spraak mag een slot NOOIT openen, zie smarthome.ino)
 };
 
 static inline char shz_klein(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
@@ -70,6 +73,10 @@ static inline void shz_ontleed(const char* zin, ShZin* z) {
         "verlichting", "binnenlicht", "binnenlichten", "binnenverlichting", "binnenlampen", "lights", "light", 0 };
     static const char* const ALLES[] = { "alle", "alles", "allemaal", "overal", "all", 0 };
     static const char* const MODUSW[] = { "vaarmodus", "modus", "varen", "stand", 0 };
+    static const char* const SLOTW[]  = { "slot", "sloten", "deur", "deuren", "vergrendeling", "lock", 0 };
+    static const char* const DICHT_S[] = { "afsluiten", "afgesloten", "vergrendel", "vergrendelen", "vergrendeld", 0 };  // = slot
+    static const char* const DICHT_Z[] = { "dicht", "sluit", "sluiten", "af", 0 };
+    static const char* const OPEN_S[]  = { "ontgrendel", "ontgrendelen", "openen", "openmaken", "opendoen", "unlock", 0 };
     char buf[128];
     memset(z, 0, sizeof(*z)); z->modus = -1;
     shz_normaal(zin, buf, sizeof(buf));
@@ -78,6 +85,11 @@ static inline void shz_ontleed(const char* zin, ShZin* z) {
         char* e = w; while (*e && *e != ' ') e++;
         bool laatste = !*e; *e = 0;
         uint8_t a = SHZ_GEEN;
+        if (!strcmp(w, "open")) z->slot_open = true;   // en hieronder ook gewoon "aan"
+        if      (shz_in(w, SLOTW))   { z->slot = true; goto volgende; }
+        else if (shz_in(w, DICHT_S)) { z->slot = true; z->slot_dicht = true; goto volgende; }
+        else if (shz_in(w, DICHT_Z)) { z->slot_dicht = true; goto volgende; }
+        else if (shz_in(w, OPEN_S))  { z->slot_open = true; goto volgende; }
         if      (shz_in(w, AAN))  a = SHZ_AAN;
         else if (shz_in(w, UIT))  a = SHZ_UIT;
         else if (shz_in(w, WIT))  a = SHZ_WIT;
@@ -100,6 +112,7 @@ static inline void shz_ontleed(const char* zin, ShZin* z) {
                 memcpy(z->rest + l, t, tl + 1);
             }
         }
+    volgende:
         if (laatste) break;
         w = e + 1;
     }

@@ -8,6 +8,7 @@
 #include "bkos_net.h"
 #include "melding.h"
 #include "lamp.h"
+#include "slot.h"     // slot_drijf() in io_drijf_hoog()
 #include "wifi.h"   // ntp_synced() — fail-safe "neem donker aan" zolang de tijd niet bekend is
 #include "gast.h"   // NIVEAU_GAST/LOGE/DELER/EIGENAAR — io_min_niveau_voor_naam/_voor_lamp()
 #include "io_diag.h" // flikker-diagnoselog — io_diag_log_drive()/_log_input() hieronder in io_cyclus()
@@ -517,6 +518,9 @@ static void _dyn_actie_vuur(int kanaal, bool nieuw) {
 // io_output[] speelt daarbij geen rol — een ingang volgt nooit io_output[].
 static inline bool io_drijf_hoog(int kanaal) {
     if (io_richting[kanaal] == IO_RICHTING_IN) return io_dynamo_drijft(kanaal);
+    // Slot-uitgang (**SLOT/**SLOT_<n>): volgt uitsluitend de slotstand (slot.cpp), nooit io_output[] dat
+    // elders (IO-tab, paneel, Lua, ESP-NOW) beschreven kan zijn. Een ingang komt hier nooit (regel hierboven).
+    { int s = slot_drijf(kanaal); if (s >= 0) return s != 0; }
     byte out = io_output[kanaal];
     return (out == IO_AAN || out == IO_INV_UIT || out == IO_INV_GEBLOKKEERD);
 }
@@ -1769,6 +1773,7 @@ void io_apparaat_toggle(const char* prefix) {
     for (int i = 0; i < n; i++) {
         if (io_richting[i] == IO_RICHTING_IN) continue;  // ingang: nooit aansturen
         if (!io_naam_match(i, prefix)) continue;
+        if (slot_uitgang_nr(i)) continue;   // slot: nooit via een paneelknop/spraak/naam, alleen via slot_zet()
         if (io_is_lokaal(i)) {
             io_output[i]    = nieuw;
             io_gewijzigd[i] = true;

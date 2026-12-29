@@ -51,6 +51,18 @@ header button.lock{
   border-radius:8px;padding:8px 12px;font-size:1.1rem;line-height:1;flex:none;
 }
 header button.lock.open{color:var(--green);border-color:var(--green);}
+header button.lock.sdicht{color:var(--green);border-color:var(--green);}
+header button.lock.sopen{color:#ffb400;border-color:#ffb400;}
+header button.lock.swaarsch{color:var(--red);border-color:var(--red);}
+#slotOverlay{display:none;position:fixed;inset:0;z-index:310;background:rgba(6,19,31,.95);align-items:flex-start;justify-content:center;padding:16px;overflow:auto;}
+#slotOverlay .kaart{width:100%;max-width:460px;}
+#slotOverlay h2{margin:0 0 6px;color:var(--cyan);}
+.slrij{display:flex;align-items:center;gap:10px;background:var(--surface2);border-radius:12px;padding:12px;margin:0 0 10px;}
+.slrij b{flex:1;min-width:0;}.slrij small{display:block;font-weight:400;font-size:.72rem;color:var(--text-dim);}
+.slrij .st{font-weight:700;font-size:.8rem;}.st.d{color:var(--green);}.st.o{color:#ffb400;}.st.w{color:var(--red);}
+.slrij button{flex:none;min-width:84px;}
+#slotPin{width:100%;font-size:1.6rem;letter-spacing:.4em;text-align:center;padding:10px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;color:var(--text);margin-bottom:8px;box-sizing:border-box;}
+.slin{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:.9rem;padding:10px;margin-bottom:8px;box-sizing:border-box;}
 /* Schuifknop BKOS-weergave: aan (groen) = nagebouwd boordcomputerscherm, uit = klassieke webapp */
 header button.schuif{background:none;border:0;color:var(--text-dim);display:flex;align-items:center;gap:7px;padding:4px 6px 4px 0;
   font-size:.74rem;font-weight:700;letter-spacing:.5px;flex:none;cursor:pointer;margin-right:4px;}
@@ -3749,11 +3761,23 @@ var BKS = (function () {
     <span id="hdrSub">verbinden…</span>
   </div>
   <button class="schuif" id="weergBtn" onclick="bkosWissel()" title="BKOS-weergave (nagebouwd boordcomputerscherm) aan of uit"><span>BKOS</span><i><b></b></i></button>
+  <button class="lock" id="slotBtn" onclick="slotOpen()" style="display:none;margin-right:6px;" title="Sloten">&#128274;</button>
   <button class="lock" id="lockBtn" onclick="lockClick()">&#128274;</button>
 </header>
 
 <div id="botenBalk"><span>&#9875; <b id="botenNaam"></b></span><button id="botenBtn" onclick="botenKies(false)" style="display:none;">ANDERE BOOT &#9662;</button></div>
 <div id="botenOverlay"><div class="kaart"><h2 id="botenTitel">Kies je boot</h2><p id="botenUitleg">Boordcomputers in dit netwerk.</p><div id="botenLijst"></div><button class="boot" id="botenSluit" onclick="botenSluit()" style="background:transparent;text-align:center;color:var(--text-dim);font-weight:400;">Sluiten</button></div></div>
+
+<div id="slotOverlay"><div class="kaart">
+  <h2>&#128274; Sloten</h2>
+  <p id="slotUitleg" style="margin:0 0 12px;font-size:.82rem;color:var(--text-dim);"></p>
+  <div id="slotCodeVak" style="display:none;"><input id="slotPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="slotcode">
+    <button class="mbtn" onclick="slotCodeOk()">OK</button></div>
+  <div id="slotMelding" style="font-size:.82rem;min-height:1.2em;margin:8px 0;"></div>
+  <div id="slotLijst"></div>
+  <div class="grid2" id="slotAlle" style="display:none;margin-bottom:10px;"><button class="mbtn" onclick="slotZet(0,1)">ALLES DICHT</button><button class="mbtn" onclick="slotZet(0,0)">ALLES OPEN</button></div>
+  <button class="mbtn" onclick="slotSluit()" style="background:transparent;color:var(--text-dim);">Sluiten</button>
+</div></div>
 
 <div class="wrap">
   <div class="tabbar">
@@ -3984,6 +4008,28 @@ var BKS = (function () {
           <div id="gastLijst" style="margin-top:8px;"></div>
         </section>
 
+        <section id="slotBeheer" style="display:none;">
+          <h2>Sloten: toegang voor anderen</h2>
+          <p style="font-size:.78rem;color:var(--text-dim);margin-bottom:8px;">Elke persoon krijgt een eigen slotcode van 6 cijfers (los van de pincode hierboven). Met die code opent iemand in de webapp alleen de sloten die je aanvinkt. Je ziet een code alleen bij het aanmaken; daarna is hij versleuteld bewaard. Op de boordcomputer zelf werken de sloten altijd, zonder code.</p>
+          <div id="slotNamen" style="margin-bottom:10px;"></div>
+          <input id="stNaam" class="slin" type="text" maxlength="15" placeholder="naam (bv. Jan)">
+          <input id="stCode" class="slin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="code (leeg = automatisch)">
+          <select id="stSoort" class="slin" onchange="slotFormSoort()">
+            <option value="0">Altijd</option><option value="1">Periode (van - tot)</option><option value="2">Aantal keer openen</option><option value="3">Alleen afsluiten</option>
+          </select>
+          <div id="stPeriode" style="display:none;"><label style="font-size:.72rem;color:var(--text-dim);">Van</label><input id="stVan" class="slin" type="datetime-local"><label style="font-size:.72rem;color:var(--text-dim);">Tot</label><input id="stTot" class="slin" type="datetime-local"></div>
+          <div id="stAantalVak" style="display:none;"><label style="font-size:.72rem;color:var(--text-dim);">Aantal keer openen</label><input id="stAantal" class="slin" type="number" min="1" max="999" value="1"></div>
+          <label style="font-size:.72rem;color:var(--text-dim);display:block;margin-bottom:4px;">Welke sloten</label>
+          <div id="stSloten" style="margin-bottom:8px;font-size:.9rem;"></div>
+          <div class="grid2">
+            <button class="mbtn" id="stActieBtn" onclick="slotToegangOpslaan()">CODE AANMAKEN</button>
+            <button class="mbtn" id="stAnnuleerBtn" onclick="slotFormReset()" style="display:none;">ANNULEER</button>
+          </div>
+          <div id="stMelding" style="font-size:.82rem;min-height:1.1em;margin-top:8px;"></div>
+          <div id="stLijst" style="margin-top:8px;"></div>
+          <div id="stLink" style="font-size:.76rem;color:var(--text-dim);margin-top:8px;word-break:break-all;"></div>
+        </section>
+
         <section>
           <h2>Geblokkeerde apparaten</h2>
           <p style="font-size:.78rem;color:var(--text-dim);margin-bottom:8px;">Na 3 foute pincodes mag een apparaat 5 minuten niet opnieuw proberen; elke volgende 3 foute pogingen verdubbelt dat. Bij de 30e foute poging komt het apparaat op de zwarte lijst tot je het hier vrijgeeft. Een juiste pincode zet de teller terug op nul.</p>
@@ -4174,6 +4220,7 @@ function connect(){
     bkosGeland = false;   // na (her)verbinden opnieuw landen op het scherm van de boordcomputer
     var saved = viaInternet() ? null : localStorage.getItem(PIN_KEY);   // BKOS Brug: Google-account, nooit een pincode
     if (saved && !unlocked) { pendingPin = saved; autoPinSilent = true; send({t:'auth', pin:saved}); }
+    send({t:'slot_lijst'});   // sloten: hangslot in de kop tonen als er sloten zijn
     if (bkosAan && bkosScherm === 5) send({t:'info_scherm'});   // INFO stond al open vóór de verbinding er was
     if (bkosAan && bkosScherm === 2) send({t:'meteo_scherm'});
   };
@@ -4271,7 +4318,7 @@ function setTab(naam){
     if (pane) pane.style.display = (t === naam) ? '' : 'none';
   });
   if (naam === 'fotos') { fotosInfo(); fotosLijst(); bfInfo(); bfLijst(); }
-  if (naam === 'instellingen') { instellingenLaden(); gastLaden(); meldingLaden(); weergaveLaden(); berichtlimietLaden(); blokLaden(); setSubTab(subTab); }
+  if (naam === 'instellingen') { instellingenLaden(); gastLaden(); slotToegangLaden(); meldingLaden(); weergaveLaden(); berichtlimietLaden(); blokLaden(); setSubTab(subTab); }
   document.querySelectorAll('.tabbar')[0].querySelectorAll('.tabbtn').forEach(function(btn){
     btn.classList.toggle('active', btn.getAttribute('data-tab') === naam);
   });
@@ -4389,6 +4436,12 @@ function handleMsg(msg){
       renderBlokLijst(msg); break;
     case 'online':
       renderOnline(msg); break;
+    case 'sloten_info': slotInfo(msg); break;
+    case 'sloten': slotRender(msg); break;
+    case 'slot_toegang': slotToegangRender(msg); break;
+    case 'slot_res': slotRes(msg); break;
+    case 'slot_fout': slotMeld(msg.m, true); break;
+    case 'slot_code_fout': slotCodeFout(msg); break;
     case 'auth_geblokkeerd':
       if (!autoPinSilent) {
         document.getElementById('pinErr').textContent = msg.zwart
@@ -4403,7 +4456,7 @@ function handleMsg(msg){
       renderPinRes(msg.ok); break;
     case 'auth_ok':
       if (pendingPin) localStorage.setItem(PIN_KEY, pendingPin);
-      setLock(true, msg.niveau || 0); closePin(true); break;
+      setLock(true, msg.niveau || 0); closePin(true); send({t:'slot_lijst'}); break;
     case 'auth_fout':
       localStorage.removeItem(PIN_KEY);
       if (!autoPinSilent) document.getElementById('pinErr').textContent = 'Onjuiste pincode';
@@ -4416,6 +4469,152 @@ function handleMsg(msg){
     default: break;
   }
 }
+
+// ─── Sloten (0.2.261229.2) ─────────────────────────────────────────────────────
+// Eigenaar: alles zonder code. Anderen: eigen slotcode van 6 cijfers (alleen in sessionStorage van dit tabblad).
+var slotData = null, slotOpenNu = false, slotTimer = null, slotToegangData = null, slotBewerkIdx = -1;
+function slotEig(){ return unlocked && niveau >= NIVEAU_EIGENAAR; }
+function slotPinNu(){ return sessionStorage.getItem('bkos_slotpin') || ''; }
+function slotKnop(staat, w){
+  var b = document.getElementById('slotBtn'); if (!b) return;
+  b.style.display = '';
+  b.className = 'lock ' + (w ? 'swaarsch' : (staat === 3 ? 'sdicht' : (staat > 0 ? 'sopen' : '')));
+  b.innerHTML = (staat === 3 ? '&#128274;' : '&#128275;');
+}
+function slotInfo(m){
+  var b = document.getElementById('slotBtn'); if (!b) return;
+  if (!m.n) { b.style.display = 'none'; return; }
+  if (!slotData) { b.style.display = ''; b.className = 'lock'; b.innerHTML = '&#128274;'; }
+  if (slotOpenNu && !slotEig()) slotVraag();
+}
+function slotVraag(){
+  if (slotEig()) send({t:'slot_lijst'});
+  else if (slotPinNu()) send({t:'slot_lijst', p:slotPinNu()});
+}
+function slotOpen(){
+  slotOpenNu = true; document.getElementById('slotOverlay').style.display = 'flex';
+  slotMeld('', false);
+  var eig = slotEig();
+  document.getElementById('slotCodeVak').style.display = (eig || slotPinNu()) ? 'none' : '';
+  document.getElementById('slotUitleg').textContent = eig ? 'Je bent ingelogd als eigenaar: alle sloten.' : 'Vul je slotcode in (6 cijfers) die je van de eigenaar kreeg.';
+  if (!eig && !slotPinNu()) { document.getElementById('slotLijst').innerHTML = ''; document.getElementById('slotAlle').style.display = 'none'; }
+  slotVraag();
+  clearInterval(slotTimer); slotTimer = setInterval(slotVraag, 3000);
+}
+function slotSluit(){ slotOpenNu = false; clearInterval(slotTimer); document.getElementById('slotOverlay').style.display = 'none'; }
+function slotCodeOk(){
+  var p = document.getElementById('slotPin').value.trim();
+  if (!/^[0-9]{6}$/.test(p)) { slotMeld('Een slotcode is 6 cijfers.', true); return; }
+  sessionStorage.setItem('bkos_slotpin', p); document.getElementById('slotPin').value = '';
+  slotMeld('Bezig...', false); send({t:'slot_lijst', p:p});
+}
+function slotCodeFout(m){
+  sessionStorage.removeItem('bkos_slotpin');
+  if (!slotOpenNu) return;
+  document.getElementById('slotCodeVak').style.display = '';
+  document.getElementById('slotLijst').innerHTML = ''; document.getElementById('slotAlle').style.display = 'none';
+  slotMeld(m.sec ? ('Te vaak een foute code. Probeer het over ' + Math.max(1, Math.ceil(m.sec / 60)) + ' min opnieuw.') : 'Deze slotcode klopt niet.', true);
+}
+function slotMeld(t, fout){ var e = document.getElementById('slotMelding'); if (!e) return; e.textContent = t || ''; e.style.color = fout ? 'var(--red)' : 'var(--text-dim)'; }
+function slotZet(nr, d){
+  var o = {t:'slot_zet', nr:nr, d:d};
+  if (!slotEig()) { if (!slotPinNu()) { slotOpen(); return; } o.p = slotPinNu(); }
+  slotMeld(d ? 'Afsluiten...' : 'Openen...', false); send(o);
+}
+function slotEsc(t){ return String(t == null ? '' : t).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+function slotRender(m){
+  slotData = m;
+  var alle = m.s || [], w = false; alle.forEach(function(x){ if (x.w) w = true; });
+  if (m.eig) slotKnop(m.alle, w); else if (alle.length) slotKnop(alle.every(function(x){ return x.d; }) ? 3 : 1, w);
+  if (!slotOpenNu) return;
+  document.getElementById('slotCodeVak').style.display = 'none';
+  if (!m.eig) slotMeld((m.wie ? m.wie + ': ' : '') + (m.oms || ''), false);
+  else if (/^(Afsluiten|Openen)/.test(document.getElementById('slotMelding').textContent)) slotMeld('', false);
+  var h = '';
+  alle.forEach(function(x){
+    var st = x.w ? '<span class="st w">LET OP</span>' : (x.d ? '<span class="st d">DICHT</span>' : '<span class="st o">OPEN</span>');
+    var sub = x.w ? 'Moet dicht zijn, maar de voeler bevestigt het niet.' : (x.v < 0 ? '' : (x.v ? 'voeler: dicht' : 'voeler: niet dicht'));
+    var knop = '';
+    if (x.d && x.om) knop = '<button class="mbtn" onclick="slotZet(' + x.nr + ',0)">OPEN</button>';
+    else if (!x.d && x.dm) knop = '<button class="mbtn" onclick="slotZet(' + x.nr + ',1)">DICHT</button>';
+    h += '<div class="slrij"><b>' + slotEsc(x.naam) + (sub ? '<small>' + sub + '</small>' : '') + '</b>' + st + knop + '</div>';
+  });
+  document.getElementById('slotLijst').innerHTML = h || '<p style="color:var(--text-dim);">Geen sloten voor deze code.</p>';
+  document.getElementById('slotAlle').style.display = alle.length > 1 ? '' : 'none';
+}
+// Beheer (INSTELLINGEN > TOEGANG, alleen eigenaar)
+function slotToegangLaden(){ if (slotEig()) send({t:'slot_toegang_lijst'}); }
+function slotToegangRender(m){
+  slotToegangData = m;
+  var sec = document.getElementById('slotBeheer'); if (!sec) return;
+  var sl = m.s || [];
+  sec.style.display = sl.length || (m.items || []).length ? '' : 'none';
+  var hn = '';
+  sl.forEach(function(x){
+    hn += '<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;"><span style="flex:none;width:56px;font-size:.78rem;color:var(--text-dim);">Slot ' + x.nr + '</span>' +
+      '<input class="slin" style="margin:0;" id="slNaam' + x.nr + '" maxlength="15" value="' + slotEsc(x.eigen) + '" placeholder="naam (bv. Voordeur)">' +
+      '<button class="mbtn" style="flex:none;width:auto;padding:8px 12px;" onclick="slotNaamOpslaan(' + x.nr + ')">OK</button></div>';
+  });
+  document.getElementById('slotNamen').innerHTML = hn;
+  var hs = '<label style="display:inline-block;margin:0 12px 6px 0;"><input type="checkbox" id="stAlle" onchange="slotAlleVink()"> alle sloten</label>';
+  sl.forEach(function(x){ hs += '<label style="display:inline-block;margin:0 12px 6px 0;"><input type="checkbox" class="stSl" value="' + x.nr + '"> ' + slotEsc(x.naam) + '</label>'; });
+  var vk = document.getElementById('stSloten'), oud = slotVinkLees();
+  vk.innerHTML = hs; slotVinkZet(oud);
+  var hl = '';
+  (m.items || []).forEach(function(x){
+    var laatst = x.laatst ? new Date(x.laatst * 1000).toLocaleString('nl-NL', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}) : 'nooit';
+    hl += '<div class="slrij"><b>' + slotEsc(x.naam || '(geen naam)') + '<small>' + slotEsc(x.oms) + ' - laatst: ' + laatst + '</small></b>' +
+      '<button class="mbtn" style="min-width:0;padding:8px;" onclick="slotBewerk(' + x.i + ')">WIJZIG</button>' +
+      '<button class="mbtn" style="min-width:0;padding:8px;" onclick="slotToegangAan(' + x.i + ')">' + (x.aan ? 'PAUZE' : 'AAN') + '</button>' +
+      '<button class="mbtn" style="min-width:0;padding:8px;color:var(--red);" onclick="slotToegangWis(' + x.i + ')">WIS</button></div>';
+  });
+  document.getElementById('stLijst').innerHTML = hl || '<p style="font-size:.78rem;color:var(--text-dim);">Nog geen slotcodes.</p>';
+  document.getElementById('stLink').innerHTML = m.link ? 'Via internet (zonder app): stuur de gast deze link + de code: <b>' + slotEsc(m.link) + '</b>' : '';
+}
+function slotVinkLees(){ var a = document.getElementById('stAlle'); if (!a) return 0xFFFF; if (a.checked) return 0xFFFF; var m = 0; document.querySelectorAll('.stSl').forEach(function(c){ if (c.checked) m |= 1 << (c.value - 1); }); return m || 0xFFFF; }
+function slotVinkZet(m){ var a = document.getElementById('stAlle'); if (!a) return; a.checked = (m === 0xFFFF); document.querySelectorAll('.stSl').forEach(function(c){ c.checked = m !== 0xFFFF && !!(m & (1 << (c.value - 1))); c.disabled = a.checked; }); }
+function slotAlleVink(){ var a = document.getElementById('stAlle'); slotVinkZet(a.checked ? 0xFFFF : 0); if (!a.checked) document.querySelectorAll('.stSl').forEach(function(c){ c.disabled = false; }); }
+function slotFormSoort(){ var s = +document.getElementById('stSoort').value; document.getElementById('stPeriode').style.display = s === 1 ? '' : 'none'; document.getElementById('stAantalVak').style.display = s === 2 ? '' : 'none'; }
+function slotDtNaar(v){ return v ? Math.floor(new Date(v).getTime() / 1000) : 0; }
+function slotDtVan(t){ if (!t) return ''; var d = new Date(t * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); }
+function slotFormReset(){
+  slotBewerkIdx = -1;
+  ['stNaam', 'stCode', 'stVan', 'stTot'].forEach(function(i){ document.getElementById(i).value = ''; });
+  document.getElementById('stSoort').value = '0'; document.getElementById('stAantal').value = '1'; slotFormSoort(); slotVinkZet(0xFFFF);
+  document.getElementById('stActieBtn').textContent = 'CODE AANMAKEN'; document.getElementById('stAnnuleerBtn').style.display = 'none';
+  document.getElementById('stCode').placeholder = 'code (leeg = automatisch)';
+}
+function slotBewerk(i){
+  var x = (slotToegangData.items || []).filter(function(y){ return y.i === i; })[0]; if (!x) return;
+  slotBewerkIdx = i;
+  document.getElementById('stNaam').value = x.naam; document.getElementById('stCode').value = '';
+  document.getElementById('stCode').placeholder = 'nieuwe code (leeg = ongewijzigd)';
+  document.getElementById('stSoort').value = String(x.soort); slotFormSoort();
+  document.getElementById('stVan').value = slotDtVan(x.van); document.getElementById('stTot').value = slotDtVan(x.tot);
+  document.getElementById('stAantal').value = x.aantal || 1; slotVinkZet(x.sloten);
+  document.getElementById('stActieBtn').textContent = 'WIJZIGING OPSLAAN'; document.getElementById('stAnnuleerBtn').style.display = '';
+}
+function slotToegangOpslaan(){
+  var soort = +document.getElementById('stSoort').value, code = document.getElementById('stCode').value.trim();
+  var o = {t:'slot_toegang_zet', i:slotBewerkIdx, naam:document.getElementById('stNaam').value.replace(/["\\|]/g, '').trim(), pin:code, soort:soort, sloten:slotVinkLees(), aan:1,
+    van:slotDtNaar(document.getElementById('stVan').value), tot:slotDtNaar(document.getElementById('stTot').value), aantal:+document.getElementById('stAantal').value || 1};
+  if (slotBewerkIdx >= 0) { var x = (slotToegangData.items || []).filter(function(y){ return y.i === slotBewerkIdx; })[0]; if (x) o.aan = x.aan; }
+  if (code && !/^[0-9]{6}$/.test(code)) { slotStMeld('Een slotcode is 6 cijfers.', true); return; }
+  if (soort === 1 && (!o.van || !o.tot || o.tot <= o.van)) { slotStMeld('Kies een begin en een eind (eind na begin).', true); return; }
+  send(o);
+}
+function slotStMeld(t, fout){ var e = document.getElementById('stMelding'); e.textContent = t; e.style.color = fout ? 'var(--red)' : 'var(--green)'; }
+function slotRes(m){
+  if (!m.ok) { slotStMeld(m.m, true); return; }
+  slotStMeld(m.code ? ('Code: ' + m.code + ' - noteer hem nu, je ziet hem hierna niet meer.') : 'Opgeslagen.', false);
+  slotFormReset();
+}
+function slotToegangAan(i){
+  var x = (slotToegangData.items || []).filter(function(y){ return y.i === i; })[0]; if (!x) return;
+  send({t:'slot_toegang_zet', i:i, naam:x.naam, pin:'', soort:x.soort, sloten:x.sloten, van:x.van, tot:x.tot, aantal:x.aantal, aan:x.aan ? 0 : 1});
+}
+function slotToegangWis(i){ if (confirm('Deze slotcode intrekken?')) send({t:'slot_toegang_wis', i:i}); }
+function slotNaamOpslaan(nr){ var v = document.getElementById('slNaam' + nr).value.replace(/["\\|]/g, '').trim(); send({t:'slot_naam', nr:nr, naam:v}); slotStMeld('Naam opgeslagen.', false); }
 
 function send(obj){
   if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));

@@ -19,6 +19,7 @@
 #include "wifi.h"        // wifi_verbonden, wifi_ota_modus
 #include "app_state.h"   // scherm_bouwen
 #include "smarthome.h"   // s-frames: spraakopdrachten via de relay
+#include "slot.h"        // l-frames: slot met een slotcode via de relay (/slot)
 
 #define ONLINE_HOST "bkos-relay.brennycc86.workers.dev"
 #define ONLINE_PAD  "/apparaat/verbind"
@@ -337,6 +338,26 @@ void online_verwerk() {
                 snprintf(q, 160, "s%d|%d|%s", nr, code, tekst);
                 if (xQueueSend(_uit_q, &q, 0) != pdTRUE) { free(q); _weg++; }
             }
+        } else if (t == 'l') {                         // l<n>|<pin>|<nr>|<actie>  → l<n>|<code>|<json>
+            // Slot via de relay-route /slot (gast met een slotcode, zonder Google-account). De relay remt per
+            // IP; de boordcomputer controleert de code zelf (gehasht) en remt daarnaast over alles samen.
+            int nr = atoi(p + 1);
+            char pin[8] = ""; int slotnr = 0; char actie = 'q';
+            const char* a = strchr(p, '|');
+            const char* b = a ? strchr(a + 1, '|') : nullptr;
+            const char* c = b ? strchr(b + 1, '|') : nullptr;
+            if (a && b && b - a - 1 < (int)sizeof(pin)) { memcpy(pin, a + 1, b - a - 1); pin[b - a - 1] = 0; }
+            if (b) slotnr = atoi(b + 1);
+            if (c && c[1]) actie = c[1];
+            String js;
+            int code = slot_online_opdracht(pin, slotnr, actie, js);
+            size_t n = js.length() + 24;
+            char* q = (char*)heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!q) q = (char*)malloc(n);
+            if (q) {
+                snprintf(q, n, "l%d|%d|%s", nr, code, js.c_str());
+                if (xQueueSend(_uit_q, &q, 0) != pdTRUE) { free(q); _weg++; }
+            }
         } else if (t == 'k') {                         // k<code>|<seconden>|<leden>
             const char* a = strchr(p, '|');
             if (a && a - p - 1 < (int)sizeof(_code)) {
@@ -369,6 +390,8 @@ const char* online_koppelcode() { return (_code[0] && (long)(_code_tot - millis(
 int         online_code_rest_s(){ long r = (long)(_code_tot - millis()); return r > 0 ? (int)(r / 1000) : 0; }
 int         online_leden()      { return _leden; }
 
+const char* online_boot_id() { return _id; }
+const char* online_relay_host() { return ONLINE_HOST; }
 #else   // andere platforms: geen internetbediening
 bool online_aan = false;
 void online_tls_psram() {}
@@ -385,4 +408,6 @@ int online_leden() { return 0; }
 void online_verwerk() {}
 void online_stuur(int slot, const String& s) {}
 bool online_klant(int slot) { return false; }
+const char* online_boot_id() { return ""; }
+const char* online_relay_host() { return ""; }
 #endif

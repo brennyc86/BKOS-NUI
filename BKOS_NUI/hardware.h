@@ -32,6 +32,8 @@
 // vóór de struct-definitie ("BfThumb does not name a type"), zie
 // [[project_arduino_prototype_hoisting]].
 #include "screen_bestanden.h"
+#include "screen_slot.h"   // sloten: overzicht + toegang, hangslot in de statusbalk
+#include "slot.h"
 #include "gast.h"  // GastPin vroeg zichtbaar (prototype-hoisting, zie project-geheugen)
 #include "pin_bewaking.h"  // vertraging + zwarte lijst bij foute pincodes
 #include "mac_record.h"  // MAC-adres-gebaseerd webapp-inloggen + afzender-tracking

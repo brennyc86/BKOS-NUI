@@ -3,6 +3,7 @@
 #include "io.h"
 #include "bkos_net.h"
 #include "lamp.h"
+#include "slot.h"     // sloten: stand + wensen via ESP-NOW
 #include "paneel.h"
 #include "huispaneel.h"
 #include "nav_bar.h"   // sb_waarschuwing_* — gedeelde meldingen
@@ -896,6 +897,10 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
         break;
     }
 
+    case NET_MSG_DEEL_SLOT:   // sloten: de master beslist (slot.cpp)
+        slot_deel_ontvang(peer_idx, data, len);
+        break;
+
     case NET_MSG_DEEL_LAMP: {
         if (len < DEEL_LAMP_LEN_OUD) break;
         uint16_t ver = (uint16_t)(data[18] | (data[19] << 8));
@@ -1035,6 +1040,8 @@ void io_deel_loop() {
         for (int c = 0; c < IO_DEEL_MAX_COMP; c++) _meld[c].geldig = false;
         return;
     }
+
+    slot_deel_loop(master, slave_ok);   // sloten: stand van de master naar de slaves
 
     // Eigen kanaaltelling veranderd (herscan, cfg) → indeling opnieuw
     if (io_ext_begrensd && _lokaal_ruw() != io_ext_basis) _herbouw_nodig = true;

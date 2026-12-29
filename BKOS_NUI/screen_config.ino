@@ -1539,7 +1539,7 @@ static void cfg_hoofd_teken() {
 // Rijhoogtes: categorie/model/zeilnr/naam module (44 elk) + IO-configuratierij
 // (50, inclusief padding) + VAARPANEEL-KNOPPEN-rij + HUISPANEEL-KNOPPEN-rij + LAMPEN-rij + GASTEN-rij
 // (44 elk) — nodig voor de scrollbar.
-#define CFG_BOOT_INHOUD_H   (44 * 4 + 50 + 44 + 44 + 44 + 44 + 44)   // + NAAM IN HUISPANEEL
+#define CFG_BOOT_INHOUD_H   (44 * 4 + 50 + 44 + 44 + 44 + 44 + 44 + 44)   // + NAAM IN HUISPANEEL + SLOTEN
 #define CFG_BOOT_MAX_SCROLL max(0, CFG_SUB_Y0 + CFG_BOOT_INHOUD_H - (int)NAV_Y)
 
 // Toetsenbord voor de computernaam (plek aan boord: salon, vooronder, kuip). Ook vanaf NETWERK.
@@ -1695,6 +1695,11 @@ static void cfg_boot_teken() {
 
     // Gasten-pincodes voor de webapp (opent het gasten-scherm)
     ui_knop(10, y + 4, TFT_W - 20, 38, "GASTEN PINCODES  >",
+            ontg ? C_SURFACE2 : C_SURFACE, ontg ? C_CYAN : C_TEXT_DIM);
+    y += 44;
+
+    // Elektrische sloten: namen + toegang voor anderen (opent het SLOTEN-scherm met beheer)
+    ui_knop(10, y + 4, TFT_W - 20, 38, "SLOTEN  >",
             ontg ? C_SURFACE2 : C_SURFACE, ontg ? C_CYAN : C_TEXT_DIM);
 
     ui_scrollbar(TFT_W - UI_SB_W, CFG_SUB_Y0, NAV_Y - CFG_SUB_Y0, cfg_boot_scroll_y, CFG_BOOT_MAX_SCROLL);
@@ -2362,6 +2367,14 @@ static void cfg_boot_run(int x, int y) {
     if (y >= gasten_y && y < gasten_y + 44) {
         if (!ontg) { pin_vereist_tonen(); return; }
         actief_scherm = SCREEN_GAST; scherm_bouwen = true;
+        return;
+    }
+
+    // Elektrische sloten (namen + toegang)
+    int sloten_y = gasten_y + 44;
+    if (y >= sloten_y && y < sloten_y + 44) {
+        if (!ontg) { pin_vereist_tonen(); return; }
+        screen_slot_open(true);
         return;
     }
 }

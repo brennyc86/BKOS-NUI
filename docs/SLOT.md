@@ -28,6 +28,7 @@ Elke actie komt in het logboek ("slot: Voordeur OPEN door Jan (code, webapp)").
 - Via internet zonder Google-account: relay-route `/slot?boot=<id>` (gastenpagina). **Vraagt een relay-update**
   (`server/relay/worker.js`, test `server/relay/test/slot_test.mjs`).
 - Eigenaar via Online connect (Google, niveau eigenaar) kan alles al zonder relay-update.
+- Slotcodes (en dus toegang voor anderen) alleen op de 7-inch S3; op WROOM/CYD (flash vol) werken de sloten zelf wel.
 
 ## Spraak
 Alleen **afsluiten** ("doe de deur op slot", "voordeur afsluiten"). Openen via spraak wordt geweigerd: een spraakopdracht

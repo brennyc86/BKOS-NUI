@@ -4555,7 +4555,8 @@ function slotToegangRender(m){
       '<input class="slin" style="margin:0;" id="slNaam' + x.nr + '" maxlength="15" value="' + slotEsc(x.eigen) + '" placeholder="naam (bv. Voordeur)">' +
       '<button class="mbtn" style="flex:none;width:auto;padding:8px 12px;" onclick="slotNaamOpslaan(' + x.nr + ')">OK</button></div>';
   });
-  document.getElementById('slotNamen').innerHTML = hn;
+  document.getElementById('slotNamen').innerHTML = hn + (m.geen ? '<p style="font-size:.78rem;color:var(--text-dim);">Slotcodes voor anderen zijn er alleen op de 7-inch boordcomputer.</p>' : '');
+  ['stNaam', 'stCode', 'stSoort', 'stSloten', 'stActieBtn', 'stLijst'].forEach(function(i){ var e = document.getElementById(i); if (e) e.style.display = m.geen ? 'none' : ''; });
   var hs = '<label style="display:inline-block;margin:0 12px 6px 0;"><input type="checkbox" id="stAlle" onchange="slotAlleVink()"> alle sloten</label>';
   sl.forEach(function(x){ hs += '<label style="display:inline-block;margin:0 12px 6px 0;"><input type="checkbox" class="stSl" value="' + x.nr + '"> ' + slotEsc(x.naam) + '</label>'; });
   var vk = document.getElementById('stSloten'), oud = slotVinkLees();

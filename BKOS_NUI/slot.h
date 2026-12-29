@@ -11,6 +11,11 @@
 //  - Uitgang UIT = open: zonder stroom (lege accu, storing, firmware hangt in een herstart) is de toegang open.
 #include <Arduino.h>
 #include "slot_regels.h"
+#include "platform.h"
+
+// Slotcodes voor anderen (hash, toegangsregels, relay) alleen op de S3: de 4MB-platforms (WROOM/CYD) zitten
+// qua flash aan hun grens. Daar werken de sloten zelf wel (scherm, hangslot, eigenaar in de webapp).
+#define SLOT_CODES (PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD)
 
 #define SLOT_NAAM_LEN     16
 #define SLOT_TOEGANG_MAX  20

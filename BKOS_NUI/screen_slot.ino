@@ -252,10 +252,8 @@ static void _sl_toegang_teken() {
 static void _sl_toegang_teken() {
     int y = CONTENT_Y + SL_HDR_H + 20;
     tft.setTextSize(1); tft.setTextColor(C_TEXT);
-    tft.setCursor(10, y);      tft.print("Toegang voor anderen beheer je op dit");
-    tft.setCursor(10, y + 14); tft.print("toestel via de webapp: INSTELL. > TOEGANG.");
-    char t[40]; snprintf(t, sizeof(t), "Codes ingesteld: %d", slot_toegang_cnt);
-    tft.setCursor(10, y + 34); tft.print(t);
+    tft.setCursor(10, y);      tft.print("Slotcodes voor anderen zijn er alleen");
+    tft.setCursor(10, y + 14); tft.print("op de 7-inch boordcomputer (master).");
 }
 #endif
 

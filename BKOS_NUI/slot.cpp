@@ -123,6 +123,7 @@ bool slot_opslaan() {
     return true;
 }
 
+#if SLOT_CODES
 static void _hex(const uint8_t* b, int n, char* uit) { for (int i = 0; i < n; i++) sprintf(uit + 2 * i, "%02x", b[i]); }
 static bool _unhex(const char* s, uint8_t* b, int n) {
     for (int i = 0; i < n; i++) {
@@ -154,6 +155,9 @@ static bool _buf() {
     return slot_toegang != nullptr;
 }
 
+#else
+#endif
+
 static uint16_t _deel_boot = 0, _deel_ver = 0;
 
 void slot_laden() {
@@ -174,6 +178,7 @@ void slot_laden() {
         if (f) f.close();
     }
     slot_toegang_cnt = 0;
+#if SLOT_CODES
     if (!_buf() || !SPIFFS.exists(SLOT_TOEGANG_BESTAND)) return;
     File f = SPIFFS.open(SLOT_TOEGANG_BESTAND, "r");
     while (f && f.available() && slot_toegang_cnt < SLOT_TOEGANG_MAX) {
@@ -190,6 +195,7 @@ void slot_laden() {
         slot_toegang[slot_toegang_cnt++] = t;
     }
     if (f) f.close();
+#endif
 }
 
 // ─── Schakelen ───────────────────────────────────────────────────────────────
@@ -285,10 +291,12 @@ const char* slot_toegang_fout_tekst(int f) {
     case 5: return "Opslaan mislukt (opslag vol?)";
     case 6: return "Code niet gevonden";
     case 7: return "Periode: 'tot' moet na 'van' liggen";
+    case 8: return "Slotcodes alleen op de 7-inch boordcomputer";
     default: return "Mislukt";
     }
 }
 
+#if SLOT_CODES
 static int _zoek_pin(const char* pin, int negeer) {
     for (int i = 0; i < slot_toegang_cnt; i++) {
         if (i == negeer) continue;
@@ -344,6 +352,12 @@ bool slot_toegang_wis(int idx) {
     return _toegang_opslaan();
 }
 
+#else
+int slot_toegang_zet(int, const char*, const char*, const SlotRegel*, char* pin_uit, size_t n) { if (pin_uit && n) pin_uit[0] = 0; return 8; }
+bool slot_toegang_wis(int) { return false; }
+#endif
+
+#if SLOT_CODES
 void slot_tijd_tekst(uint32_t t, char* buf, size_t n) {
     if (!t) { snprintf(buf, n, "-"); return; }
     time_t tt = (time_t)t; struct tm lt; localtime_r(&tt, &lt);
@@ -359,6 +373,12 @@ uint32_t slot_tijd_invoer(const char* s) {
     return slot_tijd_uit_invoer(s, (uint32_t)nu, tz, lt.tm_year + 1900);
 }
 
+#else
+void slot_tijd_tekst(uint32_t, char* buf, size_t n) { if (n) buf[0] = 0; }
+uint32_t slot_tijd_invoer(const char*) { return 0; }
+#endif
+
+#if SLOT_CODES
 void slot_toegang_omschrijving(int idx, char* buf, size_t n) {
     if (idx < 0 || idx >= slot_toegang_cnt) { if (n) buf[0] = 0; return; }
     const SlotRegel& r = slot_toegang[idx].r;
@@ -436,6 +456,12 @@ int slot_toegang_actie(int idx, int nr, bool dicht, const char* via) {
     return SLOT_R_OK;
 }
 
+#else
+void slot_toegang_omschrijving(int, char* buf, size_t n) { if (n) buf[0] = 0; }
+int slot_pin_controle(const uint8_t*, const char*, uint32_t* wacht_s) { if (wacht_s) *wacht_s = 0; return -1; }
+int slot_toegang_actie(int, int, bool, const char*) { return SLOT_R_UIT; }
+#endif
+
 // ─── JSON ────────────────────────────────────────────────────────────────────
 static void _js_tekst(String& s, const char* t) {
     s += '"';
@@ -480,6 +506,7 @@ void slot_json(String& s, int idx) {
     s += '}';
 }
 
+#if SLOT_CODES
 void slot_toegang_json(String& s) {
     s = F("{\"t\":\"slot_toegang\",\"max\":"); s += SLOT_TOEGANG_MAX;
     s += F(",\"tijd\":"); s += _tijd_ok() ? (unsigned long)_nu() : 0UL;
@@ -510,6 +537,17 @@ void slot_toegang_json(String& s) {
     s += '}';
 }
 
+#else
+void slot_toegang_json(String& s) {   // alleen namen; geen slotcodes op dit toestel
+    String sl; slot_json(sl, -1);
+    s = F("{\"t\":\"slot_toegang\",\"geen\":1,\"items\":[]");
+    int a = sl.indexOf(F("\"s\":["));
+    if (a >= 0) { s += ','; s += sl.substring(a, sl.length() - 1); }
+    s += '}';
+}
+#endif
+
+#if SLOT_CODES
 // ─── Relay (BKOS Online) ─────────────────────────────────────────────────────
 int slot_online_opdracht(const char* pin, int nr, char actie, String& uit) {
     if (slot_volgt_master()) { uit = F("{\"t\":\"slot_fout\",\"m\":\"Deze boordcomputer is niet de hoofdcomputer.\"}"); return 503; }
@@ -531,6 +569,10 @@ int slot_online_opdracht(const char* pin, int nr, char actie, String& uit) {
     slot_json(uit, idx);
     return 200;
 }
+
+#else
+int slot_online_opdracht(const char*, int, char, String& uit) { uit = F("{\"t\":\"slot_fout\",\"m\":\"Niet beschikbaar.\"}"); return 503; }
+#endif
 
 // ─── Synchronisatie (ESP-NOW, via io_deel.ino) ───────────────────────────────
 // Stand  (master → slaves): [0]=1, [1]=comp, [2]=req, [3..4]=start-ID master, [5..6]=versie, [7..8]=dicht-bitmap

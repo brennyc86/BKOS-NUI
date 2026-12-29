@@ -12,6 +12,9 @@
 // tools/maak_app.py haalt deze bytes ook naar app/fotos/N.jpg (demo + BKOS Online connect).
 
 // boot_dag_dithered_q65.jpg — 49534 bytes
+// Classic ESP32 (WROOM/CYD: 1,9 MB voor de app): sinds 0.2.261229.2 (sloten) alleen de KLEINERE nachtfoto
+// hieronder (31 KB); deze dagfoto (49 KB) paste er niet meer bij.
+#if !(PLATFORM_WROOM || PLATFORM_CYD)
 static const uint8_t haven_foto_1[] PROGMEM = {
     0xFF,0xD8,0xFF,0xE0,0x00,0x10,0x4A,0x46,0x49,0x46,0x00,0x01,0x01,0x00,0x00,0x01,
     0x00,0x01,0x00,0x00,0xFF,0xDB,0x00,0x43,0x00,0x0B,0x08,0x08,0x0A,0x08,0x07,0x0B,
@@ -3111,10 +3114,9 @@ static const uint8_t haven_foto_1[] PROGMEM = {
     0xD1,0xC3,0xA5,0xDC,0x19,0x23,0xDB,0x04,0x13,0xFB,0xD4,0x69,0xFF,0xD9,
 };
 static const uint32_t haven_foto_1_len = 49534;
+#endif
 
 // boot_nacht_dithered_q65.jpg — 31671 bytes
-// Classic ESP32 (WROOM/CYD: 1,9 MB voor de app): alleen de eerste voorbeeldfoto, de tweede (31 KB) paste niet.
-#if !(PLATFORM_WROOM || PLATFORM_CYD)
 static const uint8_t haven_foto_2[] PROGMEM = {
     0xFF,0xD8,0xFF,0xE0,0x00,0x10,0x4A,0x46,0x49,0x46,0x00,0x01,0x01,0x00,0x00,0x01,
     0x00,0x01,0x00,0x00,0xFF,0xDB,0x00,0x43,0x00,0x0B,0x08,0x08,0x0A,0x08,0x07,0x0B,
@@ -5098,7 +5100,6 @@ static const uint8_t haven_foto_2[] PROGMEM = {
     0xE1,0x31,0x9D,0xD0,0x7F,0xFF,0xD9,
 };
 static const uint32_t haven_foto_2_len = 31671;
-#endif
 
 struct HavenFoto { const uint8_t* data; uint32_t len; };
 #if !(PLATFORM_WROOM || PLATFORM_CYD)
@@ -5107,8 +5108,8 @@ struct HavenFoto { const uint8_t* data; uint32_t len; };
 #define HAVEN_FOTO_CNT 1
 #endif
 static const HavenFoto haven_fotos[HAVEN_FOTO_CNT] = {
-    { haven_foto_1, haven_foto_1_len },
 #if !(PLATFORM_WROOM || PLATFORM_CYD)
-    { haven_foto_2, haven_foto_2_len },
+    { haven_foto_1, haven_foto_1_len },
 #endif
+    { haven_foto_2, haven_foto_2_len },
 };

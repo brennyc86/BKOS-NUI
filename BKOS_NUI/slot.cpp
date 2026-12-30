@@ -41,6 +41,8 @@ uint32_t     slot_comp_zones[SLOT_COMP_MAX];
 #define SP_ANTW    0x13   // master → slaves: uitkomst van een wens (voor het scherm van die slave)
 #define SP_NAMEN   0x14   // master → slaves: deur- of zonenamen
 #define SP_MODUS   0x15   // slave → master: modus wijzigen
+#define SP_ZONES   0x16   // slave → master: mijn zones (als de master ze niet kent, bv. na wissen)
+#define SLOT_EIGEN_GRACE_MS 3000UL   // slave: eigen deur net zelf geschakeld → stand van de master even niet terugzetten
 #define SP_STAND_DEUR0 49
 
 static uint8_t  _lok[(MAX_IO_KANALEN + 7) / 8];   // eigen slot-uitgangen: dicht (fysieke stand, bewaard)
@@ -49,9 +51,12 @@ static uint32_t _prof_ontv = 0;                   // slave: profielzones zoals d
 static uint32_t _w_sinds[SLOT_DEUR_MAX];
 static bool     _w_actief[SLOT_DEUR_MAX];
 static uint32_t _mig = 0;                         // oud bestand: zones die dicht stonden (bit z)
-#if SLOT_CODES
+#if SLOT_ZONES
 static char   (*_zone_naam)[SLOT_NAAM_LEN] = nullptr;   // [SLOT_ZONES_N], heap
 #endif
+static bool     _zones_melden = false;            // slave: de master kent mijn (ingestelde) zones niet → melden
+static uint32_t _eig_tot = 0, _eig_m = 0;         // slave: eigen deuren die net zelf geschakeld zijn (tot _eig_tot)
+static bool     _eig_d = false;
 
 static uint32_t _rnd() {
 #if PLATFORM_ESP32
@@ -128,7 +133,7 @@ uint32_t slot_zones_in_gebruik() {
     return m;
 }
 void slot_zone_label(int z, char* buf, int len) {
-#if SLOT_CODES
+#if SLOT_ZONES
     if (_zone_naam && z >= 0 && z <= SLOT_ZONE_MAX && _zone_naam[z][0]) { snprintf(buf, len, "%s", _zone_naam[z]); return; }
 #endif
     if (z == 0) snprintf(buf, len, "algemeen"); else snprintf(buf, len, "zone %d", z);
@@ -198,12 +203,12 @@ bool slot_opslaan() {
     File f = SPIFFS.open(SLOT_BESTAND, "w");
     if (!f) return false;
     f.printf("v2\nE:%u\nM:%u:%d\nP:%lx\n", _bewaard_comp, slot_modus, slot_profiel, (unsigned long)_prof_ontv);
-    for (int c = 0; c < SLOT_COMP_MAX; c++) if (slot_comp_zones[c]) f.printf("C:%d:%lx\n", c, (unsigned long)slot_comp_zones[c]);
+    for (int c = 0; c < SLOT_COMP_MAX; c++) if (!(slot_comp_zones[c] & SLOT_CZ_AUTO)) f.printf("C:%d:%lx\n", c, (unsigned long)slot_comp_zones[c]);
     if (slot_deur) for (int i = 0; i < SLOT_DEUR_MAX; i++) {
         const SlotDeur& d = slot_deur[i];
         if (d.comp != SLOT_LEEG) f.printf("D:%d:%u:%u:%u:%u:%s\n", i + 1, d.comp, d.idx, d.zone, d.dicht, d.naam);
     }
-#if SLOT_CODES
+#if SLOT_ZONES
     if (_zone_naam) for (int z = 0; z <= SLOT_ZONE_MAX; z++) if (_zone_naam[z][0]) f.printf("Z:%d:%s\n", z, _zone_naam[z]);
 #endif
     for (int k = 0; k < MAX_IO_KANALEN; k++) if (_lok_get(k)) f.printf("L:%d\n", k);
@@ -277,13 +282,14 @@ static void _toepassen();
 
 void slot_laden() {
     memset(_lok, 0, sizeof(_lok));
-    memset(slot_comp_zones, 0, sizeof(slot_comp_zones));
+    for (int c = 0; c < SLOT_COMP_MAX; c++) slot_comp_zones[c] = SLOT_CZ_AUTO;   // tot de eigenaar ze instelt
+    _zones_melden = false; _eig_tot = 0; _eig_m = 0;
     for (int i = 0; i < SLOT_DEUR_MAX; i++) { _w_sinds[i] = 0; _w_actief[i] = false; }
     _deel_boot = (uint16_t)(_rnd() | 1);
     _buf_deur();
     if (slot_deur) for (int i = 0; i < SLOT_DEUR_MAX; i++) { memset(&slot_deur[i], 0, sizeof(SlotDeur)); slot_deur[i].comp = SLOT_LEEG; }
     _mig = 0; _prof_ontv = 0; slot_profiel = SLOT_PROF_GEEN; slot_modus = SLOT_CODES ? SLOT_M_STANDAARD : SLOT_M_ALLES;
-#if SLOT_CODES
+#if SLOT_ZONES
     if (!_zone_naam) _zone_naam = (char(*)[SLOT_NAAM_LEN])calloc(SLOT_ZONES_N, SLOT_NAAM_LEN);
     if (_zone_naam) memset(_zone_naam, 0, SLOT_ZONES_N * SLOT_NAAM_LEN);
 #endif
@@ -300,7 +306,7 @@ void slot_laden() {
                 if (nr < 1 || nr > 16 || !a) continue;
                 bool dicht = atoi(a + 1) != 0;
                 if (dicht) { _mig |= 1ul << nr; if (nr == 1) _mig |= 1; }   // oud slot 1 = **SLOT én **SLOT_1
-#if SLOT_CODES
+#if SLOT_ZONES
                 const char* b = strchr(a + 1, ':');
                 if (b && b[1] && _zone_naam) _naam_kopie(_zone_naam[nr == 1 ? 0 : nr], b + 1);   // oude naam → zonenaam
 #endif
@@ -313,7 +319,7 @@ void slot_laden() {
             case 'M': { slot_modus = (uint8_t)atoi(q); const char* a = strchr(q, ':'); if (a) slot_profiel = atoi(a + 1); break; }
             case 'P': _prof_ontv = strtoul(q, nullptr, 16); break;
             case 'C': { int c = atoi(q); const char* a = strchr(q, ':');
-                        if (a && c >= 0 && c < SLOT_COMP_MAX) slot_comp_zones[c] = strtoul(a + 1, nullptr, 16); break; }
+                        if (a && c >= 0 && c < SLOT_COMP_MAX) slot_comp_zones[c] = strtoul(a + 1, nullptr, 16) & ~SLOT_CZ_AUTO; break; }
             case 'L': _lok_zet(atoi(q), true); break;
             case 'D': {
                 int v[4]; const char* r = q; bool ok = true;
@@ -326,7 +332,7 @@ void slot_laden() {
                 d.dicht = v[3] ? 1 : 0; d.aanw = 0; _naam_kopie(d.naam, nm ? nm + 1 : "");
                 break;
             }
-#if SLOT_CODES
+#if SLOT_ZONES
             case 'Z': { int z = atoi(q); const char* a = strchr(q, ':');
                         if (a && _zone_naam && z >= 0 && z <= SLOT_ZONE_MAX) _naam_kopie(_zone_naam[z], a + 1); break; }
 #endif
@@ -334,8 +340,10 @@ void slot_laden() {
         }
         if (f) f.close();
     }
-#if !SLOT_CODES
-    slot_modus = SLOT_M_ALLES; slot_profiel = SLOT_PROF_GEEN;   // geen zones op dit toestel
+#if !SLOT_ZONES
+    slot_modus = SLOT_M_ALLES; slot_profiel = SLOT_PROF_GEEN;   // geen zones op dit toestel (Pico)
+#elif !SLOT_CODES
+    slot_profiel = SLOT_PROF_GEEN;   // klein bord: modus komt van de master (als master zelf: ALLE TOEGANG)
 #endif
     if (slot_modus >= SLOT_M_N) slot_modus = SLOT_M_STANDAARD;
     if (oud_formaat) {   // eigen slot-uitgangen meteen in de oude stand (vóór de eerste IO-cyclus: niets gaat open)
@@ -454,7 +462,7 @@ void slot_zet(int id, bool dicht, const char* bron) {
 // ─── Modus, profiel, zones ───────────────────────────────────────────────────
 uint32_t slot_profiel_zones() {
     if (slot_volgt_master()) return _prof_ontv;
-    if (slot_modus != SLOT_M_PROFIEL) return 0;
+    if (slot_modus_eff() != SLOT_M_PROFIEL) return 0;
     if (slot_profiel == SLOT_PROF_EIGENAAR) return SLOT_ALLE_ZONES;
 #if SLOT_CODES
     if (slot_profiel >= 0 && slot_profiel < slot_toegang_cnt) {
@@ -472,13 +480,54 @@ void slot_profiel_naam(char* buf, size_t n) {
     else snprintf(buf, n, "-");
 }
 
-static uint32_t _comp_zones(int c) { return (c >= 0 && c < SLOT_COMP_MAX) ? slot_comp_zones[c] : 0; }
+// Modus zoals dit toestel hem toepast. Een klein bord (geen codes) dat zelf master of zelfstandig is, kan
+// niemand een code laten intikken die hij kan controleren: daar geldt altijd ALLE TOEGANG.
+int slot_modus_eff() {
+#if !SLOT_CODES && PLATFORM_ESP32
+    if (net_modus != NET_SLAVE) return SLOT_M_ALLES;
+#endif
+    return slot_modus;
+}
+
+// Zones van de deuren die fysiek op computer c zitten (zone 0 telt niet mee: die mag elke computer al).
+static uint32_t _zones_op_comp(int c) {
+    uint32_t m = 0, a = _aanw_masker();
+    if (slot_deur) for (int i = 0; i < SLOT_DEUR_MAX; i++) if (((a >> i) & 1) && slot_deur[i].comp == c) m |= 1ul << slot_deur[i].zone;
+    return m & ~1ul;
+}
+bool slot_comp_zones_auto(int c) { return c < 0 || c >= SLOT_COMP_MAX || (slot_comp_zones[c] & SLOT_CZ_AUTO); }
+// Nog niet ingesteld (nieuwe computer, lege of gewiste master): de computer opent de zones van zijn eigen deuren.
+// Zo kan een scherm in een kamer de deur van die kamer altijd openen, ook voordat de eigenaar iets instelde.
+uint32_t slot_comp_zones_eff(int c) {
+    if (c < 0 || c >= SLOT_COMP_MAX) return 0;
+    uint32_t v = slot_comp_zones[c];
+    if (v & SLOT_CZ_AUTO) v = _zones_op_comp(c);
+    return v & ((1ul << SLOT_ZONES_N) - 1) & ~1ul;
+}
+static uint32_t _comp_zones(int c) { return slot_comp_zones_eff(c); }
 
 bool slot_scherm_mag_open(int id) {
     SlotDeur* d = _d(id);
     if (!d) return false;
-    return slot_comp_mag_open(slot_modus, d->zone, _comp_zones(_eig()), slot_profiel_zones());
+    return slot_comp_mag_open(slot_modus_eff(), d->zone, _comp_zones(_eig()), slot_profiel_zones());
 }
+
+#if SLOT_ZONES
+bool slot_comp_zones_zet(int comp, uint32_t zones) {
+    if (comp < 0 || comp >= SLOT_COMP_MAX) return false;
+    slot_comp_zones[comp] = zones & ((1ul << SLOT_ZONES_N) - 1) & ~1ul;   // zone 0 telt altijd; nu ingesteld
+    _deel_nu = true;
+    return slot_opslaan();
+}
+bool slot_zone_naam_zet(int z, const char* naam) {
+    if (!_zone_naam || z < 0 || z > SLOT_ZONE_MAX) return false;
+    _naam_kopie(_zone_naam[z], naam); _naam_nu = true;
+    return slot_opslaan();
+}
+#else
+bool slot_comp_zones_zet(int, uint32_t) { return false; }
+bool slot_zone_naam_zet(int, const char*) { return false; }
+#endif
 
 #if SLOT_CODES
 int slot_modus_zet(int modus, int profiel, const char* bron) {
@@ -494,21 +543,8 @@ int slot_modus_zet(int modus, int profiel, const char* bron) {
     _deel_ver++; _deel_nu = true;
     return 0;
 }
-bool slot_comp_zones_zet(int comp, uint32_t zones) {
-    if (comp < 0 || comp >= SLOT_COMP_MAX) return false;
-    slot_comp_zones[comp] = zones & ((1ul << SLOT_ZONES_N) - 1) & ~1ul;   // zone 0 telt altijd
-    _deel_nu = true;
-    return slot_opslaan();
-}
-bool slot_zone_naam_zet(int z, const char* naam) {
-    if (!_zone_naam || z < 0 || z > SLOT_ZONE_MAX) return false;
-    _naam_kopie(_zone_naam[z], naam); _naam_nu = true;
-    return slot_opslaan();
-}
 #else
 int  slot_modus_zet(int, int, const char*) { return 1; }
-bool slot_comp_zones_zet(int, uint32_t) { return false; }
-bool slot_zone_naam_zet(int, const char*) { return false; }
 #endif
 bool slot_deur_naam_zet(int id, const char* naam) {
     SlotDeur* d = _d(id);
@@ -520,7 +556,7 @@ bool slot_deur_naam_zet(int id, const char* naam) {
 // ─── Boordcomputer: openen volgens modus + zones ─────────────────────────────
 static void _id_comp(int comp, uint8_t id[6]) { id[0] = 0xB5; id[1] = 0x10; id[2] = 0x7C; id[3] = 0; id[4] = 0; id[5] = (uint8_t)comp; }
 
-#if SLOT_CODES
+#if SLOT_ZONES
 static int _pin_vorm4(const char* p) { if (!p || strlen(p) != 4) return 0; for (int i = 0; i < 4; i++) if (p[i] < '0' || p[i] > '9') return 0; return 1; }
 // Pincode van de eigenaar (4 cijfers) op DIT apparaat, met de gewone blokkade bij foute pogingen.
 static int _eigenaar_pin(int comp, const char* pin, uint32_t* wacht) {
@@ -531,6 +567,8 @@ static int _eigenaar_pin(int comp, const char* pin, uint32_t* wacht) {
     if (wacht) *wacht = st != PINSTAT_OK ? (st == PINSTAT_ZWART ? 86400 : (s ? s : 60)) : 0;
     return 0;
 }
+#endif
+#if SLOT_CODES
 static void _code_gebruikt(int idx, bool geopend) {
     if (idx < 0 || idx >= slot_toegang_cnt) return;
     SlotToegang& t = slot_toegang[idx];
@@ -546,14 +584,15 @@ static int _comp_actie(int comp, int id, bool dicht, const char* pin, const char
     uint32_t masker = _masker_van(id);
     if (!masker) return SLOT_U_NIET;
     if (dicht) { _zet_masker(masker, true, bron); return SLOT_U_OK; }
-#if SLOT_CODES
+#if SLOT_ZONES
     uint32_t mag = 0, niet = 0, prof = 0;
     uint32_t cz = _comp_zones(comp), pz = slot_profiel_zones();
+    int md = slot_modus_eff();
     for (int i = 0; i < SLOT_DEUR_MAX; i++) {
         if (!((masker >> i) & 1)) continue;
         int z = slot_deur[i].zone;
-        if (slot_comp_mag_open(slot_modus, z, cz, 0)) mag |= 1ul << i;
-        else if (slot_comp_mag_open(slot_modus, z, cz, pz)) { mag |= 1ul << i; prof |= 1ul << i; }
+        if (slot_comp_mag_open(md, z, cz, 0)) mag |= 1ul << i;
+        else if (slot_comp_mag_open(md, z, cz, pz)) { mag |= 1ul << i; prof |= 1ul << i; }
         else niet |= 1ul << i;
     }
     int code = -1; bool eig = false;
@@ -562,6 +601,9 @@ static int _comp_actie(int comp, int id, bool dicht, const char* pin, const char
             if (!_eigenaar_pin(comp, pin, wacht)) return (wacht && *wacht) ? SLOT_U_WACHT : SLOT_U_CODE_FOUT;
             eig = true; mag |= niet; niet = 0;
         } else {
+#if !SLOT_CODES
+            return SLOT_U_NIET;   // klein bord zonder master: codes (6 cijfers) controleert alleen de master
+#else
             uint8_t pid[6]; _id_comp(comp, pid);
             code = slot_pin_controle(pid, pin, wacht);
             if (code < 0) return (wacht && *wacht) ? SLOT_U_WACHT : SLOT_U_CODE_FOUT;
@@ -572,18 +614,25 @@ static int _comp_actie(int comp, int id, bool dicht, const char* pin, const char
                 if (r == SLOT_R_OK) { mag |= 1ul << i; niet &= ~(1ul << i); }
                 else if (reden && !*reden) *reden = r;
             }
+#endif
         }
     }
     if (overg) *overg = _telbits(niet);
     if (!mag) return (pin && pin[0]) ? SLOT_U_REDEN : SLOT_U_PIN;
     char b[64];
     if (eig) snprintf(b, sizeof(b), "%s + pincode eigenaar", bron);
+#if SLOT_CODES
     else if (code >= 0) snprintf(b, sizeof(b), "%s + code %s", bron, slot_toegang[code].naam[0] ? slot_toegang[code].naam : "zonder naam");
+#endif
     else if (prof) { char pn[SLOT_PERSOON_LEN + 4]; slot_profiel_naam(pn, sizeof(pn)); snprintf(b, sizeof(b), "%s (profiel %s)", bron, pn); }
     else snprintf(b, sizeof(b), "%s", bron);
     int c = _zet_masker(mag, false, b);
+#if SLOT_CODES
     if (code >= 0) _code_gebruikt(code, c > 0);
     else if (prof && slot_profiel >= 0) _code_gebruikt(slot_profiel, c > 0);
+#else
+    (void)c; (void)code;
+#endif
     return SLOT_U_OK;
 #else
     (void)comp; (void)pin; (void)overg; (void)reden; (void)wacht;
@@ -594,6 +643,16 @@ static int _comp_actie(int comp, int id, bool dicht, const char* pin, const char
 
 static struct { bool nieuw; uint8_t nr; int uitk, reden, overg; uint32_t wacht; } _antw;
 
+// Slave: eigen deuren uit `m` meteen zelf schakelen (zonder op de master te wachten).
+static void _eigen_direct(uint32_t m, bool dicht, const char* bron) {
+    if (!slot_deur) return;
+    uint8_t ec = _eig(); uint32_t eigen = 0;
+    for (int i = 0; i < SLOT_DEUR_MAX; i++) if (((m >> i) & 1) && slot_deur[i].comp == ec && slot_deur[i].aanw) eigen |= 1ul << i;
+    if (!eigen) return;
+    _eig_m = eigen; _eig_d = dicht; _eig_tot = (uint32_t)millis() + SLOT_EIGEN_GRACE_MS;
+    _zet_masker(eigen, dicht, bron);
+}
+
 int slot_scherm_zet(int id, bool dicht, const char* pin, const char* bron, int* overg, int* reden, uint32_t* wacht) {
     if (overg) *overg = 0;
     if (reden) *reden = 0;
@@ -601,18 +660,21 @@ int slot_scherm_zet(int id, bool dicht, const char* pin, const char* bron, int* 
     if (!pin) pin = "";
     if (id < 0 || id > SLOT_DEUR_MAX) return SLOT_U_NIET;
     if (!slot_volgt_master()) return _comp_actie(_eig(), id, dicht, pin, bron, overg, reden, wacht);
-    // Slave: eerst zelf kijken of het zonder code mag (zelfde regels als de master, met zijn laatste stand)
-    if (dicht) { _wens_sturen(id, true, false, "", bron); return SLOT_U_OK; }
+    // Slave: eerst zelf kijken of het zonder code mag (zelfde regels als de master, met zijn laatste stand).
+    // Eigen deuren (fysiek op dit apparaat) die mogen, schakelt de slave meteen zelf: zo werkt het slot van de eigen
+    // kamer ook als ESP-NOW hapert of de master net weg is (nog geen 30 s stil). De master krijgt de wens erachteraan.
     uint32_t masker = _masker_van(id), niet = 0;
-    for (int i = 0; i < SLOT_DEUR_MAX; i++) if (((masker >> i) & 1) && !slot_scherm_mag_open(i + 1)) niet |= 1ul << i;
     if (!masker) return SLOT_U_NIET;
+    if (dicht) { _eigen_direct(masker, true, bron); _wens_sturen(id, true, false, "", bron); return SLOT_U_OK; }
+    for (int i = 0; i < SLOT_DEUR_MAX; i++) if (((masker >> i) & 1) && !slot_scherm_mag_open(i + 1)) niet |= 1ul << i;
+    _eigen_direct(masker & ~niet, false, bron);
     if (niet && !pin[0]) {
         if (overg) *overg = _telbits(niet);
         if (niet == masker) return SLOT_U_PIN;
         _wens_sturen(id, false, false, "", bron);   // de master opent wat mag en slaat de rest over
         return SLOT_U_OK;
     }
-#if SLOT_CODES
+#if SLOT_ZONES
     if (niet && _pin_vorm4(pin) && _eigenaar_pin(_eig(), pin, nullptr)) {   // pincode van de eigenaar van dit apparaat
         char b[48]; snprintf(b, sizeof(b), "%s + pincode eigenaar", bron);
         _wens_sturen(id, false, true, "", b);
@@ -642,7 +704,7 @@ bool slot_antwoord(int* uitk, int* reden, uint32_t* wacht, int* overg) {
 }
 
 int slot_modus_scherm(int modus, const char* eig_pin, const char* prof_pin) {
-#if SLOT_CODES
+#if SLOT_ZONES
     // eig_pin: "" = de aanroeper heeft de eigenaar al gecontroleerd (CONFIG ontgrendeld)
     if (eig_pin && eig_pin[0] && !_eigenaar_pin(_eig(), eig_pin, nullptr)) return SLOT_U_CODE_FOUT;
     if (!prof_pin) prof_pin = "";
@@ -657,6 +719,9 @@ int slot_modus_scherm(int modus, const char* eig_pin, const char* prof_pin) {
 #endif
         return SLOT_U_BEZIG;
     }
+#if !SLOT_CODES
+    return SLOT_U_NIET;   // klein bord zonder master: geen modi (ALLE TOEGANG)
+#else
     int prof = SLOT_PROF_GEEN;
     if (modus == SLOT_M_PROFIEL) {
         uint32_t w = 0;
@@ -665,6 +730,7 @@ int slot_modus_scherm(int modus, const char* eig_pin, const char* prof_pin) {
     }
     char b[40]; snprintf(b, sizeof(b), "scherm %s", net_eigen_naam);
     return slot_modus_zet(modus, prof, b) ? SLOT_U_NIET : SLOT_U_OK;
+#endif
 #else
     (void)modus; (void)eig_pin; (void)prof_pin;
     return SLOT_U_NIET;
@@ -969,12 +1035,13 @@ void slot_toegang_json(String& s) {
     s += F("],\"comps\":[");
     eerste = true;
     for (int c = 0; c < SLOT_COMP_MAX; c++) {
-        if (!io_deel_comp_bekend(c) && !slot_comp_zones[c]) continue;
+        if (!io_deel_comp_bekend(c) && slot_comp_zones_auto(c)) continue;
         if (!eerste) s += ','; eerste = false;
         char lbl[40]; io_deel_comp_label(c, lbl, sizeof(lbl));
         s += F("{\"c\":"); s += c;
         s += F(",\"naam\":"); _js_tekst(s, lbl);
-        s += F(",\"zones\":"); s += (unsigned long)slot_comp_zones[c];
+        s += F(",\"zones\":"); s += (unsigned long)slot_comp_zones_eff(c);
+        if (slot_comp_zones_auto(c)) s += F(",\"auto\":1");   // nog niet ingesteld: de zones van zijn eigen deuren
         s += F(",\"hier\":"); s += (c == _eig()) ? 1 : 0;
         s += '}';
     }
@@ -1102,6 +1169,16 @@ void slot_deel_ontvang(int peer_idx, const uint8_t* d, int len) {
         return;
     }
 #endif
+    if (d[0] == SP_ZONES && net_modus == NET_MASTER && len >= 7) {
+        // Een slave meldt zijn ingestelde zones; alleen overnemen als de master ze zelf niet kent (lege master).
+        int c = d[1];
+        if (c < SLOT_COMP_MAX && slot_comp_zones_auto(c)) {
+            slot_comp_zones_zet(c, _get32(&d[3]));
+            char comp[32]; io_deel_comp_label(c, comp, sizeof(comp));
+            logboek_log("slot: zones van %s overgenomen van die computer", comp);
+        }
+        return;
+    }
     if (net_modus == NET_MASTER) return;
     if (d[0] == SP_ANTW && len >= 9) {
         if (d[1] != io_eigen_comp || d[3] != _wens_nr) return;
@@ -1120,7 +1197,7 @@ void slot_deel_ontvang(int peer_idx, const uint8_t* d, int len) {
                 SlotDeur& e = slot_deur[it[0] - 1];
                 if (strcmp(e.naam, nm)) { _naam_kopie(e.naam, nm); iets = true; }
             }
-#if SLOT_CODES
+#if SLOT_ZONES
             else if (soort == 1 && _zone_naam && it[0] <= SLOT_ZONE_MAX && strcmp(_zone_naam[it[0]], nm)) { _naam_kopie(_zone_naam[it[0]], nm); iets = true; }
 #endif
         }
@@ -1135,8 +1212,14 @@ void slot_deel_ontvang(int peer_idx, const uint8_t* d, int len) {
         if (slot_modus != d[7]) { slot_modus = d[7] < SLOT_M_N ? d[7] : SLOT_M_STANDAARD; iets = true; }
         uint32_t pz = _get32(&d[9]);
         if (pz != _prof_ontv) { _prof_ontv = pz; iets = true; }
-        for (int c = 0; c < SLOT_COMP_MAX; c++) { uint32_t z = _get32(&d[13 + 4 * c]); if (z != slot_comp_zones[c]) { slot_comp_zones[c] = z; iets = true; } }
         uint8_t ec = _eig();
+        for (int c = 0; c < SLOT_COMP_MAX; c++) {
+            uint32_t z = _get32(&d[13 + 4 * c]);
+            // Kent de master mijn zones niet (nieuw/gewist) terwijl de eigenaar ze hier wel instelde: houden en melden.
+            if (c == ec && (z & SLOT_CZ_AUTO) && !(slot_comp_zones[c] & SLOT_CZ_AUTO)) { _zones_melden = true; continue; }
+            if (z != slot_comp_zones[c]) { slot_comp_zones[c] = z; iets = true; }
+        }
+        bool grace = _eig_m && (int32_t)(_eig_tot - (uint32_t)millis()) > 0;
         for (int i = 0; i < SLOT_DEUR_MAX; i++) slot_deur[i].aanw = 0;
         int n = d[8];
         for (int i = 0; i < n && SP_STAND_DEUR0 + 4 * i + 4 <= len; i++) {
@@ -1149,6 +1232,8 @@ void slot_deel_ontvang(int peer_idx, const uint8_t* d, int len) {
                 e.comp = it[1]; e.idx = it[2]; e.naam[0] = 0; iets = true;
             }
             bool dicht = it[3] & 1; uint8_t z = it[3] >> 1;
+            // Net zelf geschakelde eigen deur: een stand die de wens nog niet kende, zet hem niet terug.
+            if (grace && ((_eig_m >> (it[0] - 1)) & 1) && e.comp == ec && dicht != _eig_d) dicht = _eig_d;
             if (e.zone != z) { e.zone = z > SLOT_ZONE_MAX ? 0 : z; iets = true; }
             if ((bool)e.dicht != dicht) { e.dicht = dicht; _w_sinds[it[0] - 1] = 0; _w_actief[it[0] - 1] = false; iets = true; }
             e.aanw = 1;
@@ -1165,7 +1250,7 @@ static void _namen_sturen(int deel) {   // deel 0/1 = deuren 1-12/13-24, 2/3 = z
     for (int j = start; j < start + 12; j++) {
         const char* nm = nullptr;
         if (deel < 2) { if (j < SLOT_DEUR_MAX && slot_deur && slot_deur[j].comp != SLOT_LEEG) nm = slot_deur[j].naam; }
-#if SLOT_CODES
+#if SLOT_ZONES
         else if (j <= SLOT_ZONE_MAX && _zone_naam) nm = _zone_naam[j];
 #endif
         if (!nm) continue;
@@ -1179,8 +1264,18 @@ static void _namen_sturen(int deel) {   // deel 0/1 = deuren 1-12/13-24, 2/3 = z
 }
 
 void slot_deel_loop(bool master, bool slave_ok) {
-    (void)slave_ok;
-    if (!master) { _deel_nu = false; _naam_nu = false; return; }
+    if (!master) {
+        _deel_nu = false; _naam_nu = false;
+        static unsigned long gemeld = 0;
+        uint8_t ec = _eig();
+        if (slave_ok && _zones_melden && ec < SLOT_COMP_MAX && (!gemeld || millis() - gemeld > 10000UL)) {
+            gemeld = millis() | 1; _zones_melden = false;
+            uint8_t b[7] = { SP_ZONES, ec, 0, 0, 0, 0, 0 };
+            _put32(&b[3], slot_comp_zones[ec]);
+            net_deel_naar_master(NET_MSG_DEEL_SLOT, b, sizeof(b), true);
+        }
+        return;
+    }
     static unsigned long laatst = 0;
     static int deel = 0;
     unsigned long nu = millis();
@@ -1194,7 +1289,7 @@ void slot_deel_loop(bool master, bool slave_ok) {
     int n = _stand_bouw(b);
     net_deel_naar_alle(NET_MSG_DEEL_SLOT, b, n, -1);
     if (_naam_nu) { _naam_nu = false; for (int i = 0; i < 4; i++) _namen_sturen(i); }
-    else if (periodiek) { _namen_sturen(deel); deel = (deel + 1) % (SLOT_CODES ? 4 : 2); }
+    else if (periodiek) { _namen_sturen(deel); deel = (deel + 1) % (SLOT_ZONES ? 4 : 2); }
 }
 #else
 void slot_deel_ontvang(int, const uint8_t*, int) {}

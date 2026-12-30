@@ -89,10 +89,14 @@ void nav_midden_bouwen() {
   #if TFT_W == 240
     _voeg("IO",      SCREEN_IO);
     _voeg("METEO",   SCREEN_METEO);
+   #if BKOS_VICTRON
     _voeg("VICTRON", SCREEN_VICTRON);
+   #endif
   #else
     _voeg("METEO",   SCREEN_METEO);
+   #if BKOS_VICTRON
     _voeg("VICTRON", SCREEN_VICTRON);
+   #endif
   #endif
 #else
     // Landscape 800px: geen vaste systeem-schermen in het scrollbare midden

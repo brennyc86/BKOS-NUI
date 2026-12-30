@@ -9,6 +9,8 @@
 
 int victron_tab = VICTRON_TAB_DATA;
 
+#if BKOS_VICTRON   // platform.h: alleen de 7-inch (de kleine borden hebben geen Bluetooth/Victron-scan)
+
 // ─── Tab-layout (geschaald vanuit S3 800×480 referentie) ─────────────────────
 #define VIC_TAB_Y     CONTENT_Y
 #define VIC_TAB_H     UI_SCY(38)
@@ -921,3 +923,17 @@ void screen_victron_run(int x, int y, bool aanraking) {
         }
     }
 }
+
+#else   // klein bord: geen Victron (flash gaat naar het slot); de navigatieknop toont alleen een uitleg
+void screen_victron_teken() {
+    tft.fillRect(0, CONTENT_Y, TFT_W, NAV_Y - CONTENT_Y, C_BG);
+    tft.setTextSize(2); tft.setTextColor(C_TEXT);
+    tft.setCursor(12, CONTENT_Y + 20); tft.print("VICTRON");
+    tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+    tft.setCursor(12, CONTENT_Y + 50); tft.print("Victron (Bluetooth) zit alleen op de 7-inch.");
+    tft.setCursor(12, CONTENT_Y + 64); tft.print("Op dit kleine scherm gaat de ruimte naar de sloten.");
+    sb_scherm_teken("VICTRON", C_CYAN);
+    nav_bar_teken();
+}
+void screen_victron_run(int, int, bool) {}
+#endif

@@ -65,8 +65,9 @@
 
 // ─── Functies alleen op de grote (7-inch) boordcomputer ──────────────────────
 // De 4MB-borden (WROOM/CYD) zitten vol (CYD40H ±99%). Volgorde bij geheugentekort (Brendan, 30-12-2026):
-// sloten > de rest > logboek/meteo. Zie docs/PLATFORMS.md voor het overzicht per bord.
+// sloten > de rest > logboek/meteo/Victron. Zie docs/PLATFORMS.md voor het overzicht per bord.
 #define BKOS_LOGBOEK (PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD)   // LOGBOEK-scherm + WiFi-autolog
+#define BKOS_VICTRON (PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD)   // VICTRON-scherm (BLE-scan zat er al niet op)
 
 // ─── SCREEN_SMALL: compacte 240×320 / 320×480 portret UI ─────────────────────
 #define SCREEN_SMALL (PLATFORM_PICO || PLATFORM_WROOM || PLATFORM_CYD28 || PLATFORM_CYD40V)

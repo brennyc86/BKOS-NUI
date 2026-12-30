@@ -95,6 +95,19 @@ Prioriteiten (Brendan, 30-12-2026), in deze volgorde gebouwd:
   dat blijft zo. De gehashte opslag van de oude 6-cijferige codes is daarmee vervallen. De rem blijft: per
   apparaat (dezelfde teller als de pincode) en 10 fouten in 10 min over alles samen.
 
+## Pincode van de eigenaar (vanaf 0.2.261231.1)
+- De hoofdpincode staat alleen nog als **gezouten hash** in `/bkos_pin.txt` (SHA-256, 8 bytes zout, 1000 rondes;
+  `pin_hash.h`). Een oude, leesbare pincode wordt bij de eerste start omgezet; mislukt dat, dan blijft de oude staan
+  en werkt alles gewoon (volgende start opnieuw). De webapp, de app (INSTELLINGEN > TOEGANG, pincode wijzigen) en
+  BKOS Online controleren de pincode op het toestel, dus daar verandert niets.
+- De master stuurt zijn slaves het hash-record (niet meer de pincode). Een slave met oudere firmware kan tot zijn
+  update niet als eigenaar openen (hij krijgt "####", niet de standaardpincode 0000). Werk dus alle borden bij.
+- Gebruikerscodes (gasten) blijven bewust leesbaar: de eigenaar ziet ze in GASTEN (na zijn pincode) en in de webapp
+  als eigenaar, want gasten vragen hun code weleens terug.
+- Eerlijk: 4 cijfers zijn 10.000 mogelijkheden; met de hash in handen zijn die op een pc snel geprobeerd. De hash
+  zorgt dat de pincode niet zomaar in een bestand, back-up of pakket te lezen is; de rem op het toestel blijft de
+  blokkade bij foute pogingen.
+
 ## Modi (omschakelen op het toestel, in de webapp of via BKOS Online)
 - **ALLE TOEGANG**: elke boordcomputer opent en sluit alles (alleen aan boord, makkelijk).
 - **PROFIEL**: kies een gebruiker door zijn pincode in te voeren (of kies hem in de lijst). Alle boordcomputers openen
@@ -123,6 +136,9 @@ Prioriteiten (Brendan, 30-12-2026), in deze volgorde gebouwd:
   (twee naast elkaar, kleinere symbolen), daaronder **ZONES**: een knop per zone die de sloten van die zone wisselt
   (alleen bij twee of meer zones). Verlichting en apparaten staan links daarvan. Staand/klein bord: een vak bovenaan
   met een rij sloten en een rij zones. Past niet alles, dan als laatste slotknop "+N MEER" (= overzicht).
+  Vanaf 0.2.261231.1 is **elke slotknop weer een vierkant met een groot hangslot** (ook de groeps- en zoneknoppen):
+  7-inch kolom 180 px breed met 2 knoppen van 81 px naast elkaar, CYD 4" liggend 1 per rij (84 px), kleine borden
+  3-4 naast elkaar (59-63 px). Zones krijgen hoogstens de helft van de kolom; de deuren gaan voor.
   De groepsknop werkt op alle sloten van het paneel (HUIS: hele boot, KAMER: de zones van dit scherm); een slave
   stuurt die zones mee naar de master, zodat die precies die deuren schakelt.
 - **Hangslot in de statusbalk**: opent het uitklappaneel; de rij SLOTEN (en SLOTEN KAMER) is één slotknop

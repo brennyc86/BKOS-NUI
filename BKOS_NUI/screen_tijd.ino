@@ -1,7 +1,7 @@
 #include "screen_tijd.h"
 #include "wifi.h"
 #include "nav_bar.h"
-#include "screen_config.h"   // pin_lezen_pub()
+#include "screen_config.h"   // pin_eigenaar_ok()
 
 // ─── State ──────────────────────────────────────────────────────────────
 #define TIJD_ST_MENU       0
@@ -288,9 +288,7 @@ static void _tijd_pin_run(int x, int y) {
         return;
     }
     if (i == 11) {  // OK
-        char echt[5];
-        pin_lezen_pub(echt, sizeof(echt));
-        if (strcmp(_tijd_pin_invoer, echt) == 0) {
+        if (pin_eigenaar_ok(_tijd_pin_invoer)) {
             if (_tijd_pin_doel == 0) { _tijd_handmatig_init(); _tijd_stap = TIJD_ST_HANDMATIG; }
             else                     { _tijd_stap = TIJD_ST_TIJDZONE; }
         } else {

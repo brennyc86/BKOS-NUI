@@ -324,6 +324,88 @@ uint32_t sb_status_som() {
     return (slot_status_som() << 12) | (uint32_t)vaar_modus | ((uint32_t)licht_dagfase() << 4) |
            (io_motor_draait_ergens() ? 0x100 : 0) | (io_walstroom_ergens() ? 0x200 : 0);
 }
+// 0.2.261231.1: wat de INDELING van de statusbalk verandert (welke iconen er staan; de titel/scheepsnaam schuift
+// dan op) of andere schermdelen raakt (vaarmodusknoppen). Alleen dan is een volledige hertekening nodig; voor de
+// rest (kleur van wifi/net/slot, dagfase, klok) volstaat sb_ververs().
+uint32_t sb_vorm_som() {
+#if SCREEN_SMALL
+    return (uint32_t)vaar_modus;   // de kleine statusbalk heeft alleen het wifi-stipje en de klok
+#else
+    return (uint32_t)vaar_modus | (net_gezondheid(nullptr, 0) > 0 ? 0x10 : 0) | (io_motor_draait_ergens() ? 0x20 : 0) |
+           (io_walstroom_ergens() ? 0x40 : 0) | ((post_ongelezen_aantal() > 0 || io_deel_ergens_post()) ? 0x80 : 0) |
+           (ota_nieuwer_beschikbaar ? 0x100 : 0) | ((sb_waarschuwing_actief || io_deel_ergens_alert()) ? 0x200 : 0) |
+           (slot_staat_alle() > 0 ? 0x400 : 0) | (sb_paneel_open ? 0x800 : 0);
+#endif
+}
+
+bool sb_basis_geldig = false;          // de laatste volledige hertekening tekende de gewone statusbalk (sb_teken_basis)
+volatile bool sb_ververs_nodig = false;   // achtergrondlus → GUI-taak: iconen/klok opnieuw (zie hardware.ino)
+static char _sb_klok_getekend[8] = "";
+
+#if !SCREEN_SMALL
+// Iconenstrook links (zelfde volgorde als altijd); x begint bij SB_ICON_X0, eindigt in sb_iconen_eind_x.
+static void _sb_iconen_teken() {
+    _wifi_icon(SB_ICON_X0, SB_ICON_CY, 1.0f);
+    _hotspot_icon(SB_HOTSPOT_X, SB_ICON_CY, 1.0f);
+    int x = SB_HOTSPOT_X + SB_HOTSPOT_W;
+    int ng = net_gezondheid(nullptr, 0);
+    if (ng > 0) {   // alleen zolang er een netwerk aan boord is ingericht
+        x += SB_ICON_GAP;
+        _net_icon(x, SB_ICON_CY, 1.0f, _net_kleur(ng));
+        x += SB_NET_W;
+    }
+    if (io_motor_draait_ergens()) {
+        x += SB_ICON_GAP;
+        teken_icoon(I_MOTOR, x + 6, SB_ICON_CY, C_MOTOR);
+        x += SB_MOTOR_W;
+    }
+    if (io_walstroom_ergens()) {
+        x += SB_ICON_GAP;
+        _wal_icon(x, SB_ICON_CY, RGB565(255, 205, 40));
+        x += SB_WAL_W;
+    }
+    if (post_ongelezen_aantal() > 0 || io_deel_ergens_post()) {
+        x += SB_ICON_GAP;
+        _bel_icon(x, SB_ICON_CY, 1.0f, C_AMBER);
+        x += SB_BEL_W;
+    }
+    if (ota_nieuwer_beschikbaar) {
+        x += SB_ICON_GAP;
+        _update_icon(x, SB_ICON_CY, 1.0f, C_AMBER);
+        x += SB_UPDATE_W;
+    }
+    if (sb_waarschuwing_actief || io_deel_ergens_alert()) {
+        x += SB_ICON_GAP;
+        _alert_icon(x, SB_ICON_CY, 1.0f, C_RED_BRIGHT);
+        x += SB_ALERT_W;
+    }
+    {   // sloten: hangslot (alleen als er een **SLOT-uitgang is)
+        int ss = slot_staat_alle();
+        if (ss > 0) {
+            x += SB_ICON_GAP + 2;
+            sb_slot_x = x;
+            slot_icoon(x, SB_ICON_CY, ss == 3, slot_icoon_kleur(), 1);
+            x += SB_SLOT_W;
+        } else sb_slot_x = -1;
+    }
+    sb_iconen_eind_x = x;
+}
+#endif
+
+// Klokvenster rechts (puur zwart, volle hoogte) met vaarmodus/dagfase (groot scherm) en de tijd.
+static void _sb_klok_teken() {
+    tft.fillRect(SB_KLOK_ZWART_X, 0, TFT_W - SB_KLOK_ZWART_X, SB_H, C_BLACK);
+#if SCREEN_SMALL
+    tft.setTextSize(1); tft.setTextColor(C_TEXT);
+    tft.setCursor(SB_KLOK_X, (SB_H - 8) / 2);
+#else
+    _sb_status_teken();
+    tft.setTextSize(2); tft.setTextColor(C_TEXT);
+    tft.setCursor(SB_KLOK_X, (SB_H - 16) / 2);
+#endif
+    tft.print(klok_tijd.c_str());
+    snprintf(_sb_klok_getekend, sizeof(_sb_klok_getekend), "%s", klok_tijd.c_str());
+}
 
 void sb_teken_basis() {
     nb_fill(0, 0, TFT_W, SB_H, C_STATUSBAR, NB_TINT_NORMAAL);
@@ -332,15 +414,10 @@ void sb_teken_basis() {
     // Klokvenster altijd puur zwart (uitzondering op de fototint hierboven) —
     // leest op elke foto/thema meteen af, i.p.v. mee te vervagen met de tint.
     // Volle hoogte + tot de rechterrand, zie SB_KLOK_ZWART_X (nav_bar.h).
-    tft.fillRect(SB_KLOK_ZWART_X, 0, TFT_W - SB_KLOK_ZWART_X, SB_H, C_BLACK);
     uint16_t wkl = wifi_verbonden ? C_GREEN : RGB565(80, 90, 100);
     tft.fillCircle(8, SB_H / 2, 3, wkl);
     sb_iconen_eind_x = 4;   // huisnaam_teken(): de naam (en zijn achtergrond) begint na het wifi-stipje
-    tft.setTextSize(1); tft.setTextColor(C_TEXT);
-    tft.setCursor(SB_KLOK_X, (SB_H - 8) / 2);
-    tft.print(klok_tijd.c_str());
 #else
-    tft.fillRect(SB_KLOK_ZWART_X, 0, TFT_W - SB_KLOK_ZWART_X, SB_H, C_BLACK);
     if (sb_paneel_open) {
         // Iconenstrook leeg -> dit is de "tik hier om het paneel te sluiten"-
         // zone die Brendan vroeg. sb_iconen_eind_x blijft ongewijzigd (laatst
@@ -348,56 +425,33 @@ void sb_teken_basis() {
         int breedte = (sb_iconen_eind_x + 4) - (SB_ICON_X0 - 4);
         tft.fillRect(SB_ICON_X0 - 4, 0, breedte, SB_H, C_STATUSBAR);
     } else {
-        _wifi_icon(SB_ICON_X0, SB_ICON_CY, 1.0f);
-        _hotspot_icon(SB_HOTSPOT_X, SB_ICON_CY, 1.0f);
-        int x = SB_HOTSPOT_X + SB_HOTSPOT_W;
-        int ng = net_gezondheid(nullptr, 0);
-        if (ng > 0) {   // alleen zolang er een netwerk aan boord is ingericht
-            x += SB_ICON_GAP;
-            _net_icon(x, SB_ICON_CY, 1.0f, _net_kleur(ng));
-            x += SB_NET_W;
-        }
-        if (io_motor_draait_ergens()) {
-            x += SB_ICON_GAP;
-            teken_icoon(I_MOTOR, x + 6, SB_ICON_CY, C_MOTOR);
-            x += SB_MOTOR_W;
-        }
-        if (io_walstroom_ergens()) {
-            x += SB_ICON_GAP;
-            _wal_icon(x, SB_ICON_CY, RGB565(255, 205, 40));
-            x += SB_WAL_W;
-        }
-        if (post_ongelezen_aantal() > 0 || io_deel_ergens_post()) {
-            x += SB_ICON_GAP;
-            _bel_icon(x, SB_ICON_CY, 1.0f, C_AMBER);
-            x += SB_BEL_W;
-        }
-        if (ota_nieuwer_beschikbaar) {
-            x += SB_ICON_GAP;
-            _update_icon(x, SB_ICON_CY, 1.0f, C_AMBER);
-            x += SB_UPDATE_W;
-        }
-        if (sb_waarschuwing_actief || io_deel_ergens_alert()) {
-            x += SB_ICON_GAP;
-            _alert_icon(x, SB_ICON_CY, 1.0f, C_RED_BRIGHT);
-            x += SB_ALERT_W;
-        }
-        {   // sloten: hangslot (alleen als er een **SLOT-uitgang is)
-            int ss = slot_staat_alle();
-            if (ss > 0) {
-                x += SB_ICON_GAP + 2;
-                sb_slot_x = x;
-                slot_icoon(x, SB_ICON_CY, ss == 3, slot_icoon_kleur(), 1);
-                x += SB_SLOT_W;
-            } else sb_slot_x = -1;
-        }
-        sb_iconen_eind_x = x;
+        _sb_iconen_teken();
     }
-    _sb_status_teken();
-    tft.setTextSize(2); tft.setTextColor(C_TEXT);
-    tft.setCursor(SB_KLOK_X, (SB_H - 16) / 2);
-    tft.print(klok_tijd.c_str());
 #endif
+    _sb_klok_teken();
+    sb_basis_geldig = true;
+}
+
+// Alleen de statusbalk-iconen en de klok opnieuw (op dezelfde plek), zonder de rest van het scherm.
+// Mag alleen vanuit de GUI-taak. Geeft false als dat nu niet kan (dan hertekent de aanroeper alles).
+bool sb_ververs() {
+    if (!sb_basis_geldig) return false;
+#if SCREEN_SMALL
+    uint16_t wkl = wifi_verbonden ? C_GREEN : RGB565(80, 90, 100);
+    tft.fillCircle(8, SB_H / 2, 3, wkl);
+#else
+    if (sb_paneel_open) return false;
+    int x0 = SB_ICON_X0 - 4, x1 = sb_iconen_eind_x + 4;
+    nb_fill(x0, 0, x1 - x0, SB_H - 1, C_STATUSBAR, NB_TINT_NORMAAL);
+    _sb_iconen_teken();
+#endif
+    _sb_klok_teken();
+    return true;
+}
+// Klok veranderd (elke minuut)? Dan alleen het klokvenster opnieuw. Elke GUI-ronde aanroepen.
+void sb_klok_tik() {
+    if (!sb_basis_geldig || strcmp(_sb_klok_getekend, klok_tijd.c_str()) == 0) return;
+    _sb_klok_teken();
 }
 
 void sb_scherm_teken(const char* titel, uint16_t kleur) {
@@ -415,6 +469,7 @@ void sb_scherm_teken(const char* titel, uint16_t kleur) {
 
 void sb_app_teken(const char* app_naam) {
     sb_teken_basis();
+    sb_basis_geldig = false;   // eigen klok/knop rechts: niet de gewone statusbalk (sb_ververs/sb_klok_tik slaan over)
     tft.setTextSize(2); tft.setTextColor(C_CYAN);
     tft.setCursor(sb_iconen_eind_x + SB_TITEL_GAP, (SB_H - 16) / 2);
     tft.print(app_naam);

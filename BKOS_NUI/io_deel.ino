@@ -448,7 +448,15 @@ static void _lamp_toepassen(const uint8_t* b, int len) {
     _lamp_ver = (uint16_t)(b[18] | (b[19] << 8));
     _lamp_aut = b[0];
     if (net_modus != NET_MASTER) _lamp_van_master = true;   // vóór io_verlichting_update: volgt nu de master (kleur per groep)
-    if (gewijzigd) { io_verlichting_update(); scherm_bouwen = true; }
+    if (gewijzigd) {
+        io_verlichting_update();
+        // 0.2.261231.1: HAVEN werkt zijn tegels zelf bij (alleen de tegels die anders zijn), het hoofdscherm
+        // via io_runned; alleen op andere schermen nog alles opnieuw. Voorheen hertekende elke lampwissel (ook de
+        // echo van je eigen tik via de master) het hele scherm, foto incl. — traag op de kleine borden.
+        if (actief_scherm == SCREEN_HAVEN) { }
+        else if (actief_scherm == SCREEN_MAIN) io_runned = true;
+        else scherm_bouwen = true;
+    }
     _lamp_bouw(_lamp_laatst); _lamp_laatst_geldig = true;   // geen echo terugsturen
     _lamp_van_master = true;
     // Kwam er hier iets anders uit dan ontvangen (bv. de master wist de losse groepskleuren omdat zijn

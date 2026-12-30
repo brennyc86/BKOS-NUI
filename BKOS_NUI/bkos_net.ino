@@ -2,6 +2,7 @@
 #include "wifi.h"
 #include "logboek.h"
 #include "platform_fs.h"
+#include "pin_eigenaar.h"   // koppelen: zout + hash-begin i.p.v. de pincode (0.2.261231.1)
 #include "screen_info.h"  // info_boot_naam(), info_sync_verwerken(), net_info_sync_sturen()
 #include "io.h"           // io_zichtbaar, io_naam_is, io_apparaat_toggle
 #include "slot.h"         // slot-uitgangen via slot_zet()
@@ -220,6 +221,7 @@ static void _naam_opschonen() {
     if (!strcmp(net_eigen_naam, "BKOS-NUI") || (bn && bn[0] && !strcasecmp(net_eigen_naam, bn))) net_eigen_naam[0] = 0;
 }
 
+static bool _peers_pin_oud = false;   // peers-bestand had nog leesbare pincodes → opnieuw opslaan
 void net_laden() {
     uint8_t nvs = _modus_geldig(_modus_nvs_lezen());
     net_modus = (nvs != 0xFF) ? nvs : NET_SLAVE;   // nieuwe unit: slave
@@ -269,11 +271,15 @@ void net_laden() {
         int p4 = (p3 > 0) ? lijn.indexOf(':', p3 + 1) : -1;   // 0.2.261129.3: computernummer (gedeelde IO)
         if (p3 > 0) strncpy(net_peers[net_peers_cnt].pin, (p4 > 0 ? lijn.substring(p3 + 1, p4) : lijn.substring(p3 + 1)).c_str(), 4);
         net_peers[net_peers_cnt].comp_nr = (p4 > 0) ? (uint8_t)lijn.substring(p4 + 1).toInt() : 0;
+        net_peers[net_peers_cnt].pin_h_ok = false;
+        // 0.2.261231.1: hier stond de pincode van de slave leesbaar (vaak die van de master); niet meer bewaren
+        if (net_peers[net_peers_cnt].pin[0] >= '0' && net_peers[net_peers_cnt].pin[0] <= '9') { strcpy(net_peers[net_peers_cnt].pin, "#"); _peers_pin_oud = true; }
         net_peers[net_peers_cnt].bevestigd = true;
         net_peers[net_peers_cnt].actief    = false;
         net_peers_cnt++;
     }
     fp.close();
+    if (_peers_pin_oud) { _peers_pin_oud = false; net_opslaan(); }
 }
 
 void net_opslaan() {
@@ -802,15 +808,13 @@ void net_pair_sturen() {
     pkt.type   = NET_MSG_PAIR_REQ;
     pkt.modus  = net_modus;
     strncpy(pkt.naam, net_eigen_naam, NET_NAAM_LEN - 1);
-    // Stuur eigen PIN mee (4 bytes ASCII) zodat master kan valideren
-    char eigen_pin[5] = "0000";
-    { File pf = SPIFFS.open("/bkos_pin.txt", "r");
-      if (pf) { String s = pf.readStringUntil('\n'); s.trim();
-                if (s.length() >= 4) strncpy(eigen_pin, s.c_str(), 4);
-                pf.close(); } }
-    memcpy(pkt.data, eigen_pin, 4);
+    // 0.2.261231.1: niet meer de pincode zelf, maar '#' + zout (8) + eerste 8 bytes van de hash. De master
+    // rekent de daar ingetikte pincode zelf na. (Een oudere master herkent dit niet als pincode: koppelen
+    // lukt dan pas als de master ook bijgewerkt is.)
+    pkt.data[0] = '#';
+    pin_eigenaar_koppel_info(&pkt.data[1], &pkt.data[9]);
     static const uint8_t broadcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
-    _stuur(broadcast, pkt, 4);
+    _stuur(broadcast, pkt, 17);
     net_pair_wacht = true;
     net_status = "Pairing verzoek verstuurd...";
     _last_pair_req = millis();
@@ -942,8 +946,11 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
     case NET_MSG_PAIR_REQ: {
         if (net_modus != NET_MASTER) return;
         // Extraheer PIN uit data[0..3]
+        // Oudere slave: 4 cijfers (de pincode zelf). Nieuwere (0.2.261231.1): '#' + zout + hash-begin.
         char req_pin[5] = "0000";
-        if (pkt.data[0] >= '0' && pkt.data[0] <= '9') {
+        bool req_hash = (pkt.data[0] == '#');
+        if (req_hash) strcpy(req_pin, "#");
+        else if (pkt.data[0] >= '0' && pkt.data[0] <= '9') {
             memcpy(req_pin, pkt.data, 4); req_pin[4] = '\0';
         }
         if (idx < 0) {
@@ -956,6 +963,7 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
             net_peers[idx].io_modules   = 0;
             net_peers[idx].io_kanalen   = 0;
             net_peers[idx].pin[0]       = '\0';
+            net_peers[idx].pin_h_ok     = false;
             net_peers[idx].comp_nr      = 0;
             net_peers[idx].scherm_actief    = false;
             net_peers[idx].scherm_actief_ms = 0;
@@ -963,6 +971,8 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
         net_peers[idx].modus = pkt.modus;
         strncpy(net_peers[idx].naam, pkt.naam, NET_NAAM_LEN - 1);
         memcpy(net_peers[idx].pin, req_pin, 5);
+        net_peers[idx].pin_h_ok = req_hash;
+        if (req_hash) { memcpy(net_peers[idx].pin_zout, &pkt.data[1], 8); memcpy(net_peers[idx].pin_h8, &pkt.data[9], 8); }
         net_peers[idx].laast_gezien = millis();
 
         if (pkt.modus == NET_HEADLESS) {
@@ -970,7 +980,7 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
             net_pair_bevestigen(idx);
         } else if (net_peers[idx].bevestigd) {
             // Al gepaard + zelfde PIN → auto-accepteren (herverbinding na herstart)
-            if (strlen(req_pin) == 4 && memcmp(req_pin, net_peers[idx].pin, 4) == 0) {
+            if (req_hash || (strlen(req_pin) == 4 && memcmp(req_pin, net_peers[idx].pin, 4) == 0)) {
                 net_pair_bevestigen(idx);
             } else {
                 // PIN gewijzigd: verwijder bevestiging en toon in beschikbare lijst
@@ -1173,7 +1183,8 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
             licht_instelling = (byte)pkt.data[1];
             licht_cfg_idx    = (byte)pkt.data[2];
             if (anders) io_verlichting_update();
-            if (actief_scherm == SCREEN_MAIN) scherm_bouwen = true;
+            // 0.2.261231.1: alleen bij een echte wijziging hertekenen (de master herhaalt dit bericht)
+            if (anders && actief_scherm == SCREEN_MAIN) scherm_bouwen = true;
         } else if (pkt.modus != NET_MASTER && net_modus == NET_MASTER &&
                    idx >= 0 && net_peers[idx].bevestigd) {
             uint8_t req = (_rx_len_huidig >= (int)(sizeof(NetPaket) - sizeof(pkt.data)) + 8) ? pkt.data[7] : 0;
@@ -1204,6 +1215,8 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
 
     case NET_MSG_INFO_SYNC:
         if (net_modus == NET_MASTER) break;
+        // Alleen van de eigen master (hierin zit o.a. de hoofdpincode; vóór 0.2.261231.1 nam elke afzender mee)
+        if (!net_master_bekend() || !_mac_gelijk(mac, net_master_mac)) break;
         info_sync_verwerken(pkt.data[0], pkt.data);
         break;
 

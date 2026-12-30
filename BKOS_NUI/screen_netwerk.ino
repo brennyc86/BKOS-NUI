@@ -1,5 +1,6 @@
 #include "instellingen_sync.h"   // net_inst_sync
 #include "screen_netwerk.h"
+#include "pin_hash.h"              // koppelen: ingetikte pincode tegen de hash van de slave
 #include "nav_bar.h"
 #include "platform.h"
 #include "screen_config.h"   // pincode (config_ontgrendeld, pin_vereist_tonen) + computernaam bewerken
@@ -308,7 +309,13 @@ static bool _snw_pin_touch(int x, int y, int peer_idx) {
                 snw_pin_fout = false;
                 if (snw_pin_len == 4) {
                     snw_pin_buf[4] = '\0';
-                    if (memcmp(snw_pin_buf, net_peers[peer_idx].pin, 4) == 0) {
+                    bool pin_goed;
+                    if (net_peers[peer_idx].pin_h_ok) {   // 0.2.261231.1: slave stuurt zout + hash-begin
+                        uint8_t h[32]; pin_hash_bereken(net_peers[peer_idx].pin_zout, snw_pin_buf, h);
+                        uint8_t v = 0; for (int b = 0; b < 8; b++) v |= (uint8_t)(h[b] ^ net_peers[peer_idx].pin_h8[b]);
+                        pin_goed = (v == 0);
+                    } else pin_goed = (memcmp(snw_pin_buf, net_peers[peer_idx].pin, 4) == 0);   // oudere slave
+                    if (pin_goed) {
                         net_pair_bevestigen(peer_idx);
                         _snw_pin_reset();
                         net_pair_pending = -1;

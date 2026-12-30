@@ -1,6 +1,7 @@
 #include "mac_record.h"
 #include "platform_fs.h"
 #include "gast.h"      // pin_niveau()
+#include "pin_eigenaar.h"   // eigenaar onthouden als teken, nooit de pincode zelf (0.2.261231.1)
 #include "wifi.h"      // ntp_synced()
 #include <time.h>
 
@@ -143,15 +144,27 @@ static MacRecord* _mac_record_verzeker(const uint8_t mac[6]) {
 void mac_record_login_onthoud(const uint8_t mac[6], const char* pin) {
     MacRecord* r = _mac_record_verzeker(mac);
     if (!r) return;
-    strncpy(r->pin, pin, GAST_CODE_LEN - 1);
-    r->pin[GAST_CODE_LEN - 1] = '\0';
+    // 0.2.261231.1: de hoofdpincode nooit leesbaar bewaren; voor de eigenaar een teken ("#xyz") dat alleen
+    // bij dit MAC-adres en de huidige hoofdpincode hoort. Gastcodes blijven zoals ze waren (zichtbaar in GASTEN).
+    if (pin_eigenaar_ok(pin)) pin_eigenaar_teken(mac, r->pin);
+    else { strncpy(r->pin, pin, GAST_CODE_LEN - 1); r->pin[GAST_CODE_LEN - 1] = '\0'; }
     mac_record_opslaan();
 }
 
 bool mac_record_login_probeer(const uint8_t mac[6], int* niveau_uit) {
     MacRecord* r = mac_record_vind(mac);
     if (!r || r->pin[0] == '\0') return false;
-    int niveau = pin_niveau(r->pin);
+    int niveau;
+    if (r->pin[0] == '#') {   // eigenaar (teken, zie mac_record_login_onthoud)
+        char t[5]; pin_eigenaar_teken(mac, t);
+        niveau = strcmp(t, r->pin) == 0 ? NIVEAU_EIGENAAR : NIVEAU_GEEN;
+    } else {
+        niveau = pin_niveau(r->pin);
+        if (niveau >= NIVEAU_EIGENAAR) {   // oud record met de hoofdpincode leesbaar: omzetten naar het teken
+            pin_eigenaar_teken(mac, r->pin);
+            mac_record_opslaan();
+        }
+    }
     if (niveau <= NIVEAU_GEEN) {
         // Niet meer geldig — alleen het login-deel vergeten, de
         // afzendergegevens (indien aanwezig) blijven staan.

@@ -85,6 +85,7 @@ bool gast_bewerken(int idx, const char* naam, uint32_t verloopt, uint8_t niveau,
 void gast_verwijderen(int idx);
 // Gebruiker met deze (geldige, niet verlopen) 4-cijferige code: index in gast_pin[], anders -1.
 int  gast_zoek(const char* code);
+bool gast_code_bestaat(const char* code);   // ook verlopen codes (botsing met een nieuwe hoofdpincode voorkomen)
 bool gast_geldig(int idx);   // bestaat en is niet verlopen
 
 // Resterende geldigheid als leesbare tekst ("onbeperkt", "3d 4u", "verlopen",

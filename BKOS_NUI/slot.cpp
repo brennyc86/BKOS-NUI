@@ -1228,7 +1228,8 @@ void slot_deel_ontvang(int peer_idx, const uint8_t* d, int len) {
         _antw.uitk = d[4]; _antw.reden = d[5]; _antw.wacht = d[6] | (d[7] << 8); _antw.overg = d[8];
         _antw.nr = d[3]; _antw.nieuw = true;
         if (_antw.uitk == SLOT_U_CODE_FOUT) { uint8_t pid[6]; _id_comp(_eig(), pid); pin_bewaking_registreer(pid, false); }
-        scherm_bouwen = true;
+        // 0.2.261231.1: geen volledige hertekening meer: slot_ui_loop (pincodescherm) en het SLOTEN-scherm
+        // halen het antwoord zelf op; de knoppen zelf volgen de stand (HAVEN-vak, statusbalk).
         return;
     }
     if (d[0] == SP_NAMEN && len >= 5 && slot_deur) {
@@ -1264,7 +1265,8 @@ void slot_deel_ontvang(int peer_idx, const uint8_t* d, int len) {
             if (z != slot_comp_zones[c]) { slot_comp_zones[c] = z; iets = true; }
         }
         bool grace = _eig_m && (int32_t)(_eig_tot - (uint32_t)millis()) > 0;
-        for (int i = 0; i < SLOT_DEUR_MAX; i++) slot_deur[i].aanw = 0;
+        bool anders = false;   // tabel anders ingedeeld (deur verhuisd/nieuw/weg): dan pas alles hertekenen
+        uint32_t aanw_nieuw = 0;   // 0.2.261231.1: eerst verzamelen, dan pas zetten (het scherm las tussendoor "geen deuren")
         int n = d[8];
         for (int i = 0; i < n && SP_STAND_DEUR0 + 4 * i + 4 <= len; i++) {
             const uint8_t* it = &d[SP_STAND_DEUR0 + 4 * i];
@@ -1273,17 +1275,23 @@ void slot_deel_ontvang(int peer_idx, const uint8_t* d, int len) {
             if (e.comp != it[1] || e.idx != it[2]) {
                 for (int j = 0; j < SLOT_DEUR_MAX; j++)   // zelfde deur onder een ander nummer (zelf aangemaakt toen de master weg was)
                     if (j != it[0] - 1 && slot_deur[j].comp == it[1] && slot_deur[j].idx == it[2]) slot_deur[j].comp = SLOT_LEEG;
-                e.comp = it[1]; e.idx = it[2]; e.naam[0] = 0; iets = true;
+                e.comp = it[1]; e.idx = it[2]; e.naam[0] = 0; iets = true; anders = true;
             }
             bool dicht = it[3] & 1; uint8_t z = it[3] >> 1;
             // Net zelf geschakelde eigen deur: een stand die de wens nog niet kende, zet hem niet terug.
             if (grace && ((_eig_m >> (it[0] - 1)) & 1) && e.comp == ec && dicht != _eig_d) dicht = _eig_d;
             if (e.zone != z) { e.zone = z > SLOT_ZONE_MAX ? 0 : z; iets = true; }
             if ((bool)e.dicht != dicht) { e.dicht = dicht; _w_sinds[it[0] - 1] = 0; _w_actief[it[0] - 1] = false; iets = true; }
-            e.aanw = 1;
+            aanw_nieuw |= 1ul << (it[0] - 1);
             if (e.comp == ec && _lok_get(e.idx) != dicht) { _lok_zet(e.idx, dicht); iets = true; }
         }
-        if (iets) { slot_opslaan(); _toepassen(); scherm_bouwen = true; }
+        for (int i = 0; i < SLOT_DEUR_MAX; i++) {
+            uint8_t a = (aanw_nieuw >> i) & 1;
+            if (slot_deur[i].aanw != a) { slot_deur[i].aanw = a; anders = true; }
+        }
+        // 0.2.261231.1: alleen bij een andere indeling alles hertekenen. Open/dicht, zones en modus volgen de
+        // knoppen zelf (HAVEN-vak, SLOTEN-scherm en statusbalk kijken elke ronde naar slot_status_som).
+        if (iets || anders) { slot_opslaan(); _toepassen(); if (anders) scherm_bouwen = true; }
     }
 }
 

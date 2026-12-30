@@ -53,8 +53,8 @@ void pin_slot_tonen(const char* melding, bool fout);
 void pin_overlay_herteken();   // na een volledige hertekening van het scherm eronder
 void screen_config_computernaam_bewerken();   // vanaf NETWERK: CONFIG → BOOT met toetsenbord voor de computernaam
 bool pin_overlay_run(int x, int y);
-void pin_lezen_pub(char* buf, int len);    // public wrapper
-void pin_schrijven_pub(const char* pin);   // public wrapper
+// Hoofdpincode: zie pin_eigenaar.h (pin_eigenaar_ok/pin_eigenaar_zet); sinds 0.2.261231.1 alleen als hash bewaard.
+#include "pin_eigenaar.h"
 
 // CONFIG-sectie voor de synchronisatie met de webapp: 0 = categorieën, 1 BOOT & EIGENAAR, 2 WEERGAVE & ENERGIE,
 // 3 VERBINDINGEN, 4 TOEGANG, 5 FOTO'S & BESTANDEN (eigen scherm), 6 BACKUP & UPDATES.

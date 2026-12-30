@@ -39,6 +39,7 @@
 #include "slot.h"
 #include "gast.h"  // GastPin vroeg zichtbaar (prototype-hoisting, zie project-geheugen)
 #include "pin_bewaking.h"  // vertraging + zwarte lijst bij foute pincodes
+#include "pin_eigenaar.h"  // hoofdpincode als gezouten hash (0.2.261231.1)
 #include "mac_record.h"  // MAC-adres-gebaseerd webapp-inloggen + afzender-tracking
 
 void hw_setup();

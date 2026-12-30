@@ -14,7 +14,6 @@
 char  info_master_versie[INFO_MASTER_VER_LEN]    = "";
 bool  info_master_bkoss                          = false;
 char  info_master_bkoss_ver[INFO_MASTER_VER_LEN] = "";
-char  info_master_pin[5]                         = "0000";
 bool  info_master_synced                         = false;
 
 // Packet layout offsets voor INFO_SYNC/INFO_UPDATE
@@ -26,6 +25,7 @@ bool  info_master_synced                         = false;
 #define INF_C0_BKOSSV 19
 #define INF_C0_BOOT   31
 #define INF_C1_EIG    2
+#define INF_C2_REC    2   // chunk 2 (0.2.261231.1): hash-record van de hoofdpincode (PIN_REC_LEN tekens)
 
 // ─── Info state ──────────────────────────────────────────────────────
 static byte info_tab = 0;
@@ -143,9 +143,13 @@ void info_opslaan() {
 // ─── ESP-NOW info sync functies ──────────────────────────────────────
 void info_sync_verwerken(uint8_t chunk, const uint8_t* d) {
     if (chunk == 0) {
-        strncpy(info_master_pin, (const char*)&d[INF_C0_PIN], 4);
-        info_master_pin[4] = '\0';
-        pin_schrijven_pub(info_master_pin);  // sync master PIN naar slave /bkos_pin.txt
+        // Oudere master (vóór 0.2.261231.1) stuurt de pincode zelf (4 cijfers): als hash overnemen.
+        // Nieuwere masters zetten hier "####" en sturen het hash-record in chunk 2.
+        {
+            char p[5]; memcpy(p, &d[INF_C0_PIN], 4); p[4] = '\0';
+            if (pin_vorm4(p) && !pin_eigenaar_ok(p)) pin_eigenaar_zet(p);
+            memset(p, 0, sizeof(p));
+        }
         strncpy(info_master_versie, (const char*)&d[INF_C0_VER], INFO_MASTER_VER_LEN - 1);
         info_master_versie[INFO_MASTER_VER_LEN - 1] = '\0';
         info_master_bkoss = (d[INF_C0_BKOSS] != 0);
@@ -163,6 +167,10 @@ void info_sync_verwerken(uint8_t chunk, const uint8_t* d) {
             eig_vals[i][INFO_VELD_LEN - 1] = '\0';
         }
         info_opslaan();
+    } else if (chunk == 2) {   // 0.2.261231.1: hoofdpincode van de master als hash-record
+        char rec[PIN_REC_LEN + 1]; memcpy(rec, &d[INF_C2_REC], PIN_REC_LEN); rec[PIN_REC_LEN] = '\0';
+        pin_eigenaar_record_zet(rec);
+        return;   // niets zichtbaars veranderd
     }
     if (actief_scherm == SCREEN_INFO) scherm_bouwen = true;
 }
@@ -184,12 +192,11 @@ void info_update_verwerken(uint8_t chunk, const uint8_t* d) {
 
 void net_info_sync_sturen() {
     if (!info_geladen) info_laden();
-    char pin[5]; pin_lezen_pub(pin, sizeof(pin));
-
     uint8_t buf[200]; memset(buf, 0, sizeof(buf));
-    // Chunk 0
+    // Chunk 0. Het pincodeveld bevat sinds 0.2.261231.1 geen pincode meer ("####": een oudere slave kan daarmee
+    // niet als eigenaar openen tot hij bijgewerkt is, maar krijgt ook niet de standaardpincode 0000).
     buf[0] = 0;
-    strncpy((char*)&buf[INF_C0_PIN],   pin,              4);
+    memcpy(&buf[INF_C0_PIN], "####", 4);
     strncpy((char*)&buf[INF_C0_VER],   BKOS_NUI_VERSIE,  INFO_MASTER_VER_LEN - 1);
     buf[INF_C0_BKOSS] = bkoss_actief ? 1 : 0;
     if (bkoss_actief) strncpy((char*)&buf[INF_C0_BKOSSV], bkoss_versie, INFO_MASTER_VER_LEN - 1);
@@ -203,6 +210,12 @@ void net_info_sync_sturen() {
     for (int i = 0; i < 5; i++)
         memcpy(&buf[INF_C1_EIG + i * INFO_VELD_LEN], eig_vals[i], INFO_VELD_LEN);
     net_data_broadcast(NET_MSG_INFO_SYNC, buf, INF_C1_EIG + 5 * INFO_VELD_LEN);
+
+    // Chunk 2: hoofdpincode als hash-record (alleen nieuwere slaves kennen dit; oudere negeren chunk 2)
+    memset(buf, 0, sizeof(buf));
+    buf[0] = 2;
+    { char rec[PIN_REC_LEN + 1]; pin_eigenaar_record(rec); memcpy(&buf[INF_C2_REC], rec, PIN_REC_LEN); }
+    net_data_broadcast(NET_MSG_INFO_SYNC, buf, INF_C2_REC + PIN_REC_LEN);
 }
 
 void net_info_update_sturen() {

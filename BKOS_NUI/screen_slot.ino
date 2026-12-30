@@ -211,14 +211,17 @@ void slot_knop_inhoud(int x, int y, int w, int h, int staat, bool let_op, bool d
     uint16_t k = slot_staat_kleur(staat, let_op);
     int ts = ((int)strlen(naam) * 12 + 8 <= w && h >= 100) ? 2 : 1;
     int th = 8 * ts;
-    int sc = constrain((h - th - 16) / 21, 1, 4);
+    // 0.2.261231.1: zo groot als past (vierkante knop 59 px → 2x, 81 px → 3x). Het hangslot is 21x zijn schaal
+    // hoog als hij open staat (beugel omhoog): blok van 21*sc gecentreerd tussen de bovenrand en de naam.
+    int sc = constrain((h - th - 17) / 21, 1, 5);
     while (sc > 1 && 16 * sc > w - 12) sc--;
-    int cy = y + 6 + (h - th - 12 - 17 * sc) / 2 + 9 * sc;
+    int top = y + 2 + (h - th - 9 - 21 * sc) / 2;
+    int cy = top + 13 * sc;
     slot_icoon(x + (w - 16 * sc) / 2, cy, staat == 3, k, sc);
     char t[SLOT_NAAM_LEN + 8]; snprintf(t, sizeof(t), "%s", naam);
     int maxc = max(1, (w - 6) / (6 * ts)); if ((int)strlen(t) > maxc) t[maxc] = 0;
     tft.setTextSize(ts); tft.setTextColor(let_op ? k : tk);
-    tft.setCursor(x + (w - (int)strlen(t) * 6 * ts) / 2, y + h - th - 6); tft.print(t);
+    tft.setCursor(x + (w - (int)strlen(t) * 6 * ts) / 2, y + h - th - 5); tft.print(t);
     int r = w >= 100 ? 6 : 4, lx = x + w - r - 6, ly = y + r + 6;
     tft.fillCircle(lx, ly, r, direct ? C_GREEN : C_RED_BRIGHT);
     tft.drawCircle(lx, ly, r, C_BLACK);

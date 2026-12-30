@@ -152,19 +152,19 @@ static int _hv_verlicht_totaal() {
 // schuiven naar links. Staand/klein bord: een vak bovenaan met een rij sloten en een rij zones.
 // Past niet alles, dan als laatste slotknop "+N MEER" (overzicht). Tik = wissel, lang = overzicht.
 // Items (hv_sl_it): 0 = groepsknop, 1..24 = deur, 0x40|z = zone z, 0xFF = MEER.
-#define HV_SL_PAD   6
+#define HV_SL_PAD   (SCREEN_SMALL ? 4 : 6)
 #define HV_SL_MEER  0xFF
 #define HV_SL_ZONE  0x40
+// 0.2.261231.1 (Brendan: "te klein"): elke slotknop is weer een VIERKANT (HV_SL_Q x HV_SL_Q) met een groot
+// hangslot, ook de groepsknop en de zoneknoppen, in een raster van HV_SL_K naast elkaar.
 #if SCREEN_SMALL
-  #define HV_SL_K   4
-  #define HV_SL_TH  UI_SCY(40)
-  #define HV_SL_ZH  UI_SCY(34)
+  #define HV_SL_VAK_W ((TFT_W) - UI_SB_W - 12)          // = HVS_W (breedte van het vak)
+  #define HV_SL_K   ((HV_SL_VAK_W / 64) < 3 ? 3 : (HV_SL_VAK_W / 64) > 5 ? 5 : (HV_SL_VAK_W / 64))
+  #define HV_SL_Q   ((HV_SL_VAK_W - (HV_SL_K + 1) * HV_SL_PAD) / HV_SL_K)   // 240: 59 px, 320: 63 px
 #else
-  #define HV_KOL_W  ((TFT_W >= 700) ? 150 : 96)
+  #define HV_KOL_W  ((TFT_W >= 700) ? 180 : 96)
   #define HV_SL_K   ((HV_KOL_W >= 130) ? 2 : 1)   // knoppen naast elkaar in de kolom
-  #define HV_SL_GH  UI_SCY(52)    // groepsknop (volle breedte)
-  #define HV_SL_TH  UI_SCY(58)    // slot
-  #define HV_SL_ZH  UI_SCY(46)    // zone
+  #define HV_SL_Q   ((HV_KOL_W - (HV_SL_K + 1) * HV_SL_PAD) / HV_SL_K)   // S3: 81 px, CYD 4" liggend: 84 px
 #endif
 #define HV_SL_N     20
 static uint8_t hv_sl_it[HV_SL_N];
@@ -172,7 +172,7 @@ static int hv_sl_cnt = 0, hv_sl_meer = 0, hv_sl_nd = 0;   // nd = groep + sloten
 static int _hv_vak_x = -1, _hv_vak_y = 0, _hv_vak_w = 0;
 static uint32_t _hv_vak_som = 0;
 #if SCREEN_SMALL
-static int _hv_vak_hoogte() { return HV_SECTIE_H + HV_SL_TH + HV_SL_PAD + (hv_sl_cnt > hv_sl_nd ? HV_SL_ZH + HV_SL_PAD : 0) + 2; }
+static int _hv_vak_hoogte() { return HV_SECTIE_H + HV_SL_Q + HV_SL_PAD + (hv_sl_cnt > hv_sl_nd ? HV_SL_Q + HV_SL_PAD : 0) + 2; }
 static int _hv_vak_h() { return hv_sl_cnt ? _hv_vak_hoogte() + HV_GAP : 0; }
 static int _hv_kol_w() { return 0; }
 #else
@@ -194,12 +194,17 @@ static void _hv_sl_scan() {
 #if SCREEN_SMALL
     int plek_d = HV_SL_K, plek_z = HV_SL_K;
 #else
-    int beschikbaar = (NAV_Y - 6) - (HV_START_Y + 6 + 14) - (n > 1 ? HV_SL_GH + HV_SL_PAD : 0);
-    int rz = nz ? (nz + HV_SL_K - 1) / HV_SL_K : 0;
-    int deel_z = rz ? 14 + rz * (HV_SL_ZH + HV_SL_PAD) : 0;
-    if (deel_z > beschikbaar / 2 && n > 1) { rz = max(1, (beschikbaar / 2 - 14) / (HV_SL_ZH + HV_SL_PAD)); deel_z = 14 + rz * (HV_SL_ZH + HV_SL_PAD); }
+    // Rijen vierkanten in de kolom; zones krijgen hoogstens de helft (de deuren gaan voor), en pas vanaf 3 rijen.
+    int beschikbaar = (NAV_Y - 6) - (HV_START_Y + 6 + 14), rij = HV_SL_Q + HV_SL_PAD;
+    int tot = max(1, beschikbaar / rij), rz = 0;
+    if (nz) {
+        int tot_z = max(1, (beschikbaar - 14) / rij);   // met de kop ZONES erbij
+        rz = (nz + HV_SL_K - 1) / HV_SL_K;
+        if (tot_z < 3) rz = 0;
+        else { if (rz > tot_z / 2) rz = max(1, tot_z / 2); tot = tot_z; }
+    }
     int plek_z = rz * HV_SL_K;
-    int plek_d = max(1, (beschikbaar - deel_z) / (HV_SL_TH + HV_SL_PAD)) * HV_SL_K + (n > 1 ? 1 : 0);
+    int plek_d = max(n > 1 ? 2 : 1, (tot - rz) * HV_SL_K);
 #endif
     plek_d = min(plek_d, HV_SL_N - min(nz, plek_z));
     if (n == 1) hv_sl_it[hv_sl_cnt++] = (uint8_t)ids[0];   // één slot: de groepsknop is dat slot
@@ -740,30 +745,23 @@ static const char* _hv_naam(int idx) {
 static bool _hv_pin_wacht = false;   // pincode voor KAMER INSTELLEN
 // Plek van knop i (zelfde rekensom voor tekenen en tikken)
 static void _hv_sl_rect(int i, int* x, int* y, int* w, int* h) {
+    const int q = HV_SL_Q;
+    *w = q; *h = q;
 #if SCREEN_SMALL
-    int tw = (_hv_vak_w - (HV_SL_K + 1) * HV_SL_PAD) / HV_SL_K;
     bool zn = i >= hv_sl_nd;
     int k = zn ? i - hv_sl_nd : i;
-    *w = tw; *h = zn ? HV_SL_ZH : HV_SL_TH;
-    *x = _hv_vak_x + HV_SL_PAD + k * (tw + HV_SL_PAD);
-    *y = _hv_vak_y + HV_SECTIE_H + 2 + (zn ? HV_SL_TH + HV_SL_PAD : 0);
+    *x = _hv_vak_x + HV_SL_PAD + k * (q + HV_SL_PAD);
+    *y = _hv_vak_y + HV_SECTIE_H + 2 + (zn ? q + HV_SL_PAD : 0);
 #else
-    int x0 = _hv_vak_x + HV_SL_PAD, bw = _hv_vak_w - 2 * HV_SL_PAD, tw = (bw - (HV_SL_K - 1) * HV_SL_PAD) / HV_SL_K;
-    int y0 = _hv_vak_y + 6 + 14;
-    bool groep = hv_sl_it[0] == 0;
-    if (i == 0 && groep) { *x = x0; *y = y0; *w = bw; *h = HV_SL_GH; return; }
-    if (groep) y0 += HV_SL_GH + HV_SL_PAD;
-    if (i < hv_sl_nd) {
-        int k = i - (groep ? 1 : 0);
-        if (!groep) { *x = x0; *y = y0; *w = bw; *h = HV_SL_GH; return; }   // één slot
-        *x = x0 + (k % HV_SL_K) * (tw + HV_SL_PAD); *y = y0 + (k / HV_SL_K) * (HV_SL_TH + HV_SL_PAD); *w = tw; *h = HV_SL_TH;
-        return;
+    int rw = HV_SL_K * q + (HV_SL_K - 1) * HV_SL_PAD;                  // breedte van het raster, gecentreerd
+    int x0 = _hv_vak_x + (_hv_vak_w - rw) / 2, y0 = _hv_vak_y + 6 + 14;
+    int k = i;
+    if (i >= hv_sl_nd) {                                                 // zones: onder de deuren, met kop ZONES
+        y0 += ((hv_sl_nd + HV_SL_K - 1) / HV_SL_K) * (q + HV_SL_PAD) + 14;
+        k = i - hv_sl_nd;
     }
-    int nd = hv_sl_nd - (groep ? 1 : 0);
-    y0 += groep ? ((nd + HV_SL_K - 1) / HV_SL_K) * (HV_SL_TH + HV_SL_PAD) : HV_SL_GH + HV_SL_PAD;
-    y0 += 14;   // kop ZONES
-    int k = i - hv_sl_nd;
-    *x = x0 + (k % HV_SL_K) * (tw + HV_SL_PAD); *y = y0 + (k / HV_SL_K) * (HV_SL_ZH + HV_SL_PAD); *w = tw; *h = HV_SL_ZH;
+    *x = x0 + (k % HV_SL_K) * (q + HV_SL_PAD);
+    *y = y0 + (k / HV_SL_K) * (q + HV_SL_PAD);
 #endif
 }
 #if !SCREEN_SMALL
@@ -1059,6 +1057,95 @@ struct _HvsLay {
 };
 #endif
 
+// ─── Tegels bijwerken zonder alles te hertekenen (0.2.261231.1, wens Brendan) ─────────────────────────
+// Elke 250 ms: per tegel een klein "standgetal"; alleen tegels waarvan dat veranderde worden opnieuw getekend
+// (lamp aan/uit of kleur, apparaat aan/uit, WIT/ROOD-keuze). Zo hoeft een lampwissel van een andere computer
+// (of de echo van je eigen tik via de master) niet meer het hele scherm incl. foto opnieuw te tekenen.
+#define HV_ST_N 64
+static uint8_t _hv_st_alg = 0, _hv_st_l[HV_ST_N], _hv_st_a[HV_ST_N];
+static uint8_t _hv_st_paneel(int idx) {
+    if (idx == HV_IDX_INST) return 1;
+    const char* naam = _hv_naam(idx);
+    byte s3 = (io_totaal() > 0 || idx >= HUISPANEEL_KNOP_MAX) ? io_apparaat_staat3(naam) : (dev_lokaal_huis[idx] ? 2 : 0);
+    return (uint8_t)(1 | ((s3 & 3) << 1) | (interieur_kleur_rood ? 8 : 0));
+}
+static uint8_t _hv_st_verlicht(int i) {
+    if (i < hv_lamp_cnt) { int nr = hv_lamp_nrs[i]; return (uint8_t)(1 | (io_lamp_effectief_aan(nr) ? 2 : 0) | (io_lamp_rood(nr) ? 4 : 0)); }
+    if (i < hv_lamp_cnt + hv_licht_paneel_cnt) return _hv_st_paneel(hv_licht_paneel_idx[i - hv_lamp_cnt]);
+    return (uint8_t)(1 | (io_hoofdverlichting_aan() ? 2 : 0) | (interieur_kleur_rood ? 4 : 0));
+}
+static uint8_t _hv_st_algemeen() { return (uint8_t)((interieur_overrule_kleur() + 2) | (interieur_kleur_rood ? 8 : 0)); }
+static bool _hv_half(int y, int h) { return y < HV_START_Y || y + h > HV_LIST_BOT; }   // deels onder een balk
+// tekenen = false: alleen de standen onthouden (na een volledige hertekening)
+static void _hv_tegels_bijwerken(bool tekenen) {
+#if SCREEN_SMALL
+    const int x0 = HVS_X0, col_w = HVS_W, cols = 2;
+    _HvsLay L; L.maak(HV_START_Y - hv_scroll_y);
+    const int y_top = L.l_top, tw = L.lamp_w;
+#else
+    const int x0 = 8;
+    int col_w, right_x, col_r; _hv_kolommen(&col_w, &right_x, &col_r);
+    int cols, tw; _hv_layout(col_w, &cols, &tw);
+    const int y_top = HV_START_Y - hv_scroll_y;
+#endif
+    bool balken = false;   // iets deels onder de status-/navigatiebalk getekend: die daarna opnieuw
+    uint8_t a = _hv_st_algemeen();
+    if (a != _hv_st_alg) {
+        _hv_st_alg = a;
+        if (tekenen) {
+            int sq, row_y, bx[4]; _hv_alg_layout(x0, col_w, y_top, &sq, &row_y, bx);
+            _hv_redraw_algemeen(x0, col_w, y_top);
+            if (row_y + sq > HV_START_Y && row_y < HV_LIST_BOT && _hv_half(row_y, sq)) balken = true;
+        }
+    }
+    int grid_top = HV_VERLICHT_GRID_TOP(y_top, col_w);
+    int totaal = _hv_verlicht_totaal();
+    for (int i = 0; i < totaal && i < HV_ST_N; i++) {
+        uint8_t st = _hv_st_verlicht(i);
+        if (st == _hv_st_l[i]) continue;
+        _hv_st_l[i] = st;
+        if (!tekenen) continue;
+        int tx, ty; _hv_tegel_rect(x0, grid_top, i, cols, tw, &tx, &ty);
+        if (ty + HV_TILE_H <= HV_START_Y || ty >= HV_LIST_BOT) continue;
+        if (i < hv_lamp_cnt) _hv_lamp_teken(hv_lamp_nrs[i], tx, ty, tw, HV_TILE_H);
+        else if (i < hv_lamp_cnt + hv_licht_paneel_cnt) _hv_paneel_teken(hv_licht_paneel_idx[i - hv_lamp_cnt], tx, ty, tw, HV_TILE_H);
+        else _hv_overig_teken(tx, ty, tw, HV_TILE_H);
+        if (_hv_half(ty, HV_TILE_H)) balken = true;
+    }
+#if SCREEN_SMALL
+    for (int i = 0; i < hv_paneel_cnt && i < HV_ST_N; i++) {
+        uint8_t st = _hv_st_paneel(hv_paneel_idx[i]);
+        if (st == _hv_st_a[i]) continue;
+        _hv_st_a[i] = st;
+        if (!tekenen) continue;
+        int tx, ty; L.app_rect(i, &tx, &ty);
+        if (ty + L.app_sq <= HV_START_Y || ty >= HV_LIST_BOT) continue;
+        _hv_paneel_teken(hv_paneel_idx[i], tx, ty, L.app_sq, L.app_sq);
+        if (_hv_half(ty, L.app_sq)) balken = true;
+    }
+#else
+    {
+        int sq, gt; _hv_app_layout(right_x, col_r, &sq, &gt);
+        int zichtbaar = min(hv_paneel_cnt, _hv_app_rijen() * HV_APP_COLS);
+        for (int i = 0; i < zichtbaar && i < HV_ST_N; i++) {
+            uint8_t st = _hv_st_paneel(hv_paneel_idx[i]);
+            if (st == _hv_st_a[i]) continue;
+            _hv_st_a[i] = st;
+            if (!tekenen) continue;
+            int tx, ty; _hv_app_tegel_rect(right_x, gt, sq, i, &tx, &ty);
+            _hv_paneel_teken(hv_paneel_idx[i], tx, ty, sq, sq);
+        }
+    }
+#endif
+    if (balken) {   // de balken (zelfde volgorde als screen_haven_teken) over de half zichtbare tegels heen
+        sb_teken_basis();
+        huisnaam_teken(0, HV_SW_X);
+        haven_terug_knop_teken(0);
+        haven_wissel_teken();
+        nav_bar_teken();
+    }
+}
+
 void screen_haven_teken() {
     _hv_vak_x = -1;
     _hv_scan();
@@ -1090,6 +1177,7 @@ void screen_haven_teken() {
         haven_wissel_teken();
         nav_bar_teken();
         if (lamp_menu_open()) lamp_menu_teken();
+        _hv_tegels_bijwerken(false);   // standen onthouden: vanaf nu alleen nog tegels die veranderen
         return;
     }
 #endif
@@ -1123,6 +1211,7 @@ void screen_haven_teken() {
 
     nav_bar_teken();
     if (lamp_menu_open()) lamp_menu_teken();   // blijft open bij een volledige hertekening
+    _hv_tegels_bijwerken(false);   // standen onthouden: vanaf nu alleen nog tegels die veranderen
 }
 
 // Test of (x,y) een tegel in een sectie-grid raakt die bij (x0,y_top) begint;
@@ -1155,6 +1244,13 @@ void screen_haven_run(int x, int y, bool aanraking) {
     }
     if (!aanraking) {
         haven_achtergrond_tick();
+        {   // 0.2.261231.1: alleen de tegels die veranderd zijn opnieuw (lampen, apparaten, WIT/ROOD)
+            static unsigned long st_ms = 0;
+            if (millis() - st_ms >= 250 && !lamp_menu_open() && !pin_overlay_actief && !sb_paneel_open && !_hv_pin_wacht) {
+                st_ms = millis();
+                _hv_tegels_bijwerken(true);
+            }
+        }
         // SLOTEN-vak bijwerken als een slot open/dicht ging (hier, andere computer, webapp) of de toegang wijzigde
         static unsigned long vak_ms = 0;
         if (_hv_vak_x >= 0 && millis() - vak_ms >= 250 && !lamp_menu_open() && !pin_overlay_actief && !sb_paneel_open) {

@@ -22,7 +22,7 @@
 #include "webapp_scherm_js.h"   // BKOS-weergave: renderer van het boordcomputerscherm (gegenereerd)
 #include "lettertype.h"   // BK_LETTERTYPEN: /bkos_font.bin stuurt deze data aan de webapp
 #include "haven_achtergrond.h"
-#include "screen_config.h"  // pin_lezen_pub()
+#include "screen_config.h"  // pin_eigenaar.h
 #include "screen_info.h"    // info_boot_naam/type, info_eigenaar_naam — openbaar tonen
 #include "dns_veilig.h"     // /status: DNS via de lwIP-taak
 #include "bericht.h"        // bericht_preset/bericht_verzend — "iets is los"-berichtje, openbaar
@@ -409,7 +409,7 @@ void webapp_setup() {
 
     // ─── Openbaar (geen PIN): boot/eigenaar-info + "iets is los"-berichtje ───
     // Bewust een zeer beperkte publieke set — verder vereist alles dezelfde
-    // PIN als het CONFIG-scherm (zie _pin_ok/pin_lezen_pub hierboven).
+    // PIN als het CONFIG-scherm (zie _pin_ok/pin_eigenaar_ok).
     _http.on("/info/publiek", HTTP_GET, []() {
         bkos_spoor("http:/info/publiek");
         String s = "{\"boot\":\"";     s += info_boot_naam();

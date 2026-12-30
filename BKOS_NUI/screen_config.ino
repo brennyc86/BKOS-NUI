@@ -36,25 +36,8 @@ static void _qr_teken(const char* tekst, int x, int y, int m) {
 extern int hw_touch_drag_dy;  // y-delta van swipe, ingesteld door hardware.ino vóór screen_X_run
 
 // ─── PIN code helpers ────────────────────────────────────────────────────
-static void pin_lezen(char* buf, int len) {
-    File f = SPIFFS.open("/bkos_pin.txt", "r");
-    if (!f) { strncpy(buf, "0000", len); return; }
-    String s = f.readStringUntil('\n');
-    f.close();
-    s.trim();
-    if (s.length() == 4) strncpy(buf, s.c_str(), len - 1);
-    else                 strncpy(buf, "0000",     len - 1);
-    buf[len - 1] = '\0';
-}
-static void pin_schrijven(const char* pin) {
-    File f = SPIFFS.open("/bkos_pin.txt", "w");
-    if (!f) return;
-    f.print(pin); f.print('\n');
-    f.close();
-}
-
-void pin_lezen_pub(char* buf, int len)  { pin_lezen(buf, len); }
-void pin_schrijven_pub(const char* pin) { pin_schrijven(pin); }
+// 0.2.261231.1: de hoofdpincode staat alleen nog als gezouten hash in /bkos_pin.txt (pin_eigenaar.cpp).
+#include "pin_eigenaar.h"
 
 // ─── State ──────────────────────────────────────────────────────────────
 byte cfg_tab                    = 0;
@@ -1277,10 +1260,8 @@ static bool pin_verwerk_ok() {
         pin_invoer[0] = '\0'; pin_overlay_actief = false; pin_stap = 0;
         return true;
     }
-    char opgeslagen[5]; pin_lezen(opgeslagen, sizeof(opgeslagen));
-
     if (pin_stap == 0) {
-        if (strcmp(pin_invoer, opgeslagen) == 0) {
+        if (pin_eigenaar_ok(pin_invoer)) {
             config_ontgrendeld = true;
             pin_invoer[0] = '\0';
             if (pin_na_actie) _pin_actie_uitvoeren();
@@ -1311,7 +1292,15 @@ static bool pin_verwerk_ok() {
     }
     if (pin_stap == 2) {
         if (strcmp(pin_invoer, pin_nieuw) == 0) {
-            pin_schrijven(pin_nieuw);
+            if (!pin_eigenaar_zet(pin_nieuw)) {   // opslaan mislukt: de oude pincode blijft gelden
+                pin_invoer[0] = '\0'; pin_nieuw[0] = '\0'; pin_stap = 1;
+                pin_overlay_teken();
+                tft.setTextSize(2); tft.setTextColor(C_RED_BRIGHT);
+                int ew2 = strlen("OPSLAAN MISLUKT") * 12;
+                tft.setCursor(PIN_OV_X + (PIN_OV_W - ew2) / 2, PIN_OV_Y + 92);
+                tft.print("OPSLAAN MISLUKT");
+                return false;
+            }
             config_ontgrendeld = true;
             pin_invoer[0] = '\0'; pin_nieuw[0] = '\0';
             pin_overlay_actief = false; pin_stap = 0;

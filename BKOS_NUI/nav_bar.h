@@ -157,6 +157,11 @@ void nav_bar_teken();
 int  nav_bar_klik(int x, int y);
 void sb_teken_basis();
 uint32_t sb_status_som();   // verandert als motor/walstroom/vaarmodus/dagfase in de statusbalk anders moet
+uint32_t sb_vorm_som();     // verandert als de INDELING van de statusbalk anders wordt (dan alles hertekenen)
+extern bool sb_basis_geldig; // de laatste hertekening tekende de gewone statusbalk (hardware.ino zet hem uit vóór elke)
+bool sb_ververs();          // alleen iconen + klok op hun plek opnieuw (GUI-taak); false = kan niet, alles hertekenen
+void sb_klok_tik();         // klok veranderd → alleen het klokvenster opnieuw (elke GUI-ronde)
+extern volatile bool sb_ververs_nodig;   // gezet door de achtergrondlus, uitgevoerd door de GUI-taak
 void sb_scherm_teken(const char* titel, uint16_t kleur);
 void sb_app_teken(const char* app_naam);
 void sb_paneel_teken();

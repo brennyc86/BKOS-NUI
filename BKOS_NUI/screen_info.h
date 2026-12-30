@@ -10,7 +10,6 @@
 extern char  info_master_versie[INFO_MASTER_VER_LEN];
 extern bool  info_master_bkoss;
 extern char  info_master_bkoss_ver[INFO_MASTER_VER_LEN];
-extern char  info_master_pin[5];
 extern bool  info_master_synced;
 
 void screen_info_teken();

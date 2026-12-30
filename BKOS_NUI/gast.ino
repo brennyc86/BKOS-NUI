@@ -1,6 +1,6 @@
 #include "gast.h"
 #include "platform_fs.h"
-#include "screen_config.h"  // pin_lezen_pub() — eigenaars-pincode, voor botsing/vergelijking
+#include "screen_config.h"  // pin_eigenaar_ok() — hoofdpincode (hash), voor botsing/vergelijking
 #include "wifi.h"           // ntp_synced() — zie niveau-toelichting in gast.h
 #include <time.h>
 #include <ctype.h>
@@ -104,8 +104,7 @@ static void _gast_naam_zet(char* dst, const char* naam) {
 bool gast_code_beschikbaar(const char* code, int negeer_idx) {
     if (!code || strlen(code) != 4) return false;
     for (int i = 0; i < 4; i++) if (!isdigit((unsigned char)code[i])) return false;
-    char eigen[5]; pin_lezen_pub(eigen, sizeof(eigen));
-    if (strcmp(code, eigen) == 0) return false;
+    if (pin_eigenaar_ok(code)) return false;
     for (int i = 0; i < gast_pin_cnt; i++) {
         if (i == negeer_idx) continue;
         if (strcmp(gast_pin[i].code, code) == 0) return false;
@@ -126,15 +125,13 @@ bool gast_toevoegen(uint32_t verloopt, const char* naam, uint8_t niveau, const c
         if (!gast_code_beschikbaar(gewenste_code, -1)) return false;
         strncpy(code, gewenste_code, 4); code[4] = '\0';
     } else {
-        char eigen[5]; pin_lezen_pub(eigen, sizeof(eigen));
         bool gevonden = false;
         for (int poging = 0; poging < 200 && !gevonden; poging++) {
             snprintf(code, sizeof(code), "%04d", (int)random(0, 10000));
-            if (strcmp(code, eigen) == 0) continue;
             bool botst = false;
             for (int i = 0; i < gast_pin_cnt; i++)
                 if (strcmp(gast_pin[i].code, code) == 0) { botst = true; break; }
-            if (!botst) gevonden = true;
+            if (!botst && !pin_eigenaar_ok(code)) gevonden = true;   // de (dure) hashvergelijking pas als laatste
         }
         if (!gevonden) return false;  // (nagenoeg onmogelijk bij max 20 codes) geen vrije code binnen 200 pogingen
     }
@@ -207,10 +204,15 @@ const char* niveau_naam(int niveau) {
     }
 }
 
+bool gast_code_bestaat(const char* code) {
+    if (!code || !gast_pin) return false;
+    for (int i = 0; i < gast_pin_cnt; i++) if (strcmp(gast_pin[i].code, code) == 0) return true;
+    return false;
+}
+
 int pin_niveau(const char* ingevoerde_code) {
     if (!ingevoerde_code || strlen(ingevoerde_code) != 4) return NIVEAU_GEEN;
-    char eigen[5]; pin_lezen_pub(eigen, sizeof(eigen));
-    if (strcmp(ingevoerde_code, eigen) == 0) return NIVEAU_EIGENAAR;
+    if (pin_eigenaar_ok(ingevoerde_code)) return NIVEAU_EIGENAAR;
     if (!gast_pin) return NIVEAU_GEEN;
     for (int i = 0; i < gast_pin_cnt; i++) {
         if (strcmp(gast_pin[i].code, ingevoerde_code) == 0)

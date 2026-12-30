@@ -124,6 +124,7 @@ static void _gui_taak(void*) {
         // Scherm (her)bouwen
         if (scherm_bouwen) {
             scherm_bouwen = false;
+            sb_basis_geldig = false;   // wordt weer true als dit scherm de gewone statusbalk tekent
             { char gs[24]; snprintf(gs, sizeof(gs), "gui:teken %d", actief_scherm); bkos_gui_spoor(gs); }
             // Onthoud welk van de twee "thuis"-schermen het laatst actief was —
             // de nav bar PANEEL-knop keert daarnaar terug (zie nav_bar_klik()).
@@ -216,6 +217,12 @@ static void _gui_taak(void*) {
             }
             if (slot_pin_wacht) pin_overlay_herteken();   // pincodescherm van een slot blijft bovenop
             tft_flush(true);   // dubbele buffering (indien actief): volledige hertekening direct tonen
+        } else if (sb_ververs_nodig) {
+            // 0.2.261231.1: alleen statusbalk-iconen/klok veranderd → die op hun plek, niet het hele scherm
+            sb_ververs_nodig = false;
+            if (sb_ververs()) tft_flush(false); else scherm_bouwen = true;
+        } else {
+            sb_klok_tik();   // nieuwe minuut: alleen het klokvenster
         }
 
         // Nieuwe aanraking: reset verwerkt-vlag + begin lang-druk tracking
@@ -541,6 +548,8 @@ static void _hw_achtergrond_init_eenmalig() {
     online_setup();  // bediening via internet (eigen taak; verbindt alleen als ONLINE TOEGANG aan staat)
     bkos_lus_tik(); logboek_log("init: melding_setup");
     melding_setup(); // laad meldingen-config; plant opstartbericht (volgt zodra WiFi op is)
+    bkos_lus_tik(); logboek_log("init: pin_eigenaar_migreer");
+    pin_eigenaar_migreer();   // oude leesbare hoofdpincode → gezouten hash (vóór gast_laden: die vergelijkt ermee)
     bkos_lus_tik(); logboek_log("init: gast_laden");
     gast_laden();    // laad gasten-pincodes voor de webapp (HUIS/BOOT-toegang)
     bkos_lus_tik(); logboek_log("init: bericht_laden");
@@ -849,12 +858,23 @@ void hw_loop() {
         vorige_post_ongelezen = post_ongelezen_aantal();
         scherm_bouwen = true;
     }
-    {   // netwerksymbool / meldingen van andere computers veranderd → statusbalk opnieuw (max 1x/s)
-        static uint32_t som_vorig = 0; static unsigned long som_ms = 0;
+    {   // netwerksymbool / meldingen van andere computers / sloten veranderd → statusbalk opnieuw (max 1x/s)
+        // 0.2.261231.1: alleen een volledige hertekening als de INDELING van de statusbalk verandert (een icoon
+        // erbij of eraf). Kleurt er alleen iets anders (net-symbool, hangslot, dagfase, wifi-stipje), dan op
+        // MAIN/HAVEN alleen de statusbalk-iconen op hun plek (sb_ververs). Dit hertekende voorheen bij elke
+        // slotwissel en elke wisseling "verbonden"/"reageert traag" het hele scherm, ook op de kleine borden
+        // waar die iconen niet eens in de statusbalk staan.
+        static uint32_t som_vorig = 0, vorm_vorig = 0; static unsigned long som_ms = 0;
         if (millis() - som_ms >= 1000UL) {
             som_ms = millis();
-            uint32_t som = io_deel_status_som() ^ (sb_status_som() * 2654435761UL);
-            if (som != som_vorig) { som_vorig = som; scherm_bouwen = true; }
+            uint32_t vorm = sb_vorm_som();
+            uint32_t som = io_deel_status_som() ^ (sb_status_som() * 2654435761UL) ^ (wifi_verbonden ? 0x5A5A0000UL : 0);
+            if (vorm != vorm_vorig || som != som_vorig) {
+                bool thuis = (actief_scherm == SCREEN_MAIN || actief_scherm == SCREEN_HAVEN);
+                if (vorm == vorm_vorig && thuis) sb_ververs_nodig = true;
+                else scherm_bouwen = true;
+                vorm_vorig = vorm; som_vorig = som;
+            }
         }
     }
 
@@ -906,6 +926,7 @@ void hw_loop() {
 
     if (scherm_bouwen) {
         scherm_bouwen = false;
+        sb_basis_geldig = false;
         if (actief_scherm == SCREEN_MAIN || actief_scherm == SCREEN_HAVEN) laatste_hoofdscherm = actief_scherm;
         if (!aanraking_vast) touch_verwerkt = false;
         if (tft_actief) tft_helderheid_zet(0);
@@ -980,6 +1001,11 @@ void hw_loop() {
         }
         if (slot_pin_wacht) pin_overlay_herteken();
         if (tft_actief) tft_helderheid_zet(tft_helderheid);
+    } else {
+        // 0.2.261231.1: klok en wifi-stipje op hun plek bijwerken (Pico heeft geen statusbalk-som-lus)
+        static bool wifi_vorig = false;
+        if (wifi_verbonden != wifi_vorig) { wifi_vorig = wifi_verbonden; sb_ververs(); }
+        sb_klok_tik();
     }
 
     if (aanraking_vast && !vorige_touch) {

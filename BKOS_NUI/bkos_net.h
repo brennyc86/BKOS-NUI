@@ -92,7 +92,10 @@ struct NetPeer {
     uint32_t laast_gezien;
     uint8_t  io_modules;    // gerapporteerd door peer (0 = onbekend)
     uint8_t  io_kanalen;
-    char     pin[5];         // 4-cijferige PIN van slave (bekende peer)
+    char     pin[5];         // vóór 0.2.261231.1 de PIN van de slave; nu "#" (alleen hash bekend, zie pin_h8)
+    uint8_t  pin_zout[8];    // koppelen (0.2.261231.1): zout + eerste 8 bytes van de pincode-hash van de slave
+    uint8_t  pin_h8[8];
+    bool     pin_h_ok;       // pin_zout/pin_h8 zijn ingevuld (uit het laatste koppelverzoek, alleen in het geheugen)
     bool     scherm_actief;    // laatst gemelde scherm-status (master-kant, zie NET_MSG_SCHERM_STATUS)
     uint32_t scherm_actief_ms; // millis() van die melding — voor staleness (net_slave_scherm_actief)
     uint8_t  comp_nr;          // computernummer voor gedeelde IO (1 = eerste slave, ...), 0 = nog niet toegekend

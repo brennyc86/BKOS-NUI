@@ -13,7 +13,7 @@
 #include "bkos_net.h"
 #include "ota.h"
 #include "screen_info.h"
-#include "screen_config.h"  // pin_lezen_pub()
+#include "screen_config.h"  // pin_eigenaar_ok() (via pin_eigenaar.h)
 #include "paneel.h"
 #include "huispaneel.h"
 #include "kamerpaneel.h"   // KAMER | HUIS (0.2.261230.6)
@@ -1235,9 +1235,9 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
         if (_ws_niveau[num] < NIVEAU_EIGENAAR) return;
         String oud = _veld_uit(t, "oud");
         String nieuw = _veld_uit(t, "nieuw");
-        char opgeslagen[5]; pin_lezen_pub(opgeslagen, sizeof(opgeslagen));
-        bool ok = oud.equals(opgeslagen) && nieuw.length() == 4;
-        if (ok) pin_schrijven_pub(nieuw.c_str());
+        // 0.2.261231.1: hoofdpincode als hash; nieuw moet 4 cijfers zijn en mag geen gastcode zijn
+        bool ok = pin_eigenaar_ok(oud.c_str()) && pin_vorm4(nieuw.c_str()) && !gast_code_bestaat(nieuw.c_str());
+        if (ok) ok = pin_eigenaar_zet(nieuw.c_str());
         String r = String(F("{\"t\":\"pin_wijzig_res\",\"ok\":")) + (ok ? "true" : "false") + "}";
         _tx(num, r);
 

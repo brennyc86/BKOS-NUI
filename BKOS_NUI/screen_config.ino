@@ -107,7 +107,7 @@ static char  pin_invoer[7]          = "";   // 6 voor een slotcode (pin_stap 3)
 char pin_slot_code[7] = "";
 static char pin_slot_mld[40] = "";
 static bool pin_slot_fout = false;
-static int  _pin_max() { return pin_stap == 3 ? 6 : 4; }
+static int  _pin_max() { return 4; }   // ook voor een slot: de 4-cijferige pincode van de gebruiker (0.2.261230.10)
 static char  pin_nieuw[5]           = "";
 static bool  pin_na_unlock_wijzigen = false;
 // Instellingen die ALTIJD de pincode vragen, ook als het menu al ontgrendeld is (0.2.261209.3)
@@ -1071,7 +1071,7 @@ static void pin_overlay_teken() {
     int sy = PIN_OV_Y + UI_SCY(44);
     if (pin_stap == 3) {
         tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
-        const char* h = "pincode eigenaar (4 cijfers) of code (6 cijfers)";
+        const char* h = "jouw pincode (4 cijfers)";
         tft.setCursor(PIN_OV_X + (PIN_OV_W - (int)strlen(h) * 6) / 2, PIN_OV_Y + 32); tft.print(h);
         if (pin_slot_mld[0]) {
             int ts = (int)strlen(pin_slot_mld) * 12 <= PIN_OV_W - 16 ? 2 : 1;
@@ -1272,7 +1272,7 @@ static void _pin_actie_uitvoeren() {
 static bool pin_verwerk_ok() {
     if (pin_stap == 3) {   // slot: de code gaat terug naar screen_slot.ino (die controleert hem, ook via de master)
         int n = strlen(pin_invoer);
-        if (n != 4 && n != 6) return false;
+        if (n != 4) return false;
         memcpy(pin_slot_code, pin_invoer, n + 1);
         pin_invoer[0] = '\0'; pin_overlay_actief = false; pin_stap = 0;
         return true;

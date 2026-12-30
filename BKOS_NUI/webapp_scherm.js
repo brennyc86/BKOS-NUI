@@ -997,16 +997,17 @@ var BKS = (function () {
     var busy = Math.max(0, Math.min(40, busyheid(x, y, w, h)));
     return basis + Math.trunc((max - basis) * busy / 40);
   }
+  var hoekFn = null;
   function tegelFrame(x, y, w, h, aan) {
     var st = aan ? sterkteVoor(x, y, w, h, 150, 235) : sterkteVoor(x, y, w, h, 128, 225);
     for (var ry = 0; ry < h; ry++) for (var rx = 0; rx < w; rx++) {
       var p = fotoPx(x + rx, y + ry);
       px(x + rx, y + ry, aan ? meng(p, 10, 63, 10, st) : meng(p, 31, 63, 31, st));
     }
-    var r = KNOP_R;   // hoekjes buiten de afronding: weer de originele fotokleur
+    var r = KNOP_R, hp = hoekFn || fotoPx;   // hoekjes buiten de afronding: weer de originele fotokleur (in de slotkolom: de kolomtint)
     for (var dy = 0; dy < r; dy++) { var cdy = r - dy; for (var dx = 0; dx < r; dx++) { var cdx = r - dx; if (cdx * cdx + cdy * cdy <= r * r) continue;
-      px(x + dx, y + dy, fotoPx(x + dx, y + dy)); px(x + w - 1 - dx, y + dy, fotoPx(x + w - 1 - dx, y + dy));
-      px(x + dx, y + h - 1 - dy, fotoPx(x + dx, y + h - 1 - dy)); px(x + w - 1 - dx, y + h - 1 - dy, fotoPx(x + w - 1 - dx, y + h - 1 - dy)); } }
+      px(x + dx, y + dy, hp(x + dx, y + dy)); px(x + w - 1 - dx, y + dy, hp(x + w - 1 - dx, y + dy));
+      px(x + dx, y + h - 1 - dy, hp(x + dx, y + h - 1 - dy)); px(x + w - 1 - dx, y + h - 1 - dy, hp(x + w - 1 - dx, y + h - 1 - dy)); } }
     if (aan) { drawRoundRect(x, y, w, h, KNOP_R, C_CYAN); fillRoundRect(x, y, 5, h, 3, C_CYAN); } else drawRoundRect(x, y, w, h, KNOP_R, C_SURFACE2);
   }
   function hvPeertje(cx, cy, r, kleur, aan) {
@@ -1116,44 +1117,117 @@ var BKS = (function () {
     var r = w >= 100 ? 6 : 4, lx = x + w - r - 6, ly = y + r + 6;
     fillCircle(lx, ly, r, direct ? C_GREEN : C_RED_BRIGHT); drawCircle(lx, ly, r, C_BLACK);
   }
-  // Knoppen van het vak: [{id:0 groep | nr | -1 meer, ...}] volgens dezelfde regels als _hv_sl_scan()
-  function slotVakKnoppen(km, K) {
+  // ── SLOTEN (0.2.261230.10): breed = kolom rechts (licht in de themakleur), staand = vak met een rij sloten + een rij zones.
+  // Zelfde regels en maten als screen_haven.ino _hv_sl_scan()/_hv_sl_rect(). Items: {id:0 groep | nr | -1 meer | z:zone}.
+  var SL_PAD = 6, KOL_W = W >= 700 ? 150 : 96, SL_K_BREED = KOL_W >= 130 ? 2 : 1, SL_GH = 52, SL_TH_B = 58, SL_ZH_B = 46;
+  function slotItems(km, breed) {
     var ui = S.ui || {}, z = km ? (km.z >>> 0) : 0xFFFFFFFF, sl = S.sloten, d = [];
     if (sl && sl.s) d = sl.s.filter(function (x) { return !km || ((z >>> x.z) & 1); });
     var st = km ? (ui.slk | 0) : (ui.sl | 0);
-    if (!d.length && !st) return [];
-    var groep = { id: 0, st: st, w: !!ui.slw, direct: false, naam: km ? 'KAMER' : 'ALLES' };
-    if (d.length) {
-      var dicht = d.filter(function (x) { return x.d; }).length;
-      groep.st = dicht === 0 ? 1 : dicht === d.length ? 3 : 2; groep.w = d.some(function (x) { return x.w; });
-      groep.direct = !!sl.eig || d.every(function (x) { return x.om; });
+    if (!d.length && !st) return null;
+    function groepVan(dd, naam, zid) {
+      var g = { id: 0, st: st, w: !!ui.slw, direct: false, naam: naam };
+      if (zid != null) g.z = zid;
+      if (dd.length) {
+        var dicht = dd.filter(function (x) { return x.d; }).length;
+        g.st = dicht === 0 ? 1 : dicht === dd.length ? 3 : 2; g.w = dd.some(function (x) { return x.w; });
+        g.direct = !!sl.eig || dd.every(function (x) { return x.om; });
+      }
+      return g;
     }
+    var groep = groepVan(d, km ? 'KAMER' : 'ALLES');
+    if (!d.length) return { it: [groep], nd: 1 };
     function deur(x) { return { id: x.nr, st: x.d ? 3 : 1, w: !!x.w, direct: !!sl.eig || !!x.om, naam: x.naam || ('slot ' + x.nr) }; }
-    if (d.length === 1) return [deur(d[0])];
-    var r = [groep], toon = d.length <= K - 1 ? d.length : K - 2;
-    for (var i = 0; i < toon; i++) r.push(deur(d[i]));
-    if (toon < d.length) r.push({ id: -1, meer: d.length - toon });
-    return r;
+    var zl = []; d.forEach(function (x) { if (zl.indexOf(x.z) < 0) zl.push(x.z); }); zl.sort(function (a, b) { return a - b; });
+    if (zl.length < 2) zl = [];
+    var n = d.length, nz = zl.length, plekD, plekZ, K = breed ? SL_K_BREED : 4;
+    if (breed) {
+      var besch = (NAV_Y - 6) - (HV_START_Y + 6 + 14) - (n > 1 ? SL_GH + SL_PAD : 0);
+      var rz = nz ? Math.trunc((nz + K - 1) / K) : 0, deelZ = rz ? 14 + rz * (SL_ZH_B + SL_PAD) : 0;
+      if (deelZ > Math.trunc(besch / 2) && n > 1) { rz = Math.max(1, Math.trunc((Math.trunc(besch / 2) - 14) / (SL_ZH_B + SL_PAD))); deelZ = 14 + rz * (SL_ZH_B + SL_PAD); }
+      plekZ = rz * K;
+      plekD = Math.max(1, Math.trunc((besch - deelZ) / (SL_TH_B + SL_PAD))) * K + (n > 1 ? 1 : 0);
+    } else { plekD = K; plekZ = K; }
+    plekD = Math.min(plekD, 20 - Math.min(nz, plekZ));
+    var it = [];
+    if (n === 1) it.push(deur(d[0]));
+    else {
+      it.push(groep);
+      var toon = n <= plekD - 1 ? n : Math.max(0, plekD - 2);
+      for (var i = 0; i < toon; i++) it.push(deur(d[i]));
+      if (toon < n) it.push({ id: -1, meer: n - toon });
+    }
+    var nd = it.length;
+    for (var j = 0; j < nz && j < plekZ && it.length < 20; j++) {
+      var zz = zl[j], dz = d.filter(function (x) { return x.z === zz; });
+      it.push(groepVan(dz, dz[0].zn || (zz ? 'zone ' + zz : 'algemeen'), zz));
+    }
+    return { it: it, nd: nd };
   }
-  function slotVak(x0, y, w, K, TH, km, zoneFn) {
-    var kn = slotVakKnoppen(km, K);
-    if (!kn.length) return 0;
-    var VH = HV_SECTIE_H + TH + 6 + 2, tw = Math.trunc((w - (K + 1) * 6) / K), ty = y + HV_SECTIE_H + 2;
-    drawRoundRect(x0, y, w, VH, 10, C_TEXT_DIM); drawRoundRect(x0 + 1, y + 1, w - 2, VH - 2, 9, C_TEXT_DIM);
-    tekst(km ? 'SLOTEN - KAMER' : 'SLOTEN', x0 + 10, y + 6, 1, C_TEXT);
-    kn.forEach(function (b, i) {
-      var tx = x0 + 6 + i * (tw + 6);
-      tegelFrame(tx, ty, tw, TH, false);
-      var lang = function () { return { slotLang: true }; };
+  // Knoppen van het SLOTEN-vak in de statusbalk (sb-paneel): groep + sloten, zoals vroeger
+  function slotVakKnoppen(km, K) { var r = slotItems(km, false); return r ? r.it.slice(0, r.nd) : []; }
+  function slotRect(L, i) {
+    var nd = L.nd, groep = L.it[0].id === 0 && L.it[0].z == null;
+    if (!L.breed) {
+      var tw = Math.trunc((L.w - 5 * SL_PAD) / 4), zn = i >= nd, k = zn ? i - nd : i;
+      return { x: L.x + SL_PAD + k * (tw + SL_PAD), y: L.y + HV_SECTIE_H + 2 + (zn ? L.TH + SL_PAD : 0), w: tw, h: zn ? L.ZH : L.TH };
+    }
+    var x0 = L.x + SL_PAD, bw = L.w - 2 * SL_PAD, K = SL_K_BREED, tb = Math.trunc((bw - (K - 1) * SL_PAD) / K), y0 = L.y + 6 + 14;
+    if (i === 0 && groep) return { x: x0, y: y0, w: bw, h: SL_GH };
+    if (groep) y0 += SL_GH + SL_PAD;
+    if (i < nd) {
+      var kk = i - (groep ? 1 : 0);
+      if (!groep) return { x: x0, y: y0, w: bw, h: SL_GH };
+      return { x: x0 + (kk % K) * (tb + SL_PAD), y: y0 + Math.trunc(kk / K) * (SL_TH_B + SL_PAD), w: tb, h: SL_TH_B };
+    }
+    var ndd = nd - (groep ? 1 : 0);
+    y0 += groep ? Math.trunc((ndd + K - 1) / K) * (SL_TH_B + SL_PAD) : SL_GH + SL_PAD;
+    y0 += 14;
+    var kz = i - nd;
+    return { x: x0 + (kz % K) * (tb + SL_PAD), y: y0 + Math.trunc(kz / K) * (SL_ZH_B + SL_PAD), w: tb, h: SL_ZH_B };
+  }
+  function kolPx(x, y) {
+    var c = C_CYAN, r5 = (((c >> 11) & 31) + 31) >> 1, g6 = (((c >> 5) & 63) + 63) >> 1, b5 = ((c & 31) + 31) >> 1;
+    return meng(fotoPx(x, y), r5, g6, b5, 120);
+  }
+  function slotKnoppenTeken(L, km, zoneFn) {
+    var lang = function () { return { slotLang: true }; };
+    if (L.breed) hoekFn = kolPx;
+    L.it.forEach(function (b, i) {
+      var r = slotRect(L, i);
+      tegelFrame(r.x, r.y, r.w, r.h, false);
       if (b.id < 0) {
-        var t = '+' + b.meer; tekst(t, tx + ((tw - t.length * 12) >> 1), ty + (TH >> 1) - 14, 2, C_TEXT);
-        tekst('MEER', tx + ((tw - 24) >> 1), ty + (TH >> 1) + 8, 1, HV_CONTENT_UIT);
-        zoneFn(tx, ty, tw, TH, lang, lang);
+        var t = '+' + b.meer; tekst(t, r.x + ((r.w - t.length * 12) >> 1), r.y + (r.h >> 1) - 14, 2, C_TEXT);
+        tekst('MEER', r.x + ((r.w - 24) >> 1), r.y + (r.h >> 1) + 8, 1, HV_CONTENT_UIT);
+        zoneFn(r.x, r.y, r.w, r.h, lang, lang);
         return;
       }
-      slotKnopInhoud(tx, ty, tw, TH, b.st, b.w, b.direct, b.naam, HV_CONTENT_UIT);
-      zoneFn(tx, ty, tw, TH, function () { return { slotTik: { k: km ? 1 : 0, nr: b.id } }; }, lang);
+      slotKnopInhoud(r.x, r.y, r.w, r.h, b.st, b.w, b.direct, b.naam, HV_CONTENT_UIT);
+      var nr = b.z != null ? -b.z - 1 : b.id;
+      zoneFn(r.x, r.y, r.w, r.h, function () { return { slotTik: { k: km ? 1 : 0, nr: nr } }; }, lang);
     });
+    hoekFn = null;
+  }
+  // Breed: de kolom helemaal rechts over de volle hoogte. Geeft de breedte die hij inneemt (0 = geen sloten).
+  function slotKolomBreedte(km) { return slotItems(km, true) ? KOL_W + HV_GAP : 0; }
+  function slotKolom(km, zoneFn) {
+    var r = slotItems(km, true); if (!r) return;
+    var L = { breed: true, x: W - KOL_W, y: HV_START_Y, w: KOL_W, it: r.it, nd: r.nd };
+    for (var yy = HV_START_Y; yy < NAV_Y; yy++) for (var xx = L.x; xx < W; xx++) px(xx, yy, kolPx(xx, yy));
+    for (var y2 = HV_START_Y; y2 < NAV_Y; y2++) px(L.x, y2, C_CYAN);
+    tekst(km ? 'SLOTEN - KAMER' : 'SLOTEN', L.x + SL_PAD + 2, HV_START_Y + 8, 1, HV_CONTENT_UIT);
+    if (r.it.length > r.nd) tekst('ZONES', L.x + SL_PAD + 2, slotRect(L, r.nd).y - 12, 1, HV_CONTENT_UIT);
+    slotKnoppenTeken(L, km, zoneFn);
+  }
+  // Staand: vak bovenaan (rij sloten + rij zones). Geeft de hoogte incl. tussenruimte.
+  function slotVakHoogte(km, TH, ZH) { var r = slotItems(km, false); return r ? HV_SECTIE_H + TH + SL_PAD + (r.it.length > r.nd ? ZH + SL_PAD : 0) + 2 + HV_GAP : 0; }
+  function slotVak(x0, y, w, TH, ZH, km, zoneFn) {
+    var r = slotItems(km, false); if (!r) return 0;
+    var L = { breed: false, x: x0, y: y, w: w, TH: TH, ZH: ZH, it: r.it, nd: r.nd };
+    var VH = HV_SECTIE_H + TH + SL_PAD + (r.it.length > r.nd ? ZH + SL_PAD : 0) + 2;
+    drawRoundRect(x0, y, w, VH, 10, C_TEXT_DIM); drawRoundRect(x0 + 1, y + 1, w - 2, VH - 2, 9, C_TEXT_DIM);
+    tekst(km ? 'SLOTEN - KAMER' : (r.it.length > r.nd ? 'SLOTEN / ZONES' : 'SLOTEN'), x0 + 10, y + 6, 1, C_TEXT);
+    slotKnoppenTeken(L, km, zoneFn);
     return VH + HV_GAP;
   }
   function hvInstTegel(x, y, w, h) {
@@ -1209,7 +1283,10 @@ var BKS = (function () {
       zone(sx, 0, SWS, SB_H, function () { return { stuur: { t: 'kamer_modus', k: i === 0 ? 1 : 0 } }; });
     });
 
-    var colW = Math.trunc((W - UI_SB_W - 24) / 2), rightX = 8 + colW + HV_GAP;
+    // screen_haven.ino _hv_kolommen(): verlichting links (minstens 300 als het past), apparaten midden, sloten rechts
+    var kolW = slotKolomBreedte(ui.km ? km : null), vrij = W - UI_SB_W - 24 - kolW, colW = Math.trunc(vrij / 2);
+    if (kolW && colW < 300 && vrij - 300 >= 3 * 70) colW = 300;
+    var colR = vrij - colW, rightX = 8 + colW + HV_GAP, sbX = W - UI_SB_W - kolW;
     var cols = Math.max(1, Math.min(2, Math.trunc(colW / 150))), tileW = Math.trunc((colW - (cols - 1) * HV_GAP) / cols);
     var y0 = HV_START_Y - hvScroll;
     var lampen = (S.lampen.items || []).filter(function (l) { return !ui.km || (km && km.l.indexOf(l.nr) >= 0); }), huis = ui.km ? (km ? km.a : []) : (S.huis || []);
@@ -1244,10 +1321,9 @@ var BKS = (function () {
     }
     var rijen = Math.trunc((totaal + cols - 1) / cols), hLinks = (gridTop - y0) + rijen * (HV_TILE_H + HV_GAP);
 
-    // SLOTEN-vak bovenaan de rechterkolom, daaronder APPARATEN (zoveel rijen als nodig, max 3)
-    var vakH = slotVak(rightX, HV_START_Y, colW - 8, 4, 88, ui.km ? km : null, zone);
+    // APPARATEN in het midden (zoveel rijen als nodig, max 3); SLOTEN-kolom rechts
     var aRij = Math.max(1, Math.min(3, Math.trunc((apps.length + 2) / 3)));
-    var aGrid = HV_START_Y + vakH + HV_SECTIE_H, aSqW = Math.trunc((colW - 8 - 2 * HV_GAP) / 3), aSqH = Math.trunc(((HV_LIST_BOT - aGrid) - (aRij - 1) * HV_GAP) / aRij), aSq = Math.min(aSqW, aSqH);
+    var aGrid = HV_START_Y + HV_SECTIE_H, aSqW = Math.trunc((colR - 8 - 2 * HV_GAP) / 3), aSqH = Math.trunc(((HV_LIST_BOT - aGrid) - (aRij - 1) * HV_GAP) / aRij), aSq = Math.min(aSqW, aSqH);
     if (apps.length) tekst('APPARATEN', rightX, aGrid - HV_SECTIE_H + 4, 1, C_TEXT_DIM);
     for (var a = 0; a < Math.min(apps.length, aRij * 3); a++) {
       var ax = rightX + (a % 3) * (aSq + HV_GAP), ay = aGrid + Math.trunc(a / 3) * (aSq + HV_GAP);
@@ -1255,13 +1331,14 @@ var BKS = (function () {
       hvPaneelTegel(apps[a].p, ax, ay, aSq, aSq);
       zone(ax, ay, aSq, aSq, hvToggle(apps[a].i, km));
     }
+    slotKolom(ui.km ? km : null, zone);
     hvMaxScroll = Math.max(0, (HV_START_Y + hLinks) - HV_LIST_BOT);
     hvScroll = Math.max(0, Math.min(hvScroll, hvMaxScroll));
-    scrollbarTeken(W - UI_SB_W, HV_START_Y, HV_LIST_BOT - HV_START_Y, hvScroll, hvMaxScroll);
+    scrollbarTeken(sbX, HV_START_Y, HV_LIST_BOT - HV_START_Y, hvScroll, hvMaxScroll);
     if (hvMaxScroll > 0) {
-      zones.unshift({ x: W - UI_SB_W, y: HV_START_Y, w: UI_SB_W, h: HV_LIST_BOT - HV_START_Y, fn: function () { return null; } });
-      zones.unshift({ x: W - UI_SB_W, y: HV_START_Y, w: UI_SB_W, h: UI_SB_BTN, fn: function () { return { hvScroll: -30 }; } });
-      zones.unshift({ x: W - UI_SB_W, y: HV_LIST_BOT - UI_SB_BTN, w: UI_SB_W, h: UI_SB_BTN, fn: function () { return { hvScroll: 30 }; } });
+      zones.unshift({ x: sbX, y: HV_START_Y, w: UI_SB_W, h: HV_LIST_BOT - HV_START_Y, fn: function () { return null; } });
+      zones.unshift({ x: sbX, y: HV_START_Y, w: UI_SB_W, h: UI_SB_BTN, fn: function () { return { hvScroll: -30 }; } });
+      zones.unshift({ x: sbX, y: HV_LIST_BOT - UI_SB_BTN, w: UI_SB_W, h: UI_SB_BTN, fn: function () { return { hvScroll: 30 }; } });
     }
     navBar(SC.HAVEN);
     tintFn = null;
@@ -1420,7 +1497,7 @@ var BKS = (function () {
     var totaal = lampen.length + licht.length + (S.lampen.hoofdAanwezig ? 1 : 0);
     var vakY = y0, kmS = null, uiS = S.ui || {};
     if (uiS.km && S.kamers && S.kamers.k) S.kamers.k.forEach(function (k) { if (k.c === S.kamers.eigen) kmS = k; });
-    var vakH = slotVakKnoppen(uiS.km ? kmS : null, 3).length ? HV_SECTIE_H + SCY(62) + 8 + HV_GAP : 0;
+    var vakH = slotVakHoogte(uiS.km ? kmS : null, SCY(40), SCY(34));
     y0 += vakH;   // VERLICHTING onder het SLOTEN-vak (screen_haven.ino _HvsLay)
     var sq = Math.trunc((CW - 2 * HV_ALG_GAP_KL - HV_ALG_GAP_GR) / 4), rowY = y0 + HV_SECTIE_H;
     var gridTop = rowY + sq + 10, tileW = Math.trunc((CW - HV_GAP) / 2), rijen = Math.trunc((totaal + 1) / 2);
@@ -1428,7 +1505,7 @@ var BKS = (function () {
     var hoogte = (apps.length ? aTop + Math.trunc((apps.length + 2) / 3) * (aSq + HV_GAP) : na) - vakY;
     hvMaxScroll = Math.max(0, CONTENT_Y + hoogte + 8 - BOT);
     if (hvScroll > hvMaxScroll) { hvScroll = hvMaxScroll; tintFn = null; return schermHavenStaand(); }
-    if (vakH && zicht(vakY, vakH)) slotVak(X0, vakY, CW, 3, SCY(62), uiS.km ? kmS : null, zoneIn);
+    if (vakH && zicht(vakY, vakH)) slotVak(X0, vakY, CW, SCY(40), SCY(34), uiS.km ? kmS : null, zoneIn);
     // VERLICHTING
     if (zicht(y0, HV_SECTIE_H)) tekst('VERLICHTING - ALGEMEEN', X0, y0 + 4, 1, C_TEXT_DIM);
     var bx = [X0, 0, 0, 0]; bx[1] = bx[0] + sq + HV_ALG_GAP_KL; bx[2] = bx[1] + sq + HV_ALG_GAP_GR; bx[3] = bx[2] + sq + HV_ALG_GAP_KL;

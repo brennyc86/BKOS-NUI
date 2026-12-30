@@ -42,6 +42,12 @@ struct GastPin {
     char     naam[GAST_NAAM_LEN];  // "" = geen naam ingevuld
     uint32_t verloopt;              // unix epoch (seconden); 0 = onbeperkt geldig
     uint8_t  niveau;                 // NIVEAU_GAST/LOGE/DELER — nooit NIVEAU_EIGENAAR
+    // Sloten (0.2.261230.10): toegang van deze gebruiker. Zones (bit z = zone z, 0 = algemeen) en/of losse
+    // deuren (bit id-1). Zonder bits: geen slottoegang. Soort/van/tot/aantal/aan zoals SlotRegel (slot_regels.h).
+    uint32_t sl_zones, sl_deuren;
+    uint32_t sl_van, sl_tot, sl_laatst;
+    uint16_t sl_aantal;
+    uint8_t  sl_soort, sl_aan;
 };
 
 // Heap-gealloceerd (niet static array) — 20 × sizeof(GastPin) paste net niet
@@ -77,6 +83,9 @@ bool gast_toevoegen(uint32_t verloopt, const char* naam, uint8_t niveau, const c
 // de eigen huidige code telt daarbij niet als bezet).
 bool gast_bewerken(int idx, const char* naam, uint32_t verloopt, uint8_t niveau, const char* nieuwe_code);
 void gast_verwijderen(int idx);
+// Gebruiker met deze (geldige, niet verlopen) 4-cijferige code: index in gast_pin[], anders -1.
+int  gast_zoek(const char* code);
+bool gast_geldig(int idx);   // bestaat en is niet verlopen
 
 // Resterende geldigheid als leesbare tekst ("onbeperkt", "3d 4u", "verlopen",
 // of "tijdelijk (tijd onbekend)" zolang de klok nog niet gesynchroniseerd is)

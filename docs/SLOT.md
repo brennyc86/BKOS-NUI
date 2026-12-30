@@ -67,17 +67,37 @@ Prioriteiten (Brendan, 30-12-2026), in deze volgorde gebouwd:
 |---|---|---|
 | Eigenaar: pincode (4 cijfers), webapp als eigenaar, BKOS Online als eigenaar | alles | alles |
 | Boordcomputer (scherm van master of slave) | zone 0 + de zones van die computer + wat de **modus** toestaat; de rest met een code | altijd, overal |
-| Gebruiker met een code (6 cijfers) | de zones van die code, volgens de soort (altijd / periode / aantal keer / alleen afsluiten) | de zones van die code |
+| Gebruiker met zijn pincode (4 cijfers, BKOS Offline) | zijn zones en losse sloten, volgens de soort (altijd / periode / aantal keer / alleen afsluiten) | zijn zones en losse sloten |
 | Spraak | nooit | ja (deur, zone of alles) |
 
-- Op een boordcomputer zonder toegang tot een deur kun je die toch openen met een **code** van een gebruiker die
-  die zone mag, of met de **pincode van de eigenaar** (= alle zones). Die code geldt alleen voor die ene actie.
+- Op een boordcomputer zonder toegang tot een deur kun je die toch openen met de **pincode van een gebruiker** die
+  die deur mag, of met de **pincode van de eigenaar** (= alles). Die pincode geldt alleen voor die ene actie.
 - Te veel foute codes: blokkade per apparaat (dezelfde teller als de pincode) én 10 foute codes binnen 10 min over
   alles samen → 10 min niemand.
 
+## Gebruikers (vanaf 0.2.261230.10, wens Brendan)
+- Er zijn geen aparte slotcodes van 6 cijfers meer. Slottoegang hangt aan de **gebruikers van BKOS Offline**: de
+  pincodes van 4 cijfers uit CONFIG → BOOT → GASTEN (of webapp INSTELLINGEN → TOEGANG → Gasten pincodes).
+  De pincode van de eigenaar opent altijd alles.
+- Per gebruiker: **zones** en/of **losse sloten**, plus de soort (altijd / periode / aantal keer / alleen afsluiten)
+  en pauze. Een deur mag als zijn zone is aangevinkt óf de deur zelf.
+- Twee kanten van dezelfde gegevens (één opslag: `/bkos_gast.csv`, extra kolommen achteraan):
+  - per gebruiker: tab **GEBRUIKERS** onder CONFIG → BOOT → SLOTEN, of de knop **SLOTEN** bij een gebruiker in
+    GASTEN; in de webapp/app "Toegang per gebruiker" of SLOTEN bij Gasten pincodes;
+  - per deur/zone: knop **WIE** (tab SLOTEN per deur, tab ZONES per zone); in de webapp de vinkjes "mag openen"
+    onder elke deur en zone.
+- In de instellingen zit geen op/afsluiten: dat doe je met de slotknoppen.
+- **Omzetten van oude codes** (eenmalig bij de eerste start): een oude code met dezelfde naam als een gebruiker
+  (hoofdletters maken niet uit) geeft die gebruiker de zones/soort van de code (heeft hij al toegang, dan komen de
+  zones erbij). Codes zonder bijpassende gebruiker vervallen, met een regel in het logboek. Er gaat daarbij niets
+  open of dicht. De oude bestanden gaan pas weg als het opslaan gelukt is.
+- **Opslag**: de gebruikerspincodes stonden al leesbaar in `/bkos_gast.csv` (de eigenaar ziet ze in GASTEN);
+  dat blijft zo. De gehashte opslag van de oude 6-cijferige codes is daarmee vervallen. De rem blijft: per
+  apparaat (dezelfde teller als de pincode) en 10 fouten in 10 min over alles samen.
+
 ## Modi (omschakelen op het toestel, in de webapp of via BKOS Online)
 - **ALLE TOEGANG**: elke boordcomputer opent en sluit alles (alleen aan boord, makkelijk).
-- **PROFIEL**: kies een gebruiker door zijn code in te voeren (of kies hem in de lijst). Alle boordcomputers openen
+- **PROFIEL**: kies een gebruiker door zijn pincode in te voeren (of kies hem in de lijst). Alle boordcomputers openen
   dan zonder code wat die gebruiker mag (plus hun eigen zones). Buiten dat profiel blijft een code nodig.
   De pincode van de eigenaar als profiel = alle toegang.
 - **STANDAARD**: veel gasten aan boord. Een boordcomputer opent alleen zone 0 en zijn eigen zones; voor de rest elke
@@ -91,16 +111,18 @@ Prioriteiten (Brendan, 30-12-2026), in deze volgorde gebouwd:
   - **Tik = wissel**: staat er iets open → alles van die knop dicht; is alles dicht → openen. Afsluiten vraagt nooit
     een code.
   - **Openen zonder toegang → meteen het pincodescherm** (zelfde stijl als bij CONFIG): de pincode van de eigenaar
-    (4 cijfers) opent alles van die knop, een code van 6 cijfers opent alleen de sloten waar die code toegang toe
-    geeft. Een knop van één slot = alleen dat slot. Kan een deel zonder code al open, dan opent dat meteen en vraagt
+    (4 cijfers) opent alles van die knop, de pincode van een gebruiker (ook 4 cijfers) opent alleen de sloten waar
+    die gebruiker toegang toe heeft. Een knop van één slot = alleen dat slot. Kan een deel zonder code al open, dan opent dat meteen en vraagt
     het scherm een code voor de rest ("NOG n MET CODE"). Foute code: "ONJUISTE CODE" in hetzelfde scherm; na te veel
     pogingen "TE VAAK FOUT: WACHT n MIN".
   - **Lang drukken = overzicht**: één grote knop per slot, alleen knoppen (geen invoervelden): hangslot in de
     slotkleur, de naam en rechtsboven een **lampje**: groen = deze computer opent hem zonder code, rood = code nodig.
     Tik = wissel (met pincodescherm als het moet). Beheer (namen, ZONES, CODES) zit onder CONFIG → BOOT → SLOTEN.
-- **Vak SLOTEN op het huis-/kamerpaneel (HAVEN)**: eigen vak met rand en kop "SLOTEN" (KAMER: "SLOTEN - KAMER"),
-  los van verlichting en apparaten (liggend rechtsboven, staand bovenaan). Eerst de groepsknop (ALLES / KAMER),
-  daarna een knop per slot; past het niet, dan als laatste "+N MEER" (= overzicht). Eén slot = alleen die knop.
+- **SLOTEN op het huis-/kamerpaneel (HAVEN)** (vanaf 0.2.261230.10): liggend een **kolom helemaal rechts** over de
+  volle hoogte, licht in de themakleur over de foto. Bovenin de groepsknop (ALLES / KAMER) en een knop per slot
+  (twee naast elkaar, kleinere symbolen), daaronder **ZONES**: een knop per zone die de sloten van die zone wisselt
+  (alleen bij twee of meer zones). Verlichting en apparaten staan links daarvan. Staand/klein bord: een vak bovenaan
+  met een rij sloten en een rij zones. Past niet alles, dan als laatste slotknop "+N MEER" (= overzicht).
   De groepsknop werkt op alle sloten van het paneel (HUIS: hele boot, KAMER: de zones van dit scherm); een slave
   stuurt die zones mee naar de master, zodat die precies die deuren schakelt.
 - **Hangslot in de statusbalk**: opent het uitklappaneel; de rij SLOTEN (en SLOTEN KAMER) is één slotknop
@@ -112,12 +134,15 @@ Prioriteiten (Brendan, 30-12-2026), in deze volgorde gebouwd:
   kan de kamer nooit meer of minder deuren tonen dan hij zonder code mag openen, en blijft "nooit opgesloten"
   op één plek geregeld. Een computer zonder zones heeft geen kamerslot (de sloten staan dan op HUIS).
 - **Webapp (BKOS Offline) en app (BKOS Online)**, tab HUIS: hetzelfde vak SLOTEN met knop OVERZICHT. Tik op een
-  slotknop = wissel; zonder toegang een pincodevenster (4 cijfers = eigenaar, 6 = code; de code blijft voor die
-  sessie bewaard). Lang drukken of OVERZICHT = dezelfde knoppen met lampjes per slot. Het lampje volgt de login:
+  slotknop = wissel; zonder toegang een pincodevenster (4 cijfers: eigenaar of gebruiker; lokaal log je daarmee
+  in, via internet blijft hij voor die sessie bewaard). Op een breed scherm staat SLOTEN als kolom rechts, met
+  daaronder de zoneknoppen. Lang drukken of OVERZICHT = dezelfde knoppen met lampjes per slot. Het lampje volgt de login:
   eigenaar groen, met een code groen voor de sloten van die code.
 - **ZONES** (7-inch): modus kiezen, zones een naam geven, per boordcomputer aanvinken welke zones hij zonder code
-  opent. **CODES** (7-inch): codes aanmaken met zones; met PROFIEL kies je die code direct als profiel.
-- Webapp (INSTELLINGEN → TOEGANG, eigenaar): deurnamen, zonenamen, zones per computer, codes. In het slot-venster
+  opent, WIE per zone. **GEBRUIKERS** (7-inch): per gebruiker zones, losse sloten, soort, pauze; met PROFIEL kies je
+  die gebruiker direct als profiel.
+- Webapp (INSTELLINGEN → TOEGANG, eigenaar): deurnamen, zonenamen, wie mag per deur/zone, zones per computer,
+  toegang per gebruiker. In het slot-venster
   (hangslot in de kop) kiest de eigenaar de modus.
 - Generieke wegen (IO-tab, paneelknop, Lua, IO-actie) kunnen een slot fysiek niet schakelen: alleen de slotlogica
   bepaalt de uitgang (`io_drijf_hoog()` → `slot_drijf()`). De IO-tab volgt de regels van een boordcomputer.
@@ -161,7 +186,7 @@ Prioriteiten (Brendan, 30-12-2026), in deze volgorde gebouwd:
   kan zich voordoen als slave. Voor de zones is dit een bekende zwakte; versleutelen van ESP-NOW is een aparte taak.
 
 ## Toegang voor anderen via internet
-- Relay-route `/slot?boot=<id>` (gastenpagina): code invoeren, de deuren in de zones van die code bedienen.
+- Relay-route `/slot?boot=<id>` (gastenpagina): pincode van 4 cijfers invoeren, de deuren van die gebruiker bedienen.
   Vraagt een relay-update (`server/relay/worker.js`, test `server/relay/test/slot_test.mjs`).
 - Eigenaar via Online connect (Google, niveau eigenaar) kan alles (ook de modus) zonder relay-update.
 

@@ -339,8 +339,8 @@ void online_verwerk() {
                 if (xQueueSend(_uit_q, &q, 0) != pdTRUE) { free(q); _weg++; }
             }
         } else if (t == 'l') {                         // l<n>|<pin>|<nr>|<actie>  → l<n>|<code>|<json>
-            // Slot via de relay-route /slot (gast met een slotcode, zonder Google-account). De relay remt per
-            // IP; de boordcomputer controleert de code zelf (gehasht) en remt daarnaast over alles samen.
+            // Slot via de relay-route /slot (gebruiker met zijn pincode van 4 cijfers, zonder Google-account). De relay
+            // remt per IP; de boordcomputer controleert de pincode zelf en remt daarnaast over alles samen.
             int nr = atoi(p + 1);
             char pin[8] = ""; int slotnr = 0; char actie = 'q';
             const char* a = strchr(p, '|');

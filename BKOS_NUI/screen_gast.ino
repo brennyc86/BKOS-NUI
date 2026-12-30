@@ -4,6 +4,8 @@
 #include "app_state.h"
 #include "nav_bar.h"
 #include "wifi.h"            // ntp_synced()
+#include "slot.h"            // SLOT_CODES: knop SLOTEN per gebruiker
+#include "screen_slot.h"     // screen_slot_gebruiker()
 #include <time.h>
 #include <ctype.h>           // isdigit() — code-invoer valideren
 
@@ -165,6 +167,16 @@ void screen_gast_teken() {
             tft.setTextSize(1); tft.setTextColor(C_BG);
             tft.setCursor(dbx + (GA_DEL_W - 6 * 6) / 2, ry + 5 + ((GA_ROW_H - 14) - 8) / 2);
             tft.print("WISSEN");
+#if SLOT_CODES
+            {   // slottoegang van deze gebruiker (zones/deuren) — groen als hij er een heeft
+                bool heeft = gast_pin[i].sl_zones || gast_pin[i].sl_deuren;
+                int sbx = dbx - 8 - GA_DEL_W;
+                tft.fillRoundRect(sbx, ry + 5, GA_DEL_W, GA_ROW_H - 14, 5, heeft ? C_GREEN : C_SURFACE2);
+                tft.setTextColor(heeft ? C_BG : C_TEXT);
+                tft.setCursor(sbx + (GA_DEL_W - 6 * 6) / 2, ry + 5 + ((GA_ROW_H - 14) - 8) / 2);
+                tft.print("SLOTEN");
+            }
+#endif
         }
     }
 
@@ -318,6 +330,9 @@ void screen_gast_run(int x, int y, bool aanraking) {
     if (y < y0) return;
     int r = (y - y0) / GA_ROW_H;
     if (r < 0 || r >= gast_pin_cnt) return;
+#if SLOT_CODES
+    if (x >= TFT_W - 16 - 2 * GA_DEL_W - 8 && x < TFT_W - 16 - GA_DEL_W) { screen_slot_gebruiker(r); return; }
+#endif
     if (x >= TFT_W - 16 - GA_DEL_W) {
         bool was_bewerkt = (ga_bewerk_idx == r);
         gast_verwijderen(r);

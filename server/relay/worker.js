@@ -12,12 +12,12 @@
 //                 GET|POST /spraak?zin=<gesproken zin>   (Authorization: Bearer <spraaksleutel>, of &k=<sleutel>)
 //                 of POST JSON {"zin": "..."} / platte tekst; c= (fase 1) werkt ook. → text/plain om uit te spreken.
 //                 De relay begrijpt de zin niet zelf: de boordcomputer ontleedt hem en beslist (smarthome_zin.h).
-// Slot (gast met een slotcode van 6 cijfers, zonder Google-account; firmware 0.2.261229.2+):
+// Slot (gebruiker met zijn pincode van 4 cijfers, zonder Google-account; firmware 0.2.261230.10+):
 //                 GET  /slot?boot=<id>                     → gastenpagina (HTML)
 //                 POST /slot {boot, pin, nr, actie}        nr = deur (0 = alle in de zones van de code); actie 'o' open,
 //                                                          'd' dicht, 'q' opvragen → JSON van de boot
-//                 De code gaat alleen in de POST-body (nooit in de URL/logs). De boordcomputer controleert hem
-//                 (gehasht) en remt zelf; de relay remt daarnaast per IP en per boot.
+//                 De pincode gaat alleen in de POST-body (nooit in de URL/logs). De boordcomputer controleert hem
+//                 en remt zelf; de relay remt daarnaast per IP en per boot.
 //
 // Tekstframes boordcomputer ↔ relay (plat, zodat de S3 geen JSON-in-JSON hoeft te maken):
 //   relay → boot:  o<c>|<niveau>|<naam>   nieuwe app-klant c        d<c>  klant weg
@@ -49,23 +49,23 @@ button{font-size:17px;padding:12px;border:0;border-radius:10px;background:#1d3b5
 .rij{display:flex;align-items:center;gap:10px;background:#10263c;border-radius:12px;padding:12px;margin:10px 0}
 .rij b{flex:1}.dicht{color:#3cdc78}.open{color:#ffb400}.w{color:#ff4a5a}#m{min-height:22px;margin:10px 0}
 .g{display:flex;gap:8px;margin-top:10px}.g button{flex:1}</style></head><body><main>
-<h1>&#128274; Slot</h1><div id="in"><p>Vul je slotcode in (6 cijfers).</p>
-<input id="pin" inputmode="numeric" maxlength="6" autocomplete="off"><div class="g"><button onclick="vraag('q',0)">OK</button></div></div>
+<h1>&#128274; Slot</h1><div id="in"><p>Vul je pincode in (4 cijfers).</p>
+<input id="pin" inputmode="numeric" maxlength="4" autocomplete="off"><div class="g"><button onclick="vraag('q',0)">OK</button></div></div>
 <div id="m"></div><div id="lijst"></div><div class="g" id="alle" hidden><button onclick="vraag('d',0)">ALLES DICHT</button><button onclick="vraag('o',0)">ALLES OPEN</button></div>
-<p style="font-size:12px;opacity:.6">Na een paar foute codes moet je even wachten.</p></main><script>
+<p style="font-size:12px;opacity:.6">Na een paar foute pincodes moet je even wachten.</p></main><script>
 const boot=new URLSearchParams(location.search).get('boot')||'';const $=i=>document.getElementById(i);
 $('pin').value=sessionStorage.getItem('slotpin')||'';
 async function vraag(a,nr){const pin=$('pin').value.trim();$('m').textContent='Bezig...';
  try{const r=await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({boot,pin,nr,actie:a})});
  const j=await r.json();toon(j);}catch(e){$('m').textContent='Geen verbinding.';}}
 function toon(j){if(j.t==='slot_code_fout'){sessionStorage.removeItem('slotpin');$('lijst').innerHTML='';$('alle').hidden=true;$('in').hidden=false;
- $('m').textContent=j.sec?('Even wachten: nog '+Math.ceil(j.sec/60)+' min.'):'Code klopt niet.';return;}
+ $('m').textContent=j.sec?('Even wachten: nog '+Math.ceil(j.sec/60)+' min.'):'Pincode klopt niet.';return;}
  if(j.t==='slot_fout'){$('m').textContent=j.m;return;}
  sessionStorage.setItem('slotpin',$('pin').value.trim());$('in').hidden=true;$('m').textContent=(j.wie?j.wie+': ':'')+(j.oms||'');
  let h='';for(const s of j.s){const k=s.w?'w':(s.d?'dicht':'open');
   h+='<div class="rij"><b>'+esc(s.naam)+(s.zn?'<br><small style="opacity:.6">'+esc(s.zn)+'</small>':'')+'</b><span class="'+k+'">'+(s.w?'LET OP':(s.d?'DICHT':'OPEN'))+'</span>';
   if(s.d&&s.om)h+='<button onclick="vraag(\\'o\\','+s.nr+')">OPEN</button>';if(!s.d&&s.dm)h+='<button onclick="vraag(\\'d\\','+s.nr+')">DICHT</button>';h+='</div>';}
- $('lijst').innerHTML=h||'<p>Geen sloten voor deze code.</p>';$('alle').hidden=j.s.length<2;}
+ $('lijst').innerHTML=h||'<p>Geen sloten voor deze pincode.</p>';$('alle').hidden=j.s.length<2;}
 function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 if(!boot)$('m').textContent='Deze link is niet compleet (boot ontbreekt).';else if($('pin').value)vraag('q',0);
 </script></body></html>`;
@@ -288,14 +288,14 @@ export default {
       const h = new Headers(); h.set('x-rol', 'spraak'); h.set('x-boot', rij.boot); h.set('x-opdracht', encodeURIComponent(c));   // headers alleen ASCII
       return stub.fetch(new Request(req.url, { headers: h }));
     }
-    if (pad === '/slot') {   // gast met een slotcode (geen Google-account nodig)
+    if (pad === '/slot') {   // gebruiker met zijn pincode (geen Google-account nodig)
       if (req.method !== 'POST') return new Response(SLOT_PAGINA, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...CORS } });
       let b = {};
       try { b = await req.json(); } catch { return json({ t: 'slot_fout', m: 'Ongeldig verzoek.' }, 400); }
       const id = String(b.boot || '').toLowerCase(), pin = String(b.pin || ''), nr = Math.max(0, Math.min(32, parseInt(b.nr, 10) || 0));   // deur-id (0.2.261230.2: tot 24 deuren)
       const actie = ['o', 'd'].includes(b.actie) ? b.actie : 'q';
       if (!/^[0-9a-f]{32}$/.test(id)) return json({ t: 'slot_fout', m: 'Onbekende boot.' }, 400);
-      if (!/^[0-9]{6}$/.test(pin)) return json({ t: 'slot_code_fout', sec: 0 }, 403);
+      if (!/^[0-9]{4}$/.test(pin)) return json({ t: 'slot_code_fout', sec: 0 }, 403);
       const rij = await env.DB.prepare('SELECT id FROM boten WHERE id = ?').bind(id).first();
       if (!rij) return json({ t: 'slot_fout', m: 'Onbekende boot.' }, 404);
       const stub = env.BOOT.get(env.BOOT.idFromName(id));

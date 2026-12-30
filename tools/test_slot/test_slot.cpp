@@ -7,6 +7,7 @@
 #include "bkos_net.h"
 #include "pin_bewaking.h"
 #include "slot.h"
+#include "gast.h"
 #include <stdarg.h>
 #include <vector>
 #include <initializer_list>
@@ -36,6 +37,19 @@ PinBewStatus pin_bewaking_status(const uint8_t*, uint32_t*) { return PINSTAT_OK;
 void pin_bewaking_registreer(const uint8_t*, bool) {}
 int pin_niveau_bewaakt(const uint8_t*, const char* p, PinBewStatus* st, uint32_t* s) { if (st) *st = PINSTAT_OK; if (s) *s = 0; return !strcmp(p, "1234") ? 4 : 0; }
 void pin_bewaking_id_ble(uint8_t id[6]) { memset(id, 9, 6); }
+// Gebruikers (gast.h): de 4-cijferige pincodes van BKOS Offline, met hun slottoegang
+static GastPin gbuf[GAST_MAX]; GastPin* gast_pin = gbuf; int gast_pin_cnt = 0; int g_opgeslagen = 0;
+bool gast_opslaan() { g_opgeslagen++; return true; }
+int pin_niveau(const char* c) { if (!c) return 0; if (!strcmp(c, "1234")) return 4; for (int i = 0; i < gast_pin_cnt; i++) if (!strcmp(gast_pin[i].code, c)) return 1; return 0; }
+int gast_zoek(const char* c) { for (int i = 0; i < gast_pin_cnt; i++) if (c && !strcmp(gast_pin[i].code, c)) return i; return -1; }
+bool gast_geldig(int i) { return i >= 0 && i < gast_pin_cnt; }
+static int gebr(const char* naam, const char* code, uint32_t zones, uint32_t deuren = 0, uint8_t soort = SLOT_T_ALTIJD, uint16_t aantal = 0) {
+    GastPin& g = gast_pin[gast_pin_cnt]; memset(&g, 0, sizeof g);
+    snprintf(g.code, sizeof g.code, "%s", code); snprintf(g.naam, sizeof g.naam, "%s", naam); g.niveau = 1;
+    g.sl_zones = zones; g.sl_deuren = deuren; g.sl_soort = soort; g.sl_aantal = aantal; g.sl_aan = 1;
+    return gast_pin_cnt++;
+}
+static bool gebr_weg(int i) { for (int j = i; j < gast_pin_cnt - 1; j++) gast_pin[j] = gast_pin[j + 1]; gast_pin_cnt--; slot_gebr_verwijderd(i); return true; }
 
 static int goed = 0, fout = 0;
 #define CHECK(c) do { if (c) goed++; else { fout++; printf("FOUT r%d: %s\n", __LINE__, #c); } } while (0)
@@ -112,11 +126,11 @@ static int zones_test() {
     // Slotknop (.9) op de slave: de code gaat met de zones van de knop naar de master
     { int o = 0, rd = 0; uint32_t wt = 0; naar_master.clear();
       CHECK(slot_knop_direct(1ul << 1, 0) && !slot_knop_direct((1ul << 1) | (1ul << 3), 0) && !slot_knop_direct(SLOT_ZONES_ALLE, 4));
-      CHECK(slot_knop_zet((1ul << 2) | (1ul << 3), 0, false, "583920", "knop", &o, &rd, &wt) == SLOT_U_BEZIG);
+      CHECK(slot_knop_zet((1ul << 2) | (1ul << 3), 0, false, "5839", "knop", &o, &rd, &wt) == SLOT_U_BEZIG);
       CHECK(naar_master.size() == 1 && naar_master[0].size() == 33 && (naar_master[0][4] & 4) && naar_master[0][3] == 0 &&
             naar_master[0][29] == ((1 << 2) | (1 << 3)) && naar_master[0][30] == 0); }
     // Code op het kleine scherm: gaat naar de master
-    CHECK(zet(3, false, "583920") == SLOT_U_BEZIG && !strcmp((char*)&naar_master.back()[22], "583920"));
+    CHECK(zet(3, false, "5839") == SLOT_U_BEZIG && !strcmp((char*)&naar_master.back()[22], "5839"));
     CHECK(zet(3, false, "1234") == SLOT_U_OK && (naar_master.back()[4] & 2));   // pincode eigenaar, hier gecontroleerd
     // Modus wisselen vanaf dit scherm: pincode eigenaar, dan vraagt hij het de master
     CHECK(slot_modus_scherm(SLOT_M_ALLES, "9999", "") == SLOT_U_CODE_FOUT);
@@ -138,7 +152,7 @@ static int zones_test() {
     CHECK(kamer == 2 && kist == 3);
     CHECK(zet(kamer, false) == SLOT_U_OK && slot_drijf(0) == 0);       // kamer: altijd naar buiten
     CHECK(zet(kist, false) == SLOT_U_PIN && slot_drijf(1) == 1);
-    CHECK(zet(kist, false, "583920") == (klein ? SLOT_U_NIET : SLOT_U_CODE_FOUT));   // codes kent alleen de master
+    CHECK(zet(kist, false, "5839") == SLOT_U_CODE_FOUT);   // gebruikers kent alleen de master
     CHECK(zet(kist, false, "1234") == SLOT_U_OK && slot_drijf(1) == 0);   // pincode eigenaar wel
     zet(0, true); overg = 0;
     CHECK(slot_alle_wissel("hangslot", &overg) == SLOT_U_OK && overg == 1 && slot_drijf(0) == 0 && slot_drijf(1) == 1);
@@ -207,40 +221,39 @@ int main(int argc, char** argv) {
         CHECK(zet(s1, false, "1234") == SLOT_U_OK && !slot_is_dicht(s1));   // pincode eigenaar
         CHECK(zet(s1, true) == SLOT_U_OK && slot_is_dicht(s1));            // dicht altijd
         // code voor zone 2
-        SlotRegel r = {SLOT_T_ALTIJD, 1, 1ul << 2, 0, 0, 0}; char pin[8];
-        CHECK(slot_toegang_zet(-1, "Jan", "583920", &r, pin, sizeof pin) == 0);
-        CHECK(zet(k1, false, "583920") == SLOT_U_OK && !slot_is_dicht(k1));
-        CHECK(zet(s1, false, "583920") == SLOT_U_REDEN && reden == SLOT_R_GEEN_SLOT);
-        CHECK(zet(s1, false, "111222") == SLOT_U_CODE_FOUT);
+        gast_pin_cnt = 0;
+        CHECK(gebr("Jan", "5839", 1ul << 2) == 0);   // gebruiker Jan: zone 2
+        CHECK(zet(k1, false, "5839") == SLOT_U_OK && !slot_is_dicht(k1));
+        CHECK(zet(s1, false, "5839") == SLOT_U_REDEN && reden == SLOT_R_GEEN_SLOT);
+        CHECK(zet(s1, false, "1112") == SLOT_U_CODE_FOUT);
         // alles open met code: zone 2-deuren erbij, zone 1 overgeslagen
         CHECK(zet(0, true) == SLOT_U_OK);
-        CHECK(zet(0, false, "583920") == SLOT_U_OK && overg == 2);
+        CHECK(zet(0, false, "5839") == SLOT_U_OK && overg == 2);
         CHECK(!slot_is_dicht(v) && !slot_is_dicht(k1) && !slot_is_dicht(k2) && slot_is_dicht(s1) && slot_is_dicht(r1));
         // Slotknop (.9): knop voor zone 1+2 met de code van Jan (zone 2) opent alleen zone 2; zone 0 blijft buiten de knop
         { int o = 0, rd = 0; uint32_t wt = 0;
           CHECK(zet(0, true) == SLOT_U_OK);
           CHECK(!slot_knop_direct((1ul << 1) | (1ul << 2), 0) && !slot_knop_direct(SLOT_ZONES_ALLE, k1) && slot_knop_direct(SLOT_ZONES_ALLE, v));
           CHECK(slot_knop_zet((1ul << 1) | (1ul << 2), 0, false, "", "knop", &o, &rd, &wt) == SLOT_U_PIN && o == 4);
-          CHECK(slot_knop_zet((1ul << 1) | (1ul << 2), 0, false, "583920", "knop", &o, &rd, &wt) == SLOT_U_OK && o == 2);
+          CHECK(slot_knop_zet((1ul << 1) | (1ul << 2), 0, false, "5839", "knop", &o, &rd, &wt) == SLOT_U_OK && o == 2);
           CHECK(!slot_is_dicht(k1) && !slot_is_dicht(k2) && slot_is_dicht(s1) && slot_is_dicht(r1) && slot_is_dicht(v));
-          CHECK(slot_knop_zet(SLOT_ZONES_ALLE, s1, false, "583920", "knop", &o, &rd, &wt) == SLOT_U_REDEN && slot_is_dicht(s1));
+          CHECK(slot_knop_zet(SLOT_ZONES_ALLE, s1, false, "5839", "knop", &o, &rd, &wt) == SLOT_U_REDEN && slot_is_dicht(s1));
           CHECK(slot_knop_zet((1ul << 1) | (1ul << 2), 0, false, "1234", "knop", &o, &rd, &wt) == SLOT_U_OK && o == 0);   // eigenaar: alles van de knop
           CHECK(!slot_is_dicht(s1) && !slot_is_dicht(r1) && slot_is_dicht(v));
           CHECK(slot_knop_zet((1ul << 1), 0, true, "", "knop", &o, &rd, &wt) == SLOT_U_OK && slot_is_dicht(s1) && slot_is_dicht(r1) && !slot_is_dicht(k1));
-          CHECK(slot_knop_zet(SLOT_ZONES_ALLE, 0, false, "999999", "knop", &o, &rd, &wt) == SLOT_U_CODE_FOUT);
-          zet(0, true); zet(0, false, "583920"); }
+          CHECK(slot_knop_zet(SLOT_ZONES_ALLE, 0, false, "9999", "knop", &o, &rd, &wt) == SLOT_U_CODE_FOUT);
+          zet(0, true); zet(0, false, "5839"); }
         // zones per computer
         CHECK(slot_comp_zones_zet(0, 1ul << 1));
         CHECK(zet(s1, false) == SLOT_U_OK && !slot_is_dicht(s1));
         CHECK(zet(r1, false) == SLOT_U_OK && !slot_is_dicht(r1));   // ook de deur in zone 1 op computer 1
         CHECK(slot_comp_zones_zet(0, 0) && zet(0, true) == SLOT_U_OK);
         // profiel met een code "aantal 1" voor zone 2
-        SlotRegel a = {SLOT_T_AANTAL, 1, 1ul << 2, 0, 0, 1};
-        CHECK(slot_toegang_zet(-1, "Piet", "640213", &a, pin, sizeof pin) == 0);
-        CHECK(slot_modus_scherm(SLOT_M_PROFIEL, "", "640213") == SLOT_U_OK && slot_modus == SLOT_M_PROFIEL && slot_profiel == 1);
+        CHECK(gebr("Piet", "6402", 1ul << 2, 0, SLOT_T_AANTAL, 1) == 1);
+        CHECK(slot_modus_scherm(SLOT_M_PROFIEL, "", "6402") == SLOT_U_OK && slot_modus == SLOT_M_PROFIEL && slot_profiel == 1);
         CHECK(slot_profiel_zones() == (1ul << 2));
         CHECK(zet(k1, false) == SLOT_U_OK && !slot_is_dicht(k1));   // via profiel, telt mee
-        CHECK(slot_toegang[1].r.aantal == 0 && slot_profiel_zones() == 0);
+        CHECK(gast_pin[1].sl_aantal == 0 && slot_profiel_zones() == 0);
         CHECK(zet(k1, true) == SLOT_U_OK && zet(k1, false) == SLOT_U_PIN);   // op: weer code nodig
         CHECK(zet(s1, false) == SLOT_U_PIN);                                 // buiten profiel
         // profiel eigenaar = alles
@@ -251,7 +264,7 @@ int main(int argc, char** argv) {
         CHECK(zet(0, true) == SLOT_U_OK && zet(0, false) == SLOT_U_OK && overg == 0 && slot_staat_alle() == 1);
         // profiel-code wissen → terug naar STANDAARD
         CHECK(slot_modus_zet(SLOT_M_PROFIEL, 1, "test") == 0);
-        CHECK(slot_toegang_wis(1) && slot_modus == SLOT_M_STANDAARD && slot_profiel == SLOT_PROF_GEEN);
+        CHECK(gebr_weg(1) && slot_modus == SLOT_M_STANDAARD && slot_profiel == SLOT_PROF_GEEN);
         CHECK(slot_modus_zet(SLOT_M_PROFIEL, 5, "test") != 0);   // bestaat niet
         // wens van slave 1 zonder code in STANDAARD voor zone 1: geweigerd, met antwoord
         zet(0, true); naar_alle.clear();
@@ -259,7 +272,7 @@ int main(int argc, char** argv) {
         slot_deel_ontvang(0, w, sizeof w);
         CHECK(slot_is_dicht(r1));
         CHECK(!naar_alle.empty() && naar_alle.back()[0] == 0x13 && naar_alle.back()[3] == 7 && naar_alle.back()[4] == SLOT_U_PIN);
-        strcpy((char*)&w[22], "583920"); w[5] = 8;               // Jan mag zone 1 niet
+        strcpy((char*)&w[22], "5839"); w[5] = 8;               // Jan mag zone 1 niet
         slot_deel_ontvang(0, w, sizeof w);
         CHECK(slot_is_dicht(r1) && naar_alle.back()[4] == SLOT_U_REDEN);
         slot_comp_zones_zet(1, 1ul << 1); w[22] = 0; w[5] = 9;   // computer 1 krijgt zone 1
@@ -267,7 +280,7 @@ int main(int argc, char** argv) {
         CHECK(!slot_is_dicht(r1) && naar_alle.back()[4] == SLOT_U_OK);
         // wens met zones (.9): deur 0 + bit2 = alleen de deuren in die zones
         { zet(0, true); uint8_t z[33] = {0}; z[0] = 0x12; z[1] = 1; z[4] = 4; z[5] = 10; strcpy((char*)&z[6], "Vooronder");
-          strcpy((char*)&z[22], "583920"); z[29] = (1 << 2);
+          strcpy((char*)&z[22], "5839"); z[29] = (1 << 2);
           slot_deel_ontvang(0, z, sizeof z);
           CHECK(!slot_is_dicht(k1) && !slot_is_dicht(k2) && slot_is_dicht(v) && naar_alle.back()[4] == SLOT_U_OK);
           zet(0, true); z[5] = 11; z[29] = (1 << 1); z[22] = 0;   // zone 1 is van computer 1: zonder code
@@ -285,22 +298,41 @@ int main(int argc, char** argv) {
         slot_laden(); tik();
         CHECK(slot_is_dicht(k2) && !slot_is_dicht(r1) && slot_drijf(3) == 1);
         slot_label(v, l, sizeof l); CHECK(!strcmp(l, "Kajuitdeur"));
-        CHECK(slot_comp_zones[1] == (1ul << 1) && slot_toegang_cnt == 1);
+        CHECK(slot_comp_zones[1] == (1ul << 1) && gast_pin_cnt == 1);
         // JSON gast: alleen zone 2
-        int ji = -1; uint8_t id6[6] = {1}; ji = slot_pin_controle(id6, "583920", &wacht); CHECK(ji == 0);
+        int ji = -1; uint8_t id6[6] = {1}; ji = slot_pin_controle(id6, "5839", &wacht); CHECK(ji == 0);
         String js; slot_json(js, ji); CHECK(js.indexOf("\"z\":2") >= 0 && js.indexOf("\"z\":1") < 0 && js.indexOf("\"z\":0") < 0);
         CHECK(slot_toegang_actie(ji, s1, false, "webapp") == SLOT_R_GEEN_SLOT);
         CHECK(slot_toegang_actie(ji, k2, false, "webapp") == SLOT_R_OK && !slot_is_dicht(k2));
-        String jt; slot_toegang_json(jt); CHECK(jt.indexOf("\"comps\":[") >= 0 && jt.indexOf("Slaapkamer") >= 0);
+        String jt; slot_toegang_json(jt); CHECK(jt.indexOf("\"comps\":[") >= 0 && jt.indexOf("Slaapkamer") >= 0 && jt.indexOf("\"naam\":\"Jan\"") >= 0);
+        // Eigenaar via slot_pin_controle (webapp/online), foute pincode, 6 cijfers bestaan niet meer
+        CHECK(slot_pin_controle(id6, "1234", &wacht) == SLOT_PIN_EIG);
+        CHECK(slot_pin_controle(id6, "0000", &wacht) == -1 && slot_pin_controle(id6, "583920", &wacht) == -1);
+        // Losse deur (0.2.261230.10): Kees mag alleen deur s1 (zone 1), niet r1 (ook zone 1) en niet zone 2
+        { int kees = gebr("Kees", "4711", 0, 1ul << (s1 - 1));
+          zet(0, true);
+          CHECK(zet(s1, false, "4711") == SLOT_U_OK && !slot_is_dicht(s1));
+          CHECK(zet(r1, false, "4711") == SLOT_U_REDEN && slot_is_dicht(r1));
+          CHECK(slot_gebr_heeft(kees, s1) && !slot_gebr_heeft(kees, r1) && !slot_gebr_heeft(kees, k1));
+          String jk; slot_json(jk, kees); char n1[12], n2[12]; snprintf(n1, 12, "\"nr\":%d,", s1); snprintf(n2, 12, "\"nr\":%d,", r1);
+          CHECK(jk.indexOf(n1) >= 0 && jk.indexOf(n2) < 0);
+          CHECK(slot_gebr_bit(kees, true, 1, true) && slot_gebr_heeft(kees, r1));   // zone 1 aanvinken: nu ook r1
+          CHECK(slot_gebr_bit(kees, false, s1, false) && slot_gebr_bit(kees, true, 1, false) && !slot_gebr_heeft(kees, s1));
+          CHECK(slot_gebr_zet(kees, SLOT_T_DICHT, 1, 1ul << 1, 0, 0, 0, 0) && zet(0, true) == SLOT_U_OK);
+          CHECK(zet(s1, false, "4711") == SLOT_U_REDEN && reden == SLOT_R_ALLEEN_DICHT);
+          CHECK(!slot_gebr_zet(kees, SLOT_T_PERIODE, 1, 2, 0, 100, 50, 0));   // tot vóór van
+          gebr_weg(kees); }
         // nieuwe deur neemt de fysieke stand over: computer 1 meldt een 2e deur die dicht staat
         EXT = 3; kan(12, "**SLOT_2", false); io_output[12] = IO_AAN; tik();
         int r2 = deur(1, 2); CHECK(r2 && slot_is_dicht(r2));
         // migratie van het oude formaat
         fs_data.clear();
         fs_data["/bkos_sloten.csv"] = "1:1:Voordeur\n2:0:Kist\n";
-        char h[65]; uint8_t z[8] = {1,2,3,4,5,6,7,8}, hh[32]; slot_pin_hash(z, "583920", hh);
+        char h[65]; uint8_t z[8] = {1,2,3,4,5,6,7,8}, hh[32]; slot_pin_hash(z, "5839", hh);
         for (int i = 0; i < 32; i++) sprintf(h + 2 * i, "%02x", hh[i]);
-        fs_data["/bkos_slot_toegang.csv"] = std::string("0:1:1:0:0:0:0:0102030405060708:") + h + ":Oud\n";
+        fs_data["/bkos_slot_toegang.csv"] = std::string("0:1:1:0:0:0:0:0102030405060708:") + h + ":Oud\n" +
+                                            "0:1:4:0:0:0:0:0102030405060708:" + h + ":Weg\n";
+        int oud_g = gebr("oud", "7777", 0);   // gebruiker met dezelfde naam (hoofdletters tellen niet)
         memset(io_output, 0, sizeof io_output); EXT = 2;
         slot_laden();
         CHECK(slot_drijf(0) == 1 && slot_drijf(1) == 1 && slot_drijf(2) == 0);   // oud slot 1 dicht → zone 0 en 1 dicht, meteen
@@ -309,7 +341,8 @@ int main(int argc, char** argv) {
         CHECK(slot_is_dicht(deur(1, 0)));   // deur op andere computer in zone 1: ook dicht
         slot_zone_label(0, l, sizeof l); CHECK(!strcmp(l, "Voordeur"));
         slot_zone_label(2, l, sizeof l); CHECK(!strcmp(l, "Kist"));
-        CHECK(slot_toegang_cnt == 1 && slot_toegang[0].r.zones == 3 && fs_data.count("/bkos_slot_codes.csv") && !fs_data.count("/bkos_slot_toegang.csv"));
+        CHECK(gast_pin[oud_g].sl_zones == 3 && gast_pin_cnt == 2 && !fs_data.count("/bkos_slot_codes.csv") && !fs_data.count("/bkos_slot_toegang.csv"));
+        CHECK(slot_pin_controle(id6, "7777", &wacht) == oud_g);   // de oude code "Oud" werkt nu met de pincode van gebruiker oud
         CHECK(fs_data["/bkos_sloten.csv"].rfind("v2", 0) == 0);
     } else {
         // Slave (computer 1): eigen kanalen 0..9, kanalen van de master (computer 0) op 10..11
@@ -331,7 +364,7 @@ int main(int argc, char** argv) {
         CHECK(zet(0, false) == SLOT_U_OK && overg == 1 && naar_master.size() == 1);
         CHECK(naar_master[0][0] == 0x12 && naar_master[0][3] == 0 && naar_master[0][4] == 0);
         CHECK(zet(3, false, "1234") == SLOT_U_OK && (naar_master.back()[4] & 2));   // eigenaar (eigen pincode)
-        CHECK(zet(3, false, "583920") == SLOT_U_BEZIG && !strcmp((char*)&naar_master.back()[22], "583920"));
+        CHECK(zet(3, false, "5839") == SLOT_U_BEZIG && !strcmp((char*)&naar_master.back()[22], "5839"));
         uint8_t a[9] = {0x13, 1, 0, naar_master.back()[5], SLOT_U_CODE_FOUT, 0, 0, 0, 0};
         int u; CHECK(!slot_antwoord(&u, nullptr, nullptr, nullptr));
         slot_deel_ontvang(0, a, 9); CHECK(slot_antwoord(&u, nullptr, nullptr, nullptr) && u == SLOT_U_CODE_FOUT);

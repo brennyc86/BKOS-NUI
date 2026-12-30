@@ -8,6 +8,7 @@
 
 void screen_slot_teken();
 void screen_slot_run(int x, int y, bool aanraking);
+void screen_slot_gebruiker(int g);  // beheer, tab GEBRUIKERS met gebruiker g geopend (vanuit CONFIG > GASTEN)
 void screen_slot_open(bool beheer);   // beheer = via CONFIG (pincode al gegeven): namen + toegang meteen bewerkbaar
 
 // Slotknop (0.2.261230.9): tik = wissel (iets open → alles dicht; alles dicht → openen), zonder toegang meteen

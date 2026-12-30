@@ -3,7 +3,8 @@
 #include "screen_config.h"  // pin_lezen_pub() — eigenaars-pincode, voor botsing/vergelijking
 #include "wifi.h"           // ntp_synced() — zie niveau-toelichting in gast.h
 #include <time.h>
-#include <ctype.h>          // isdigit() — gast_code_beschikbaar()
+#include <ctype.h>
+#include "slot.h"           // slot_gebr_verwijderd()          // isdigit() — gast_code_beschikbaar()
 
 #define GAST_BESTAND "/bkos_gast.csv"
 
@@ -42,10 +43,23 @@ void gast_laden() {
         strncpy(g.naam, l.substring(c1 + 1, c2).c_str(), GAST_NAAM_LEN - 1);
         g.naam[GAST_NAAM_LEN - 1] = '\0';
         g.verloopt = (uint32_t)l.substring(c2 + 1, c3 < 0 ? l.length() : c3).toInt();
-        g.niveau = (c3 < 0) ? NIVEAU_GAST : (uint8_t)constrain(l.substring(c3 + 1).toInt(), NIVEAU_GAST, NIVEAU_DELER);
+        int c4 = c3 < 0 ? -1 : l.indexOf(',', c3 + 1);
+        g.niveau = (c3 < 0) ? NIVEAU_GAST : (uint8_t)constrain(l.substring(c3 + 1, c4 < 0 ? l.length() : c4).toInt(), NIVEAU_GAST, NIVEAU_DELER);
+        // Sloten (0.2.261230.10): ,zones,deuren,soort,aan,van,tot,aantal,laatst — ontbreekt bij oudere bestanden
+        unsigned long v[8] = {0, 0, 0, 1, 0, 0, 0, 0};
+        const char* p = c4 < 0 ? "" : l.c_str() + c4 + 1;
+        for (int k = 0; k < 8 && *p; k++) { char* e; v[k] = strtoul(p, &e, 10); p = (*e == ',') ? e + 1 : e; }
+        g.sl_zones = v[0]; g.sl_deuren = v[1]; g.sl_soort = (uint8_t)(v[2] < 4 ? v[2] : 0); g.sl_aan = v[3] ? 1 : 0;
+        g.sl_van = v[4]; g.sl_tot = v[5]; g.sl_aantal = (uint16_t)v[6]; g.sl_laatst = v[7];
         gast_pin_cnt++;
     }
     f.close();
+}
+
+static void _gast_regel(const GastPin& g, char* r, size_t n) {
+    snprintf(r, n, "%s,%s,%lu,%u,%lu,%lu,%u,%u,%lu,%lu,%u,%lu", g.code, g.naam, (unsigned long)g.verloopt, (unsigned)g.niveau,
+             (unsigned long)g.sl_zones, (unsigned long)g.sl_deuren, (unsigned)g.sl_soort, (unsigned)g.sl_aan,
+             (unsigned long)g.sl_van, (unsigned long)g.sl_tot, (unsigned)g.sl_aantal, (unsigned long)g.sl_laatst);
 }
 
 bool gast_opslaan() {
@@ -53,9 +67,8 @@ bool gast_opslaan() {
     if (!f) return false;
     bool schrijf_ok = true;
     for (int i = 0; i < gast_pin_cnt; i++) {
-        if (f.printf("%s,%s,%lu,%u\n", gast_pin[i].code, gast_pin[i].naam,
-                     (unsigned long)gast_pin[i].verloopt, (unsigned)gast_pin[i].niveau) <= 0)
-            schrijf_ok = false;
+        char r[128]; _gast_regel(gast_pin[i], r, sizeof(r));
+        if (f.printf("%s\n", r) <= 0) schrijf_ok = false;
     }
     f.close();
     if (!schrijf_ok) return false;
@@ -68,9 +81,7 @@ bool gast_opslaan() {
     bool lees_ok = true;
     for (int i = 0; i < gast_pin_cnt; i++) {
         String l = r.readStringUntil('\n'); l.trim();
-        char verwacht[48];
-        snprintf(verwacht, sizeof(verwacht), "%s,%s,%lu,%u", gast_pin[i].code, gast_pin[i].naam,
-                 (unsigned long)gast_pin[i].verloopt, (unsigned)gast_pin[i].niveau);
+        char verwacht[128]; _gast_regel(gast_pin[i], verwacht, sizeof(verwacht));
         if (!l.equals(verwacht)) { lees_ok = false; break; }
     }
     r.close();
@@ -129,6 +140,7 @@ bool gast_toevoegen(uint32_t verloopt, const char* naam, uint8_t niveau, const c
     }
 
     GastPin& g = gast_pin[gast_pin_cnt];
+    memset(&g, 0, sizeof(g)); g.sl_aan = 1;   // geen slottoegang tot de eigenaar die geeft
     strncpy(g.code, code, sizeof(g.code) - 1); g.code[sizeof(g.code) - 1] = '\0';
     _gast_naam_zet(g.naam, naam);
     g.verloopt = verloopt;
@@ -160,7 +172,16 @@ void gast_verwijderen(int idx) {
     for (int i = idx; i < gast_pin_cnt - 1; i++) gast_pin[i] = gast_pin[i + 1];
     gast_pin_cnt--;
     gast_opslaan();
+    slot_gebr_verwijderd(idx);   // profiel van de sloten verwijst naar een index
 }
+
+int gast_zoek(const char* code) {
+    if (!gast_pin || !code || strlen(code) != 4) return -1;
+    for (int i = 0; i < gast_pin_cnt; i++)
+        if (strcmp(gast_pin[i].code, code) == 0) return _gast_verlopen(gast_pin[i]) ? -1 : i;
+    return -1;
+}
+bool gast_geldig(int idx) { return gast_pin && idx >= 0 && idx < gast_pin_cnt && !_gast_verlopen(gast_pin[idx]); }
 
 void gast_resterend_tekst(int idx, char* buf, size_t buflen) {
     if (idx < 0 || idx >= gast_pin_cnt) { buf[0] = '\0'; return; }

@@ -5,7 +5,7 @@
 set -e
 hier=$(cd "$(dirname "$0")" && pwd); repo="$hier/../.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-cp "$hier"/mock/*.h "$hier/test_slot.cpp" "$repo"/BKOS_NUI/slot.cpp "$repo"/BKOS_NUI/slot.h "$repo"/BKOS_NUI/slot_regels.h "$tmp"/
+cp "$hier"/mock/*.h "$hier/test_slot.cpp" "$repo"/BKOS_NUI/slot.cpp "$repo"/BKOS_NUI/slot.h "$repo"/BKOS_NUI/slot_regels.h "$repo"/BKOS_NUI/gast.h "$tmp"/
 opt="-std=c++17 -Wall -Wno-unused-function -Wno-misleading-indentation -I$tmp"
 g++ $opt "$tmp/test_slot.cpp" "$tmp/slot.cpp" -o "$tmp/t"
 g++ $opt -DPLATFORM_WROOM=1 "$tmp/test_slot.cpp" "$tmp/slot.cpp" -o "$tmp/k"

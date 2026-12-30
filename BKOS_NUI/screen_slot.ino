@@ -7,6 +7,7 @@
 #include "nav_bar.h"
 #include "bkos_net.h"        // net_eigen_naam (bron in het logboek), net_modus
 #include "io_deel.h"         // io_deel_comp_label
+#include "gast.h"            // gebruikers (pincodes) met slottoegang
 #include <time.h>
 
 extern int hw_touch_drag_dy;
@@ -38,21 +39,22 @@ static char sl_flits[72] = "";
 static uint32_t sl_som = 0;             // periodiek hertekenen als stand/voeler verandert
 static unsigned long sl_wacht_antw = 0; // slave: wacht op antwoord van de master (0 = niet)
 
-// Toetsenbord: 1 = deurnaam, 2 = naam persoon, 3 = code (formulier), 4 = van, 5 = tot, 6 = aantal,
+// Toetsenbord: 1 = deurnaam, 4 = van, 5 = tot, 6 = aantal,
 // 8 = pincode eigenaar (nr = modus), 9 = profielcode, 10 = zonenaam. Een code om te openen gaat via het
 // pincodescherm (pin_slot_tonen, zie "Slotknop" hieronder).
 static int  sl_kb = 0;
 static int  sl_kb_nr = 0;
 
 #if SL_BEHEER_HIER
-static int      tf_idx = -1;            // -1 = nieuw
-static char     tf_naam[SLOT_PERSOON_LEN] = "";
-static char     tf_code[SLOT_PIN_LEN + 1] = "";
-static uint8_t  tf_soort = SLOT_T_ALTIJD;
-static uint32_t tf_zones = SLOT_ALLE_ZONES;
+// Tab GEBRUIKERS (0.2.261230.10): slottoegang van een gebruiker (pincode van BKOS Offline, gast.h)
+static int      tf_idx = -1;            // gekozen gebruiker (index in gast_pin[]), -1 = geen
+static uint8_t  tf_soort = SLOT_T_ALTIJD, tf_aan = 1;
+static uint32_t tf_zones = 0, tf_deuren = 0;
 static uint32_t tf_van = 0, tf_tot = 0;
 static uint16_t tf_aantal = 1;
-static char     sl_nieuwe_code[48] = "";   // na aanmaken één keer tonen (daarna alleen nog als hash bewaard)
+// "WIE MAG": gebruikers aanvinken bij een zone (1) of deur (2); sl_wie_nr = zone of deur-id
+static int      sl_wie = 0, sl_wie_nr = 0;
+static void     _tf_laad(int g);
 #endif
 #if SL_ZONES_HIER
 static char     sl_eig_pin[8] = "";
@@ -74,7 +76,18 @@ static void _sl_bron(char* b, size_t n) { snprintf(b, n, "scherm %s", net_eigen_
 
 void screen_slot_open(bool beheer) {
     sl_beheer = beheer; sl_tab = 0; sl_scroll = 0; sl_kb = 0;
+#if SL_BEHEER_HIER
+    sl_wie = 0;
+#endif
     actief_scherm = SCREEN_SLOT; scherm_bouwen = true;
+}
+void screen_slot_gebruiker(int g) {
+    screen_slot_open(true);
+#if SL_BEHEER_HIER
+    sl_tab = 2; _tf_laad(g);
+#else
+    (void)g;
+#endif
 }
 
 static void _sl_kb_open(int soort, int nr, const char* huidig, const char* label, bool numeriek, bool geheim) {
@@ -215,7 +228,7 @@ void slot_knop_inhoud(int x, int y, int w, int h, int staat, bool let_op, bool d
 static void _sl_header() {
     tft.fillRect(0, CONTENT_Y, TFT_W, SL_HDR_H, C_SURFACE2);
 #if SL_BEHEER_HIER
-    const char* tabs[SL_TABS] = { "SLOTEN", "ZONES", "CODES" };
+    const char* tabs[SL_TABS] = { "SLOTEN", "ZONES", "GEBRUIKERS" };
 #elif SL_ZONES_HIER
     const char* tabs[SL_TABS] = { "SLOTEN", "ZONES" };
 #else
@@ -294,6 +307,14 @@ static void _sl_overzicht_teken() {
         else if (v == 1){ tft.setTextColor(d ? C_GREEN : C_AMBER); tft.print(d ? "dicht, voeler bevestigt" : "open, voeler meldt dicht"); }
         else            { tft.setTextColor(d ? C_AMBER : C_TEXT_DIM); tft.print(d ? "dicht, voeler nog niet" : "open"); }
         int bx = TFT_W - 16 - SL_PIL_W;
+#if SL_BEHEER_HIER
+        if (_sl_mag_beheren() && !_sl_is_slave()) {   // instellingen: wie mag deze deur (op/van slot: knop op het scherm)
+            int n = 0; for (int g = 0; g < gast_pin_cnt; g++) if (slot_gebr_heeft(g, id)) n++;
+            char t[16]; snprintf(t, sizeof(t), "WIE (%d)", n);
+            ui_knop(bx, ry + 6, SL_PIL_W, SL_RIJ_H - 18, t, C_SURFACE2, C_CYAN);
+            continue;
+        }
+#endif
         if (!d) ui_knop(bx, ry + 6, SL_PIL_W, SL_RIJ_H - 18, "DICHT", C_GREEN, C_BG);
         else if (mag) ui_knop(bx, ry + 6, SL_PIL_W, SL_RIJ_H - 18, "OPEN", C_SURFACE3, C_AMBER);
         else ui_knop(bx, ry + 6, SL_PIL_W, SL_RIJ_H - 18, SL_ZONES_HIER ? "CODE" : "OPEN", C_SURFACE2, C_TEXT_DIM);
@@ -304,7 +325,8 @@ static void _sl_overzicht_teken() {
     if (sl_max_scroll > 0) ui_scrollbar(TFT_W - UI_SB_W, top, NAV_Y - top, sl_scroll, sl_max_scroll);
     if (top + inhoud + 14 < NAV_Y) {
         tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM); tft.setCursor(12, top + inhoud + 4);
-        tft.print(_sl_mag_beheren() ? "Tik op een naam om hem te wijzigen." : "Namen wijzigen: CONFIG > BOOT > SLOTEN (pincode), tik dan op de naam.");
+        tft.print(_sl_mag_beheren() ? (SL_BEHEER_HIER ? "Tik op een naam om hem te wijzigen. WIE = welke gebruikers deze deur mogen openen." : "Tik op een naam om hem te wijzigen.")
+                                    : "Namen wijzigen: CONFIG > BOOT > SLOTEN (pincode), tik dan op de naam.");
     }
 }
 
@@ -313,6 +335,7 @@ static void _sl_overzicht_teken() {
 #define TF_RIJ     40
 #define TF_LIJST   (TF_Y0 + 5 * TF_RIJ + 4)
 #define ZN_LBL_W   190
+#define ZN_WIE_W   96
 
 // Zones die in de lijsten staan: in gebruik of met een naam (zone 0 alleen als er een deur in zit)
 static int _sl_zone_op(int i, bool met0) {
@@ -349,8 +372,9 @@ static void _sl_zones_teken() {
         sl_max_scroll = 0; return;
     }
     int nc = _sl_comp_aantal(), nz = _sl_zone_aantal(true);
-    int cw = nc ? min(150, (TFT_W - 16 - ZN_LBL_W - UI_SB_W) / nc) : 0;
+    int cw = nc ? min(150, (TFT_W - 16 - ZN_LBL_W - UI_SB_W - ZN_WIE_W) / nc) : 0;
     tft.setTextColor(C_TEXT_DIM);
+    tft.setCursor(TFT_W - UI_SB_W - ZN_WIE_W + 4, y + 4); tft.print("gebruikers");
     for (int i = 0; i < nc; i++) {   // kop: computers
         char lbl[40]; io_deel_comp_label(_sl_comp_op(i), lbl, sizeof(lbl));
         int maxc = max(1, (cw - 6) / 6); if ((int)strlen(lbl) > maxc) lbl[maxc] = 0;
@@ -371,6 +395,9 @@ static void _sl_zones_teken() {
             ui_knop(8 + ZN_LBL_W + j * cw, ry, cw - 6, TF_RIJ - 6, z == 0 ? "altijd" : (aan ? "JA" : "-"),
                     aan ? (z == 0 ? C_SURFACE2 : C_GREEN) : C_SURFACE2, aan && z ? C_BG : C_TEXT_DIM);
         }
+        int n = 0; for (int g = 0; g < gast_pin_cnt; g++) if ((gast_pin[g].sl_zones >> z) & 1) n++;
+        char t[12]; snprintf(t, sizeof(t), "WIE (%d)", n);
+        ui_knop(TFT_W - UI_SB_W - ZN_WIE_W, ry, ZN_WIE_W - 6, TF_RIJ - 6, t, C_SURFACE2, C_CYAN);
     }
     sl_max_scroll = max(0, top + nz * TF_RIJ - (int)NAV_Y);
     sl_scroll = constrain(sl_scroll, 0, sl_max_scroll);
@@ -378,9 +405,18 @@ static void _sl_zones_teken() {
 }
 
 static void _tf_reset() {
-    tf_idx = -1; tf_naam[0] = 0; tf_code[0] = 0; tf_soort = SLOT_T_ALTIJD; tf_zones = SLOT_ALLE_ZONES;
+    tf_idx = -1; tf_soort = SLOT_T_ALTIJD; tf_aan = 1; tf_zones = 0; tf_deuren = 0;
     uint32_t nu = (uint32_t)time(nullptr);
     tf_van = ntp_synced() ? nu - nu % 3600 : 0; tf_tot = tf_van ? tf_van + 2 * 86400 : 0; tf_aantal = 1;
+}
+static void _tf_laad(int g) {
+    _tf_reset();
+    if (g < 0 || g >= gast_pin_cnt) return;
+    const GastPin& u = gast_pin[g];
+    tf_idx = g; tf_soort = u.sl_soort; tf_aan = u.sl_aan; tf_zones = u.sl_zones; tf_deuren = u.sl_deuren;
+    if (u.sl_van) tf_van = u.sl_van;
+    if (u.sl_tot) tf_tot = u.sl_tot;
+    tf_aantal = u.sl_aantal ? u.sl_aantal : 1;
 }
 
 static void _tf_veld(int x, int y, int w, const char* lbl, const char* waarde, bool leeg) {
@@ -391,86 +427,155 @@ static void _tf_veld(int x, int y, int w, const char* lbl, const char* waarde, b
     tft.setCursor(x + 8 + (strlen(lbl) + 1) * 6, y + (TF_RIJ - 6 - 16) / 2); tft.print(waarde);
 }
 
+// Knoppen (zones of deuren) in rijen: label links (TF_LBL_W), dan max `per` knoppen per rij
+#define TF_LBL_W 84
+#define TF_KNOP_W 96   // PROFIEL / PAUZE (7 tekens x 12 px past)
+static int _tf_per_rij() { return max(1, (TFT_W - 16 - TF_LBL_W) / 112); }
+static int _tf_deur_rijen() { int n = slot_aantal(); return n ? (n + _tf_per_rij() - 1) / _tf_per_rij() : 0; }
+static int _tf_zone_rijen() { int n = _sl_zone_aantal(true); return n ? (n + _tf_per_rij() - 1) / _tf_per_rij() : 0; }
+static int _tf_lijst_top() {
+    if (tf_idx < 0) return TF_Y0 + 30;
+    return TF_Y0 + (4 + max(1, _tf_zone_rijen()) + max(1, _tf_deur_rijen())) * TF_RIJ + 4;
+}
+static void _tf_knoppen(int y, bool zones) {
+    int n = zones ? _sl_zone_aantal(true) : slot_aantal(), per = _tf_per_rij();
+    int bw = (TFT_W - 16 - TF_LBL_W) / per;
+    tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM); tft.setCursor(10, y + 14); tft.print(zones ? "ZONES:" : "LOS SLOT:");
+    if (!n) { tft.setCursor(8 + TF_LBL_W, y + 14); tft.print("-"); return; }
+    for (int i = 0; i < n; i++) {
+        int bx = 8 + TF_LBL_W + (i % per) * bw, by = y + (i / per) * TF_RIJ;
+        char lbl[SLOT_NAAM_LEN + 8]; bool aan, via = false;
+        if (zones) { int z = _sl_zone_op(i, true); slot_zone_label(z, lbl, sizeof(lbl)); aan = (tf_zones >> z) & 1; }
+        else { int id = slot_id_op(i); slot_label(id, lbl, sizeof(lbl)); aan = (tf_deuren >> (id - 1)) & 1; via = !aan && ((tf_zones >> slot_zone(id)) & 1); }
+        int maxc = max(1, (bw - 14) / 6); if ((int)strlen(lbl) > maxc) lbl[maxc] = 0;
+        uint16_t bg = aan ? C_GREEN : (via ? C_SURFACE3 : C_SURFACE2);
+        ui_rrect_gevuld(bx, by, bw - 6, TF_RIJ - 6, bg);
+        tft.setTextSize(1); tft.setTextColor(aan ? C_BG : (via ? C_GREEN : C_TEXT));
+        tft.setCursor(bx + (bw - 6 - (int)strlen(lbl) * 6) / 2, by + (TF_RIJ - 6 - 8) / 2); tft.print(lbl);
+    }
+}
+
 static void _sl_codes_teken() {
     if (!_sl_mag_beheren() || _sl_is_slave()) {
         int y = CONTENT_Y + SL_HDR_H + 20;
         tft.setTextSize(2); tft.setTextColor(C_TEXT);
-        tft.setCursor(16, y); tft.print(_sl_is_slave() ? "Codes beheer je op de hoofdcomputer." : "Codes beheren vraagt de pincode.");
+        tft.setCursor(16, y); tft.print(_sl_is_slave() ? "Gebruikers beheer je op de hoofdcomputer." : "Gebruikers beheren vraagt de pincode.");
         tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
         tft.setCursor(16, y + 30); tft.print("Open dit scherm via CONFIG > BOOT > SLOTEN (na de pincode),");
-        tft.setCursor(16, y + 44); tft.print("of beheer de codes in de webapp (INSTELL. > TOEGANG) of in BKOS Online connect.");
+        tft.setCursor(16, y + 44); tft.print("of in de webapp / BKOS Online: INSTELL. > TOEGANG.");
         if (!_sl_is_slave()) ui_knop(16, y + 70, 220, 44, "NAAR CONFIG", C_SURFACE2, C_CYAN);
         return;
     }
     int y = TF_Y0, hw = (TFT_W - 24) / 2;
-    _tf_veld(8, y, hw, "Naam:", tf_naam[0] ? tf_naam : "(tik)", !tf_naam[0]);
-    _tf_veld(16 + hw, y, hw, "Code:", tf_code[0] ? tf_code : (tf_idx < 0 ? "(automatisch)" : "(ongewijzigd)"), !tf_code[0]);
-    y += TF_RIJ;
-    int pw = (TFT_W - 16 - 3 * 6) / 4;
-    for (int i = 0; i < SLOT_T_SOORTEN; i++) {
-        bool sel = (tf_soort == i);
-        ui_knop(8 + i * (pw + 6), y, pw, TF_RIJ - 6, slot_soort_naam(i), sel ? C_CYAN : C_SURFACE2, sel ? C_BG : C_TEXT);
-    }
-    y += TF_RIJ;
-    if (tf_soort == SLOT_T_PERIODE) {
-        char a[16], b[16]; slot_tijd_tekst(tf_van, a, sizeof(a)); slot_tijd_tekst(tf_tot, b, sizeof(b));
-        _tf_veld(8, y, hw, "Van:", ntp_synced() ? a : "klok onbekend", !tf_van);
-        _tf_veld(16 + hw, y, hw, "Tot:", ntp_synced() ? b : "klok onbekend", !tf_tot);
-    } else if (tf_soort == SLOT_T_AANTAL) {
-        char t[24]; snprintf(t, sizeof(t), "%u keer openen", tf_aantal);
-        _tf_veld(8, y, TFT_W - 16 - 2 * 70, "Aantal:", t, false);
-        ui_knop(TFT_W - 8 - 2 * 64 - 6, y, 64, TF_RIJ - 6, "-", C_SURFACE2, C_TEXT);
-        ui_knop(TFT_W - 8 - 64, y, 64, TF_RIJ - 6, "+", C_SURFACE2, C_TEXT);
+    if (tf_idx < 0 || tf_idx >= gast_pin_cnt) {
+        tf_idx = -1;
+        tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+        tft.setCursor(10, y + 2); tft.print("Tik op een gebruiker: kies zijn zones en/of losse sloten. De pincode van de eigenaar opent alles.");
+        tft.setCursor(10, y + 14); tft.print("Gebruikers (4-cijferige pincodes van BKOS Offline) maak je in CONFIG > BOOT > GASTEN of in de webapp.");
     } else {
-        tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM); tft.setCursor(12, y + 14);
-        tft.print(tf_soort == SLOT_T_DICHT ? "Mag alleen afsluiten, nooit openen." : "Mag altijd openen en afsluiten.");
-    }
-    y += TF_RIJ;
-    {   // zones: ALLE + per zone in gebruik
-        int n = _sl_zone_aantal(true), k = n + 1, bw = min(140, (TFT_W - 16 - (k - 1) * 6) / k);
-        bool alle = (tf_zones == SLOT_ALLE_ZONES);
-        ui_knop(8, y, bw, TF_RIJ - 6, "ALLE", alle ? C_CYAN : C_SURFACE2, alle ? C_BG : C_TEXT);
-        for (int i = 0; i < n; i++) {
-            int z = _sl_zone_op(i, true);
-            bool aan = !alle && ((tf_zones >> z) & 1);
-            char lbl[SLOT_NAAM_LEN]; slot_zone_label(z, lbl, sizeof(lbl));
-            int maxc = max(1, (bw - 8) / 12); if ((int)strlen(lbl) > maxc) lbl[maxc] = 0;
-            ui_knop(8 + (i + 1) * (bw + 6), y, bw, TF_RIJ - 6, lbl, aan ? C_CYAN : C_SURFACE2, aan ? C_BG : C_TEXT);
+        const GastPin& u = gast_pin[tf_idx];
+        char t[GAST_NAAM_LEN + 24]; snprintf(t, sizeof(t), "%s  (%s)", u.naam[0] ? u.naam : u.code, niveau_naam(u.niveau));
+        tft.fillRoundRect(8, y, TFT_W - 16, TF_RIJ - 6, 5, C_SURFACE3);
+        tft.setTextSize(2); tft.setTextColor(C_CYAN); tft.setCursor(16, y + 9); tft.print(t);
+        y += TF_RIJ;
+        int pw = (TFT_W - 16 - 3 * 6) / 4;
+        for (int i = 0; i < SLOT_T_SOORTEN; i++) {
+            bool sel = (tf_soort == i);
+            ui_knop(8 + i * (pw + 6), y, pw, TF_RIJ - 6, slot_soort_naam(i), sel ? C_CYAN : C_SURFACE2, sel ? C_BG : C_TEXT);
         }
+        y += TF_RIJ;
+        if (tf_soort == SLOT_T_PERIODE) {
+            char a[16], b[16]; slot_tijd_tekst(tf_van, a, sizeof(a)); slot_tijd_tekst(tf_tot, b, sizeof(b));
+            _tf_veld(8, y, hw, "Van:", ntp_synced() ? a : "klok onbekend", !tf_van);
+            _tf_veld(16 + hw, y, hw, "Tot:", ntp_synced() ? b : "klok onbekend", !tf_tot);
+        } else if (tf_soort == SLOT_T_AANTAL) {
+            char t2[24]; snprintf(t2, sizeof(t2), "%u keer openen", tf_aantal);
+            _tf_veld(8, y, TFT_W - 16 - 2 * 70, "Aantal:", t2, false);
+            ui_knop(TFT_W - 8 - 2 * 64 - 6, y, 64, TF_RIJ - 6, "-", C_SURFACE2, C_TEXT);
+            ui_knop(TFT_W - 8 - 64, y, 64, TF_RIJ - 6, "+", C_SURFACE2, C_TEXT);
+        } else {
+            tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM); tft.setCursor(12, y + 14);
+            tft.print(tf_soort == SLOT_T_DICHT ? "Mag alleen afsluiten, nooit openen." : "Mag altijd openen en afsluiten.");
+        }
+        y += TF_RIJ;
+        _tf_knoppen(y, true);  y += max(1, _tf_zone_rijen()) * TF_RIJ;
+        _tf_knoppen(y, false); y += max(1, _tf_deur_rijen()) * TF_RIJ;
+        int aw = TFT_W - 16 - 130 - 8;
+        ui_knop(8, y, aw, TF_RIJ - 4, "OPSLAAN", C_CYAN, C_BG);
+        ui_knop(16 + aw, y, 130, TF_RIJ - 4, "SLUITEN", C_SURFACE3, C_TEXT);
     }
-    y += TF_RIJ;
-    int aw = (tf_idx >= 0) ? TFT_W - 16 - 130 - 8 : TFT_W - 16;
-    ui_knop(8, y, aw, TF_RIJ - 4, tf_idx >= 0 ? "WIJZIGING OPSLAAN" : "CODE AANMAKEN", C_CYAN, C_BG);
-    if (tf_idx >= 0) ui_knop(16 + aw, y, 130, TF_RIJ - 4, "ANNULEER", C_SURFACE3, C_TEXT);
-
-    int top = TF_LIJST + 4;
-    if (sl_nieuwe_code[0]) {
-        tft.fillRect(8, top, TFT_W - 16, 20, C_SURFACE3);
-        tft.setTextSize(1); tft.setTextColor(C_AMBER); tft.setCursor(14, top + 6); tft.print(sl_nieuwe_code);
-        top += 24;
-    }
+    int top = _tf_lijst_top();
     int y0 = top - sl_scroll;
-    if (!slot_toegang_cnt) {
+    if (!gast_pin_cnt) {
         tft.setTextSize(1); tft.setTextColor(C_DARK_GRAY); tft.setCursor(14, y0 + 6);
-        tft.print("Nog geen codes. Een code is 6 cijfers; je ziet hem alleen bij het aanmaken.");
+        tft.print("Nog geen gebruikers. Maak ze in CONFIG > BOOT > GASTEN (pincode van 4 cijfers).");
     }
-    for (int i = 0; i < slot_toegang_cnt; i++) {
+    for (int i = 0; i < gast_pin_cnt; i++) {
         int ry = y0 + i * 40;
         if (ry + 40 <= top || ry >= NAV_Y) continue;
-        bool prof = slot_modus == SLOT_M_PROFIEL && slot_profiel == i;
+        const GastPin& u = gast_pin[i];
+        bool prof = slot_modus == SLOT_M_PROFIEL && slot_profiel == i, heeft = u.sl_zones || u.sl_deuren;
         tft.fillRect(8, ry, TFT_W - 16, 36, (tf_idx == i) ? C_SURFACE3 : ((i % 2) ? C_BG : C_SURFACE));
-        tft.setTextSize(2); tft.setTextColor(slot_toegang[i].r.aan ? C_CYAN : C_TEXT_DIM);
-        tft.setCursor(14, ry + 10); tft.print(slot_toegang[i].naam[0] ? slot_toegang[i].naam : "(geen naam)");
+        tft.setTextSize(2); tft.setTextColor(!heeft ? C_TEXT_DIM : (u.sl_aan ? C_CYAN : C_AMBER));
+        tft.setCursor(14, ry + 10); tft.print(u.naam[0] ? u.naam : u.code);
         char oms[80]; slot_toegang_omschrijving(i, oms, sizeof(oms));
         if (strlen(oms) > 44) oms[44] = 0;
         tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM); tft.setCursor(200, ry + 14); tft.print(oms);
-        int bx = TFT_W - 16 - 70;
-        ui_knop(bx - 2 * 76, ry + 3, 70, 30, "PROFIEL", prof ? C_CYAN : C_SURFACE2, prof ? C_BG : C_TEXT);
-        ui_knop(bx - 76, ry + 3, 70, 30, slot_toegang[i].r.aan ? "PAUZE" : "AAN", C_SURFACE2, C_TEXT);
-        ui_knop(bx, ry + 3, 70, 30, "WIS", C_RED_BRIGHT, C_BG);
+        int bx = TFT_W - 16 - TF_KNOP_W;
+        if (heeft) {
+            ui_knop(bx - TF_KNOP_W - 6, ry + 3, TF_KNOP_W, 30, "PROFIEL", prof ? C_CYAN : C_SURFACE2, prof ? C_BG : C_TEXT);
+            ui_knop(bx, ry + 3, TF_KNOP_W, 30, u.sl_aan ? "PAUZE" : "AAN", C_SURFACE2, C_TEXT);
+        }
     }
-    sl_max_scroll = max(0, top + slot_toegang_cnt * 40 - (int)NAV_Y);
+    sl_max_scroll = max(0, top + gast_pin_cnt * 40 - (int)NAV_Y);
     sl_scroll = constrain(sl_scroll, 0, sl_max_scroll);
+}
+
+// "WIE MAG": gebruikers aanvinken bij een zone of deur (twee kanten van dezelfde gegevens als tab GEBRUIKERS)
+static void _sl_wie_teken() {
+    int y = CONTENT_Y + 8;
+    char nm[SLOT_NAAM_LEN + 8];
+    if (sl_wie == 1) slot_zone_label(sl_wie_nr, nm, sizeof(nm)); else slot_label(sl_wie_nr, nm, sizeof(nm));
+    char t[48]; snprintf(t, sizeof(t), "WIE MAG %s %s", sl_wie == 1 ? "ZONE" : "SLOT", nm);
+    tft.setTextSize(2); tft.setTextColor(C_CYAN); tft.setCursor(12, y + 10); tft.print(t);
+    ui_knop(TFT_W - 16 - 130, y, 130, 36, "KLAAR", C_CYAN, C_BG);
+    tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM); tft.setCursor(12, y + 42);
+    tft.print("De eigenaar (hoofdpincode) mag altijd alles. Soort/periode per gebruiker: tab GEBRUIKERS.");
+    int top = y + 58, y0 = top - sl_scroll;
+    if (!gast_pin_cnt) { tft.setCursor(12, top + 8); tft.print("Nog geen gebruikers: CONFIG > BOOT > GASTEN."); sl_max_scroll = 0; return; }
+    for (int i = 0; i < gast_pin_cnt; i++) {
+        int ry = y0 + i * 44;
+        if (ry + 44 <= top || ry >= NAV_Y) continue;
+        const GastPin& u = gast_pin[i];
+        bool aan, via = false;
+        if (sl_wie == 1) aan = (u.sl_zones >> sl_wie_nr) & 1;
+        else { aan = (u.sl_deuren >> (sl_wie_nr - 1)) & 1; via = !aan && ((u.sl_zones >> slot_zone(sl_wie_nr)) & 1); }
+        tft.fillRect(8, ry, TFT_W - 16, 40, (i % 2) ? C_BG : C_SURFACE);
+        tft.setTextSize(2); tft.setTextColor(C_TEXT); tft.setCursor(16, ry + 12); tft.print(u.naam[0] ? u.naam : u.code);
+        tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM); tft.setCursor(260, ry + 16); tft.print(niveau_naam(u.niveau));
+        ui_knop(TFT_W - 16 - UI_SB_W - 150, ry + 3, 150, 34, aan ? "MAG" : (via ? "VIA ZONE" : "-"),
+                aan ? C_GREEN : C_SURFACE2, aan ? C_BG : (via ? C_GREEN : C_TEXT_DIM));
+    }
+    sl_max_scroll = max(0, top + gast_pin_cnt * 44 - (int)NAV_Y);
+    sl_scroll = constrain(sl_scroll, 0, sl_max_scroll);
+    if (sl_max_scroll > 0) ui_scrollbar(TFT_W - UI_SB_W, top, NAV_Y - top, sl_scroll, sl_max_scroll);
+}
+static void _sl_wie_run(int x, int y) {
+    int yk = CONTENT_Y + 8, top = yk + 58;
+    if (y >= yk && y < yk + 36 && x >= TFT_W - 16 - 130) { sl_wie = 0; sl_scroll = 0; scherm_bouwen = true; return; }
+    if (y < top || y >= NAV_Y) return;
+    if (sl_max_scroll > 0 && x >= TFT_W - UI_SB_W) {
+        int dir = ui_scrollbar_klik(x, y, TFT_W - UI_SB_W, top, NAV_Y - top);
+        if (dir) { sl_scroll = constrain(sl_scroll + dir * 44, 0, sl_max_scroll); scherm_bouwen = true; }
+        return;
+    }
+    int i = (y - top + sl_scroll) / 44;
+    if (i < 0 || i >= gast_pin_cnt || x < TFT_W - 16 - UI_SB_W - 150) return;
+    const GastPin& u = gast_pin[i];
+    bool aan = sl_wie == 1 ? ((u.sl_zones >> sl_wie_nr) & 1) : ((u.sl_deuren >> (sl_wie_nr - 1)) & 1);
+    if (!slot_gebr_bit(i, sl_wie == 1, sl_wie_nr, !aan)) _sl_flits("Opslaan mislukt (opslag vol?)", true);
+    if (tf_idx == i) _tf_laad(i);
+    scherm_bouwen = true;
 }
 #elif SL_ZONES_HIER
 // Klein bord: modus wisselen + welke zones dit scherm zonder code opent. Koppelen gebeurt op de master/webapp.
@@ -581,20 +686,25 @@ static void _so_run(int x, int y) {
     if (!slot_pin_wacht) scherm_bouwen = true;
 }
 
-static uint32_t _sl_som_nu() { return slot_status_som() ^ ((uint32_t)slot_toegang_cnt << 8) ^ ((uint32_t)slot_profiel << 20); }
+static uint32_t _sl_som_nu() { return slot_status_som() ^ ((uint32_t)gast_pin_cnt << 8) ^ ((uint32_t)slot_profiel << 20); }
 
 void screen_slot_teken() {
     if (sl_kb) { screen_config_toetsenbord_teken(); nav_bar_teken(); return; }
     tft.fillRect(0, CONTENT_Y, TFT_W, NAV_Y - CONTENT_Y, C_BG);
     if (!sl_beheer) _so_teken(); else
 #if SL_BEHEER_HIER
+    if (sl_wie) _sl_wie_teken(); else
     if (sl_tab == 0) _sl_overzicht_teken(); else if (sl_tab == 1) _sl_zones_teken(); else _sl_codes_teken();
 #elif SL_ZONES_HIER
     if (sl_tab == 0) _sl_overzicht_teken(); else _sl_zones_teken();
 #else
     if (sl_tab == 0) _sl_overzicht_teken(); else _sl_toegang_teken();
 #endif
-    if (sl_beheer) _sl_header();   // na de lijst: gescrolde rijen lopen niet over de kop
+#if SL_BEHEER_HIER
+    if (sl_beheer && !sl_wie) _sl_header();   // na de lijst: gescrolde rijen lopen niet over de kop
+#else
+    if (sl_beheer) _sl_header();
+#endif
     _sl_flits_teken();
     sb_scherm_teken("SLOTEN", C_CYAN);
     nav_bar_teken();
@@ -610,12 +720,6 @@ static void _sl_kb_klaar() {
         _sl_flits(slot_deur_naam_zet(sl_kb_nr, in) ? "Naam opgeslagen" : "Opslaan mislukt (opslag vol?)", false);
         break;
 #if SL_BEHEER_HIER
-    case 2: strncpy(tf_naam, in, SLOT_PERSOON_LEN - 1); tf_naam[SLOT_PERSOON_LEN - 1] = 0; break;
-    case 3:
-        if (!in[0]) tf_code[0] = 0;
-        else if (slot_pin_vorm(in)) _sl_flits(slot_toegang_fout_tekst(slot_pin_vorm(in) + 1), true);
-        else { strncpy(tf_code, in, SLOT_PIN_LEN); tf_code[SLOT_PIN_LEN] = 0; }
-        break;
     case 4: case 5: {
         uint32_t t = slot_tijd_invoer(in);
         if (!t) _sl_flits("Typ DDMMUUMM, bv. 31121430 = 31 dec 14:30", true);
@@ -628,7 +732,7 @@ static void _sl_kb_klaar() {
 #if SL_ZONES_HIER
     case 8:   // pincode eigenaar gegeven → modus (PROFIEL: nu de code van de gebruiker)
         snprintf(sl_eig_pin, sizeof(sl_eig_pin), "%s", in);
-        if (sl_kb_nr == SLOT_M_PROFIEL) { _sl_kb_open(9, SLOT_M_PROFIEL, "", "Code gebruiker / pincode:", true, true); return; }
+        if (sl_kb_nr == SLOT_M_PROFIEL) { _sl_kb_open(9, SLOT_M_PROFIEL, "", "Pincode gebruiker:", true, true); return; }
         _sl_uitkomst(slot_modus_scherm(sl_kb_nr, sl_eig_pin, ""), 0, 0, 0, 0);
         sl_eig_pin[0] = 0;
         break;
@@ -663,6 +767,9 @@ static void _sl_overzicht_run(int x, int y) {
     if (i < 0 || i >= slot_aantal()) return;
     int id = slot_id_op(i);
     if (x >= TFT_W - 16 - SL_PIL_W) {   // DICHT altijd; OPEN volgens modus/zones, anders code
+#if SL_BEHEER_HIER
+        if (_sl_mag_beheren() && !_sl_is_slave()) { sl_wie = 2; sl_wie_nr = id; sl_scroll = 0; scherm_bouwen = true; return; }
+#endif
         slot_knop_wissel(SLOT_ZONES_ALLE, id);
     } else if (x >= 50 && x < TFT_W - 16 - SL_PIL_W - 10) {
         if (!_sl_mag_beheren()) { _sl_flits("Naam wijzigen: via CONFIG > BOOT > SLOTEN (pincode)", true); scherm_bouwen = true; return; }
@@ -720,8 +827,9 @@ static void _sl_zones_run(int x, int y) {
         _sl_kb_open(10, z, strncmp(zl, "zone ", 5) && strcmp(zl, "algemeen") ? zl : "", lbl, false, false);
         return;
     }
+    if (x >= TFT_W - UI_SB_W - ZN_WIE_W) { sl_wie = 1; sl_wie_nr = z; sl_scroll = 0; scherm_bouwen = true; return; }
     int nc = _sl_comp_aantal(); if (!nc || !z) return;
-    int cw = min(150, (TFT_W - 16 - ZN_LBL_W - UI_SB_W) / nc), j = (x - 8 - ZN_LBL_W) / cw;
+    int cw = min(150, (TFT_W - 16 - ZN_LBL_W - UI_SB_W - ZN_WIE_W) / nc), j = (x - 8 - ZN_LBL_W) / cw;
     int c = _sl_comp_op(j);
     if (c < 0) return;
     slot_comp_zones_zet(c, slot_comp_zones_eff(c) ^ (1ul << z));
@@ -735,84 +843,68 @@ static void _sl_codes_run(int x, int y) {
         return;
     }
     int yy = TF_Y0, hw = (TFT_W - 24) / 2;
-    if (y >= yy && y < yy + TF_RIJ - 6) {
-        if (x < 8 + hw) _sl_kb_open(2, 0, tf_naam, "Naam persoon:", false, false);
-        else            _sl_kb_open(3, 0, tf_code, "Code (6 cijfers):", true, false);
-        return;
-    }
-    yy += TF_RIJ;
-    if (y >= yy && y < yy + TF_RIJ - 6) {
-        int pw = (TFT_W - 16 - 3 * 6) / 4, i = (x - 8) / (pw + 6);
-        if (i >= 0 && i < SLOT_T_SOORTEN) { tf_soort = (uint8_t)i; scherm_bouwen = true; }
-        return;
-    }
-    yy += TF_RIJ;
-    if (y >= yy && y < yy + TF_RIJ - 6) {
-        if (tf_soort == SLOT_T_PERIODE) {
-            if (!ntp_synced()) { _sl_flits("Klok onbekend: eerst de tijd ophalen", true); scherm_bouwen = true; return; }
-            if (x < 8 + hw) _sl_kb_open(4, 0, "", "Van DDMMUUMM:", true, false);
-            else            _sl_kb_open(5, 0, "", "Tot DDMMUUMM:", true, false);
-        } else if (tf_soort == SLOT_T_AANTAL) {
-            if (x >= TFT_W - 8 - 64)                { if (tf_aantal < 999) tf_aantal++; scherm_bouwen = true; }
-            else if (x >= TFT_W - 8 - 2 * 64 - 6)   { if (tf_aantal > 1) tf_aantal--; scherm_bouwen = true; }
-            else { char t[8]; snprintf(t, sizeof(t), "%u", tf_aantal); _sl_kb_open(6, 0, t, "Aantal keer openen:", true, false); }
+    if (tf_idx >= 0) {
+        yy += TF_RIJ;
+        if (y >= yy && y < yy + TF_RIJ - 6) {
+            int pw = (TFT_W - 16 - 3 * 6) / 4, i = (x - 8) / (pw + 6);
+            if (i >= 0 && i < SLOT_T_SOORTEN) { tf_soort = (uint8_t)i; scherm_bouwen = true; }
+            return;
         }
-        return;
-    }
-    yy += TF_RIJ;
-    if (y >= yy && y < yy + TF_RIJ - 6) {
-        int n = _sl_zone_aantal(true), k = n + 1, bw = min(140, (TFT_W - 16 - (k - 1) * 6) / k);
-        int i = (x - 8) / (bw + 6);
-        if (i == 0) tf_zones = SLOT_ALLE_ZONES;
-        else if (i <= n) {
-            int z = _sl_zone_op(i - 1, true);
-            if (tf_zones == SLOT_ALLE_ZONES) tf_zones = 0;
-            tf_zones ^= 1ul << z;
-            if (!tf_zones) tf_zones = SLOT_ALLE_ZONES;
+        yy += TF_RIJ;
+        if (y >= yy && y < yy + TF_RIJ - 6) {
+            if (tf_soort == SLOT_T_PERIODE) {
+                if (!ntp_synced()) { _sl_flits("Klok onbekend: eerst de tijd ophalen", true); scherm_bouwen = true; return; }
+                if (x < 8 + hw) _sl_kb_open(4, 0, "", "Van DDMMUUMM:", true, false);
+                else            _sl_kb_open(5, 0, "", "Tot DDMMUUMM:", true, false);
+            } else if (tf_soort == SLOT_T_AANTAL) {
+                if (x >= TFT_W - 8 - 64)                { if (tf_aantal < 999) tf_aantal++; scherm_bouwen = true; }
+                else if (x >= TFT_W - 8 - 2 * 64 - 6)   { if (tf_aantal > 1) tf_aantal--; scherm_bouwen = true; }
+                else { char t[8]; snprintf(t, sizeof(t), "%u", tf_aantal); _sl_kb_open(6, 0, t, "Aantal keer openen:", true, false); }
+            }
+            return;
         }
-        scherm_bouwen = true;
-        return;
+        yy += TF_RIJ;
+        for (int deel = 0; deel < 2; deel++) {   // zones, dan losse sloten
+            int rijen = max(1, deel ? _tf_deur_rijen() : _tf_zone_rijen());
+            if (y >= yy && y < yy + rijen * TF_RIJ) {
+                int per = _tf_per_rij(), bw = (TFT_W - 16 - TF_LBL_W) / per;
+                if (x < 8 + TF_LBL_W) return;
+                int i = ((y - yy) / TF_RIJ) * per + (x - 8 - TF_LBL_W) / bw;
+                if (!deel) { int z = _sl_zone_op(i, true); if (z >= 0 && i < _sl_zone_aantal(true)) tf_zones ^= 1ul << z; }
+                else if (i < slot_aantal()) { int id = slot_id_op(i); if (id) tf_deuren ^= 1ul << (id - 1); }
+                scherm_bouwen = true;
+                return;
+            }
+            yy += rijen * TF_RIJ;
+        }
+        if (y >= yy && y < yy + TF_RIJ - 4) {
+            int aw = TFT_W - 16 - 130 - 8;
+            if (x >= 16 + aw) { _tf_reset(); sl_scroll = 0; scherm_bouwen = true; return; }
+            if (tf_soort == SLOT_T_PERIODE && (!tf_van || !tf_tot)) { _sl_flits("Periode: klok onbekend of geen van/tot", true); scherm_bouwen = true; return; }
+            if (!slot_gebr_zet(tf_idx, tf_soort, tf_aan, tf_zones, tf_deuren, tf_van, tf_tot, tf_aantal))
+                _sl_flits(tf_soort == SLOT_T_PERIODE ? slot_toegang_fout_tekst(7) : slot_toegang_fout_tekst(5), true);
+            else _sl_flits("Opgeslagen", false);
+            scherm_bouwen = true;
+            return;
+        }
     }
-    yy += TF_RIJ;
-    if (y >= yy && y < yy + TF_RIJ - 4) {
-        int aw = (tf_idx >= 0) ? TFT_W - 16 - 130 - 8 : TFT_W - 16;
-        if (tf_idx >= 0 && x >= 16 + aw) { _tf_reset(); scherm_bouwen = true; return; }
-        SlotRegel r; memset(&r, 0, sizeof(r));
-        r.soort = tf_soort; r.aan = 1; r.zones = tf_zones; r.van = tf_van; r.tot = tf_tot; r.aantal = tf_aantal;
-        if (tf_idx >= 0) r.aan = slot_toegang[tf_idx].r.aan;
-        if (tf_soort == SLOT_T_PERIODE && (!tf_van || !tf_tot)) { _sl_flits("Periode: klok onbekend of geen van/tot", true); scherm_bouwen = true; return; }
-        char pin[SLOT_PIN_LEN + 1] = "";
-        int f = slot_toegang_zet(tf_idx, tf_naam, tf_code, &r, pin, sizeof(pin));
-        if (f) { _sl_flits(slot_toegang_fout_tekst(f), true); scherm_bouwen = true; return; }
-        if (pin[0]) snprintf(sl_nieuwe_code, sizeof(sl_nieuwe_code), "Code voor %s: %s  (noteer hem nu, later niet meer te zien)",
-                             tf_naam[0] ? tf_naam : "deze persoon", pin);
-        _sl_flits("Opgeslagen", false);
-        _tf_reset();
-        scherm_bouwen = true;
-        return;
-    }
-    int top = TF_LIJST + 4 + (sl_nieuwe_code[0] ? 24 : 0);
+    int top = _tf_lijst_top();
     if (y < top || y >= NAV_Y) return;
     int i = (y - top + sl_scroll) / 40;
-    if (i < 0 || i >= slot_toegang_cnt) return;
-    int bx = TFT_W - 16 - 70;
-    if (x >= bx) {
-        slot_toegang_wis(i);
-        if (tf_idx == i) _tf_reset(); else if (tf_idx > i) tf_idx--;
-        _sl_flits("Code ingetrokken", false);
-    } else if (x >= bx - 76) {
-        SlotRegel r = slot_toegang[i].r; r.aan = r.aan ? 0 : 1;
-        slot_toegang_zet(i, slot_toegang[i].naam, "", &r, nullptr, 0);
-    } else if (x >= bx - 2 * 76) {   // dit profiel kiezen (eigenaar is al ingelogd via CONFIG)
+    if (i < 0 || i >= gast_pin_cnt) return;
+    int bx = TFT_W - 16 - TF_KNOP_W;
+    bool heeft = gast_pin[i].sl_zones || gast_pin[i].sl_deuren;
+    if (heeft && x >= bx) {
+        const GastPin& u = gast_pin[i];
+        slot_gebr_zet(i, u.sl_soort, u.sl_aan ? 0 : 1, u.sl_zones, u.sl_deuren, u.sl_van, u.sl_tot, u.sl_aantal);
+        if (tf_idx == i) tf_aan = gast_pin[i].sl_aan;
+    } else if (heeft && x >= bx - TF_KNOP_W - 6) {   // dit profiel kiezen (eigenaar is al ingelogd via CONFIG)
         char b[40]; _sl_bron(b, sizeof(b));
         bool uit = slot_modus == SLOT_M_PROFIEL && slot_profiel == i;
         slot_modus_zet(uit ? SLOT_M_STANDAARD : SLOT_M_PROFIEL, i, b);
         _sl_flits(uit ? "Modus STANDAARD" : "Modus PROFIEL", false);
-    } else {
-        const SlotToegang& t = slot_toegang[i];
-        tf_idx = i; strncpy(tf_naam, t.naam, SLOT_PERSOON_LEN); tf_code[0] = 0;
-        tf_soort = t.r.soort; tf_zones = t.r.zones; tf_van = t.r.van; tf_tot = t.r.tot; tf_aantal = t.r.aantal ? t.r.aantal : 1;
-    }
+    } else if (tf_idx == i) { _tf_reset(); sl_scroll = 0; }
+    else { _tf_laad(i); sl_scroll = 0; }
     scherm_bouwen = true;
 }
 #endif
@@ -850,12 +942,18 @@ void screen_slot_run(int x, int y, bool aanraking) {
         _so_run(x, y);
         return;
     }
+#if SL_BEHEER_HIER
+    if (sl_wie) {
+        if (sl_max_scroll > 0 && abs(hw_touch_drag_dy) >= 25) { sl_scroll = constrain(sl_scroll - hw_touch_drag_dy, 0, sl_max_scroll); scherm_bouwen = true; return; }
+        _sl_wie_run(x, y); return;
+    }
+#endif
     if (y >= CONTENT_Y && y < CONTENT_Y + SL_HDR_H) {
         int i = (x - 6) / (SL_TAB_W + 6);
         if (i >= 0 && i < SL_TABS && i != sl_tab) {
             sl_tab = i; sl_scroll = 0;
 #if SL_BEHEER_HIER
-            if (i == 2 && tf_idx < 0 && !tf_naam[0]) _tf_reset();
+            if (i == 2 && tf_idx < 0) _tf_reset();
 #endif
             scherm_bouwen = true;
         }

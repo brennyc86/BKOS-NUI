@@ -7,7 +7,7 @@
 //    Het nummer is de ZONE: zonder nummer = zone 0 = algemene toegang, met nummer = een ruimte (slaapkamer, bakskist).
 //  - Boordcomputers (scherm, ook van een slave) openen zonder pincode: zone 0, de zones van die computer, en
 //    afhankelijk van de modus (STANDAARD / PROFIEL / ALLE TOEGANG) meer. Buiten die zones: pincode
-//    (6-cijferige gebruikerscode, of de 4-cijferige pincode van de eigenaar = alle zones). Afsluiten mag altijd.
+//    (4 cijfers: een gebruiker van BKOS Offline = zijn zones/deuren, de eigenaar = alles). Afsluiten mag altijd.
 //  - Eigenaar (pincode, BKOS Online als eigenaar, webapp als eigenaar): alles.
 //
 // Veiligheid:
@@ -25,15 +25,14 @@
 // SLOT_ZONES (alle ESP32, ook WROOM/CYD): zones per computer, modi volgen en wisselen, zonenamen, code of pincode
 // intikken op het scherm. Een klein scherm in een kamer opent zo zonder code de zones die de eigenaar aan zijn
 // computer toewees (koppelen op de master of in de webapp). Als master/zelfstandig gedraagt een klein bord zich als ALLE TOEGANG.
-// SLOT_CODES (alleen de S3): codes (6 cijfers) bewaren en controleren, profielen, beheerschermen ZONES/CODES,
-// relay-gastenpagina. Een klein bord stuurt een ingetikte code door naar de master.
+// SLOT_CODES (alleen de S3): slottoegang van gebruikers controleren, profielen, beheerschermen ZONES/GEBRUIKERS,
+// relay-gastenpagina. Een klein bord stuurt een ingetikte pincode door naar de master.
 #define SLOT_ZONES (PLATFORM_ESP32)
 #define SLOT_CODES (PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD)
 #define SLOT_CZ_AUTO 0x80000000ul   // slot_comp_zones[c]: nog niet ingesteld (= geen eigen zones, alleen zone 0)
 
 #define SLOT_DEUR_MAX     24
 #define SLOT_NAAM_LEN     16
-#define SLOT_TOEGANG_MAX  20
 #define SLOT_PERSOON_LEN  16
 #define SLOT_COMP_MAX     9      // = IO_DEEL_MAX_COMP
 #define SLOT_PROF_GEEN     -1
@@ -103,7 +102,7 @@ bool slot_antwoord(int* uitkomst, int* reden, uint32_t* wacht, int* overgeslagen
 
 // ─── Modi, zones en profiel (master; op WROOM/CYD vast ALLE TOEGANG) ────────
 extern uint8_t  slot_modus;                      // SLOT_M_*
-extern int      slot_profiel;                    // SLOT_PROF_* of index in slot_toegang[]
+extern int      slot_profiel;                    // SLOT_PROF_* of gebruiker (index in gast_pin[])
 extern uint32_t slot_comp_zones[SLOT_COMP_MAX];  // zones per boordcomputer (zone 0 telt altijd); SLOT_CZ_AUTO = niet ingesteld
 uint32_t slot_comp_zones_eff(int comp);          // zones die die computer zonder code opent (niet ingesteld: geen)
 bool     slot_comp_zones_auto(int comp);         // nog niet ingesteld door de eigenaar
@@ -117,36 +116,30 @@ bool     slot_deur_naam_zet(int id, const char* naam);
 bool     slot_zone_naam_zet(int zone, const char* naam);
 uint32_t slot_zones_in_gebruik();                // zones met minstens één deur (+ zone 0 als er een deur is)
 
-// ─── Toegang voor anderen (pincode van 6 cijfers) ───────────────────────────
-struct SlotToegang {
-    char      naam[SLOT_PERSOON_LEN];
-    uint8_t   zout[8];
-    uint8_t   hash[32];
-    SlotRegel r;
-    uint32_t  laatst;    // laatst gebruikt (unix-tijd, 0 = nooit / tijd onbekend)
-};
-extern SlotToegang* slot_toegang;
-extern int          slot_toegang_cnt;
-
-// Nieuwe toegang (idx < 0) of wijzigen. pin "" = bij nieuw een willekeurige code maken, bij wijzigen de oude houden.
-// pin_uit krijgt de (nieuwe) code terug, alleen nu: daarna is hij alleen nog als hash bewaard.
-// Geeft 0 terug of een foutcode: 1 = vol, 2 = pin geen 6 cijfers, 3 = pin te makkelijk, 4 = pin al in gebruik,
-// 5 = opslaan mislukt, 6 = ongeldige index, 7 = periode ongeldig, 8 = niet op dit toestel.
-int  slot_toegang_zet(int idx, const char* naam, const char* pin, const SlotRegel* r, char* pin_uit, size_t pin_uit_n);
-bool slot_toegang_wis(int idx);
-const char* slot_toegang_fout_tekst(int fout);
-void slot_toegang_omschrijving(int idx, char* buf, size_t n);   // "altijd, alle zones" / "31-12 14:00 t/m ..., zone 2"
+// ─── Toegang voor gebruikers (0.2.261230.10) ─────────────────────────────────
+// Gebruikers = de pincodes van BKOS Offline (gast.h, 4 cijfers, naam, niveau). Per gebruiker: zones en/of losse
+// deuren, plus soort (altijd / periode / aantal keer / alleen afsluiten) en pauze (velden sl_* in GastPin).
+// De pincode van de eigenaar opent alles. Geen aparte slotcodes meer (de oude 6-cijferige codes zijn bij het
+// opstarten omgezet: zie docs/SLOT.md "Gebruikers").
+#define SLOT_PIN_EIG -2   // slot_pin_controle: de pincode van de eigenaar
 
 // Pincode controleren met blokkade bij foute pogingen. id = apparaat (pin_bewaking.h).
-// Geeft de index in slot_toegang[] terug, of -1 (fout, *wacht_s > 0 = geblokkeerd, nog zoveel seconden).
+// Geeft de gebruiker (index in gast_pin[]), SLOT_PIN_EIG, of -1 (fout; *wacht_s > 0 = geblokkeerd, nog zoveel s).
 int  slot_pin_controle(const uint8_t id[6], const char* pin, uint32_t* wacht_s);
-// Actie met een (al gecontroleerde) toegang: id 0 = alle deuren in de zones van deze code.
-// Geeft 0 (gelukt) of een SLOT_R_*-reden terug (bij id 0: OK als er minstens één deur geschakeld is).
-int  slot_toegang_actie(int idx, int id, bool dicht, const char* via);
+// Actie van gebruiker g: id 0 = alle deuren waar g bij mag. Geeft 0 of een SLOT_R_*-reden.
+int  slot_toegang_actie(int g, int id, bool dicht, const char* via);
+int  slot_gebr_mag(int g, int id, bool openen);          // SLOT_R_* voor deze deur
+bool slot_gebr_heeft(int g, int id);                    // deur hoort bij de toegang van g (zone of los)
+// Beheer (eigenaar). zones/deuren: bitmaskers. Slaat de gebruikers op (gast_opslaan).
+bool slot_gebr_zet(int g, uint8_t soort, uint8_t aan, uint32_t zones, uint32_t deuren, uint32_t van, uint32_t tot, uint16_t aantal);
+bool slot_gebr_bit(int g, bool zone, int nr, bool aan);  // één zone (nr = zone) of deur (nr = id) aan/uit
+void slot_gebr_verwijderd(int g);                        // gast_verwijderen(): profielindex bijwerken
+void slot_toegang_omschrijving(int g, char* buf, size_t n);   // "altijd; zone 2, Kajuitdeur"
+const char* slot_toegang_fout_tekst(int fout);
 
 // JSON voor de webapp. idx = -1: eigenaar (alle deuren + modus), anders alleen de deuren in de zones van die toegang.
-void slot_json(String& s, int idx);
-void slot_toegang_json(String& s);   // beheer (eigenaar): codes, zones, computers, modus
+void slot_json(String& s, int g);
+void slot_toegang_json(String& s);   // beheer (eigenaar): gebruikers met slottoegang, zones, computers, modus
 
 // Datum/tijd op het toestel: "DDMMUUMM" → unix-tijd (0 = ongeldig of klok onbekend); en terug als tekst.
 uint32_t slot_tijd_invoer(const char* ddmmuumm);

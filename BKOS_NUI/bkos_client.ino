@@ -351,20 +351,23 @@ static long _getal_uit(const String& t, const char* sleutel) {
 }
 
 // ─── Sloten (0.2.261229.2) ───────────────────────────────────────────────────
-// Bewust vóór de gastencheck: wie een slotcode heeft, hoeft verder niets te mogen.
-// Eigenaar (ook BKOS Online connect via Google): alles, zonder slotcode.
-// Anderen: elk bericht draagt de 6-cijferige slotcode ("p"), stateless; per apparaat + over alles
-// samen geremd (slot_pin_controle). Een slave beheert geen codes: die staan op de master.
+// Bewust vóór de gastencheck. Eigenaar (ook BKOS Online connect via Google): alles.
+// Gebruikers (0.2.261230.10): de 4-cijferige pincodes van BKOS Offline (gast.h). Ingelogd als gebruiker: diens
+// slottoegang. Anders draagt elk bericht een pincode ("p"), stateless; per apparaat + over alles samen geremd
+// (slot_pin_controle). De pincode van de eigenaar als "p" = alles. Een slave beheert geen gebruikers: de master.
 static void _slot_antw(uint8_t num, const char* t, const char* tekst) {
     String r = F("{\"t\":\""); r += t; r += F("\",\"m\":\""); r += tekst; r += F("\"}");
     _tx(num, r);
 }
+#if SLOT_CODES
+static char _ws_pin[BKOS_KLANT_N][5];   // ingelogd als gebruiker: diens pincode (voor de sloten)
+#endif
 static void _slot_cmd(uint8_t num, const String& t) {
     bool eig = _ws_niveau[num] >= NIVEAU_EIGENAAR;
     const char* via = (num >= BKOS_ONLINE_NUM0) ? "online" : (num == BKOS_BLE_NUM ? "bluetooth" : "webapp");
     if (slot_volgt_master() && !eig) { _slot_antw(num, "slot_fout", "Sloten met een code bedien je via de hoofdcomputer (master)."); return; }
 
-    bool beheer = t.indexOf(F("\"t\":\"slot_toegang")) >= 0 || t.indexOf(F("\"t\":\"slot_naam\"")) >= 0 ||
+    bool beheer = t.indexOf(F("\"t\":\"slot_toegang")) >= 0 || t.indexOf(F("\"t\":\"slot_gebr")) >= 0 || t.indexOf(F("\"t\":\"slot_naam\"")) >= 0 ||
                   t.indexOf(F("\"t\":\"slot_zone_naam\"")) >= 0 || t.indexOf(F("\"t\":\"slot_comp\"")) >= 0 ||
                   t.indexOf(F("\"t\":\"slot_modus\"")) >= 0;
     if (beheer) {
@@ -382,26 +385,18 @@ static void _slot_cmd(uint8_t num, const String& t) {
             long pr = _getal_uit(t, "prof");
             if (slot_modus_zet((int)_getal_uit(t, "m"), (int)pr, bron)) _slot_antw(num, "slot_fout", "Kies een profiel (een code of de eigenaar).");
             String r; slot_json(r, -1); _tx(num, r);
-        } else if (t.indexOf(F("\"t\":\"slot_toegang_zet\"")) >= 0) {
-            SlotRegel r; memset(&r, 0, sizeof(r));
+        } else if (t.indexOf(F("\"t\":\"slot_gebr_zet\"")) >= 0) {   // toegang van één gebruiker
             long v;
-            r.soort  = (uint8_t)constrain(_getal_uit(t, "soort"), 0, SLOT_T_SOORTEN - 1);
-            v = _getal_uit(t, "aan");    r.aan = (v == 0) ? 0 : 1;
-            v = _getal_uit(t, "zones");  r.zones = (v == 0 || v == -1) ? SLOT_ALLE_ZONES : (uint32_t)v;   // -1 / 0 = alle zones
-            v = _getal_uit(t, "van");    r.van = v > 0 ? (uint32_t)v : 0;
-            v = _getal_uit(t, "tot");    r.tot = v > 0 ? (uint32_t)v : 0;
-            v = _getal_uit(t, "aantal"); r.aantal = (uint16_t)constrain(v, 0, 999);
-            long idx = _getal_uit(t, "i");
-            String nm = _veld_uit(t, "naam"), pin = _veld_uit(t, "pin");
-            char code[SLOT_PIN_LEN + 1] = "";
-            int f = slot_toegang_zet(idx >= 0 ? (int)idx : -1, nm.c_str(), pin.c_str(), &r, code, sizeof(code));
-            String a = F("{\"t\":\"slot_res\",\"ok\":"); a += f ? 0 : 1;
-            a += F(",\"m\":\""); a += slot_toegang_fout_tekst(f); a += '"';
-            if (!f && code[0]) { a += F(",\"code\":\""); a += code; a += '"'; }
-            a += '}';
-            _tx(num, a);
-        } else if (t.indexOf(F("\"t\":\"slot_toegang_wis\"")) >= 0) {
-            slot_toegang_wis((int)_getal_uit(t, "i"));
+            uint8_t soort = (uint8_t)constrain(_getal_uit(t, "soort"), 0, SLOT_T_SOORTEN - 1);
+            v = _getal_uit(t, "aan");    uint8_t aan = (v == 0) ? 0 : 1;
+            uint32_t zones  = (uint32_t)_getal_uit(t, "zones"), deuren = (uint32_t)_getal_uit(t, "deuren");
+            v = _getal_uit(t, "van");    uint32_t van = v > 0 ? (uint32_t)v : 0;
+            v = _getal_uit(t, "tot");    uint32_t tot = v > 0 ? (uint32_t)v : 0;
+            v = _getal_uit(t, "aantal"); uint16_t aantal = (uint16_t)constrain(v, 0, 999);
+            bool ok = slot_gebr_zet((int)_getal_uit(t, "i"), soort, aan, zones, deuren, van, tot, aantal);
+            _slot_antw(num, "slot_res", ok ? "Opgeslagen" : (soort == SLOT_T_PERIODE ? slot_toegang_fout_tekst(7) : slot_toegang_fout_tekst(5)));
+        } else if (t.indexOf(F("\"t\":\"slot_gebr_bit\"")) >= 0) {   // vinkje: gebruiker bij een zone of deur
+            slot_gebr_bit((int)_getal_uit(t, "i"), _getal_uit(t, "zone") == 1, (int)_getal_uit(t, "nr"), _getal_uit(t, "aan") == 1);
 #endif
         }
         String r; slot_toegang_json(r); _tx(num, r);
@@ -411,6 +406,9 @@ static void _slot_cmd(uint8_t num, const String& t) {
     int idx = -1;
     if (!eig) {
         String p = _veld_uit(t, "p");
+#if SLOT_CODES
+        if (!p.length() && _ws_pin[num][0]) p = _ws_pin[num];   // ingelogd als gebruiker
+#endif
         if (!p.length()) {   // nog geen code: alleen laten weten of er sloten zijn (knop tonen), telt niet als poging
             String r = F("{\"t\":\"sloten_info\",\"n\":"); r += slot_aantal(); r += F(",\"st\":"); r += slot_staat_alle(); r += '}';
             _tx(num, r); return;
@@ -419,7 +417,8 @@ static void _slot_cmd(uint8_t num, const String& t) {
         if (num >= BKOS_BLE_NUM) pin_bewaking_id_ble(pid); else pin_bewaking_id_voor_ip(_ws.remoteIP(num), pid);
         uint32_t wacht = 0;
         idx = slot_pin_controle(pid, p.c_str(), &wacht);
-        if (idx < 0) {
+        if (idx == SLOT_PIN_EIG) { eig = true; idx = -1; }   // pincode van de eigenaar: alles
+        else if (idx < 0) {
             String r = F("{\"t\":\"slot_code_fout\",\"sec\":"); r += wacht; r += '}';
             _tx(num, r); return;
         }
@@ -930,6 +929,9 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
             // Alleen bij een geldige pincode wisselen: een foute poging ("inloggen met een andere
             // pincode") laat een bestaande login staan in plaats van je uit te loggen.
             if (niveau > NIVEAU_GEEN) _ws_niveau[num] = niveau;
+#if SLOT_CODES
+            if (niveau > NIVEAU_GEEN) snprintf(_ws_pin[num], 5, "%s", niveau < NIVEAU_EIGENAAR ? buf : "");
+#endif
             String r;
             if (niveau > NIVEAU_GEEN) {
                 r = F("{\"t\":\"auth_ok\",\"niveau\":"); r += niveau; r += '}';
@@ -1700,6 +1702,9 @@ void bkos_online_dicht(int slot) {
     if (slot < 0 || slot >= ONLINE_KLANTEN) return;
     uint8_t num = BKOS_ONLINE_NUM0 + slot;
     _ws_klanten[num] = false; _ws_init_nodig[num] = false; _ws_niveau[num] = NIVEAU_GEEN;
+#if SLOT_CODES
+    _ws_pin[num][0] = 0;
+#endif
 }
 void bkos_online_rx(int slot, const String& json) {
     if (slot < 0 || slot >= ONLINE_KLANTEN || !_ws_klanten[BKOS_ONLINE_NUM0 + slot]) return;
@@ -1744,6 +1749,9 @@ void bkos_client_setup() {
                     _ws_klanten[num] = false;
                     _ws_init_nodig[num] = false;
                     _ws_niveau[num]  = NIVEAU_GEEN;
+#if SLOT_CODES
+                    _ws_pin[num][0] = 0;
+#endif
                     break;
                 case WStype_TEXT:
                     _verwerk_cmd(num, String((char*)payload));

@@ -23,13 +23,13 @@
 #include "platform.h"
 
 // SLOT_ZONES (alle ESP32, ook WROOM/CYD): zones per computer, modi volgen en wisselen, zonenamen, code of pincode
-// intikken op het scherm. Een klein scherm in een kamer opent zo de zones van zijn eigen computer zonder code:
-// je kunt jezelf nooit opsluiten. Als master/zelfstandig gedraagt een klein bord zich als ALLE TOEGANG.
+// intikken op het scherm. Een klein scherm in een kamer opent zo zonder code de zones die de eigenaar aan zijn
+// computer toewees (koppelen op de master of in de webapp). Als master/zelfstandig gedraagt een klein bord zich als ALLE TOEGANG.
 // SLOT_CODES (alleen de S3): codes (6 cijfers) bewaren en controleren, profielen, beheerschermen ZONES/CODES,
 // relay-gastenpagina. Een klein bord stuurt een ingetikte code door naar de master.
 #define SLOT_ZONES (PLATFORM_ESP32)
 #define SLOT_CODES (PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD)
-#define SLOT_CZ_AUTO 0x80000000ul   // slot_comp_zones[c]: nog niet ingesteld → zones van de eigen deuren
+#define SLOT_CZ_AUTO 0x80000000ul   // slot_comp_zones[c]: nog niet ingesteld (= geen eigen zones, alleen zone 0)
 
 #define SLOT_DEUR_MAX     24
 #define SLOT_NAAM_LEN     16
@@ -94,7 +94,7 @@ bool slot_antwoord(int* uitkomst, int* reden, uint32_t* wacht, int* overgeslagen
 extern uint8_t  slot_modus;                      // SLOT_M_*
 extern int      slot_profiel;                    // SLOT_PROF_* of index in slot_toegang[]
 extern uint32_t slot_comp_zones[SLOT_COMP_MAX];  // zones per boordcomputer (zone 0 telt altijd); SLOT_CZ_AUTO = niet ingesteld
-uint32_t slot_comp_zones_eff(int comp);          // zones die die computer nu zonder code opent (AUTO: zijn eigen deuren)
+uint32_t slot_comp_zones_eff(int comp);          // zones die die computer zonder code opent (niet ingesteld: geen)
 bool     slot_comp_zones_auto(int comp);         // nog niet ingesteld door de eigenaar
 int      slot_modus_eff();                       // modus zoals dit toestel hem toepast (klein bord als master: ALLES)
 uint32_t slot_profiel_zones();                   // zones die het profiel nu mag openen

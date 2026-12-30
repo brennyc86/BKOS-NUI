@@ -1,27 +1,35 @@
 # Elektrische sloten (vanaf 0.2.261229.2; deuren, zones en modi vanaf 0.2.261230.2; kleine borden vanaf 0.2.261230.4)
 
 ## Nooit opgesloten (de belangrijkste regel)
-Van binnen moet je altijd naar buiten kunnen. Daarom (vanaf 0.2.261230.4):
+Van binnen moet je altijd naar buiten kunnen. Dat rust op vier dingen: **zones expliciet toewijzen aan het
+kamerscherm**, de **pincode van de eigenaar**, **fail-safe** (zonder stroom open) en een **mechanische
+noodontgrendeling**. Toegang hangt alleen af van de zones die de eigenaar aan een computer toewees, nooit van
+op welke computer een slot fysiek is aangesloten: die aansluiting kan los staan van de ruimte (Brendan,
+30-12-2026). In detail (vanaf 0.2.261230.5):
 1. **Zonder stroom gaat elk slot open** (uitgang UIT = open). Lege accu, storing, firmware die herstart of hangt:
    de deur gaat open. Dat is hardware-gedrag en hangt niet van de software af.
-2. **Elk scherm opent de zones van zijn eigen computer zonder code**, in elke modus, ook op een klein scherm
-   (WROOM/CYD). Zet je een klein scherm in een kamer en koppel je het aan de zone van die kamer, dan kan wie
-   daar zit de deur altijd openen, ook als hij zijn code vergeten is.
-3. **Nog niet ingesteld = de zones van de eigen deuren.** Een computer waarvoor de eigenaar nog geen zones koos
-   (nieuw, of een master die gewist/vervangen is), opent de zones van de deuren die op zijn eigen IO zitten.
-   Een kamerscherm met de kamerdeur op zijn eigen IO werkt dus meteen, zonder instellen. Op het 7-inch scherm
-   staat zo'n zone als `ja*` in de ZONES-tabel; zodra de eigenaar iets aanvinkt, geldt zijn keuze.
-4. **Eigen deuren schakelt een slave meteen zelf** (openen als het mag, en afsluiten). Hij wacht niet op de
-   master; de master krijgt de wens erachteraan en houdt de tabel bij. Hapert ESP-NOW, dan werkt de kamerdeur
-   toch. Een stand van de master die de wens nog niet kende, zet de deur 3 s lang niet terug.
+2. **Elk scherm opent de zones die aan zijn computer zijn toegewezen zonder code**, in elke modus, ook op een
+   klein scherm (WROOM/CYD). Zet je een klein scherm in een kamer, **wijs dan de zone van die kamer toe aan dat
+   scherm** (op de master: SLOTEN > ZONES, of in de webapp: INSTELLINGEN > TOEGANG). Dan kan wie daar zit de
+   deur altijd openen, ook als hij zijn code vergeten is.
+3. **Niet ingesteld = geen eigen zones**: een computer waaraan (nog) niets is toegewezen, opent alleen zone 0
+   (algemeen); voor de rest een code of de pincode van de eigenaar. Ook niet "de deuren die op zijn IO zitten".
+4. **Een slave voert zijn eigen fysieke uitgang meteen zelf uit als de beslissing "mag" is** (volgens zijn
+   toegewezen zones of met de pincode van de eigenaar), en altijd bij afsluiten. Hij wacht niet op de master;
+   de master krijgt de wens erachteraan en houdt de tabel bij. Hapert ESP-NOW, dan werkt de kamerdeur toch.
+   Een stand van de master die de wens nog niet kende, zet de deur 3 s lang niet terug. Een wens van een
+   **andere** computer voor een deur op deze IO voert de slave alleen uit als de master hem besloten heeft
+   (de stand van de master) of als het afsluiten is; nooit op eigen houtje.
 5. **Geen master / geen ESP-NOW**: hoort een slave de master 30 s niet (of is hij nooit gekoppeld), dan beslist
-   hij zelf over zijn eigen deuren, met de laatst bekende zones en modus (die bewaart hij, ook na een herstart).
-   De pincode van de eigenaar werkt dan op het toestel zelf.
+   hij zelf over de deuren op zijn IO, met de laatst bekende zones en modus (die bewaart hij, ook na een
+   herstart). De pincode van de eigenaar werkt dan op het toestel zelf.
 6. **Lege master**: kent de master de zones van een slave niet (nieuw/gewist), dan houdt de slave zijn eigen
    ingestelde zones en meldt ze; de master neemt ze over. Een ingestelde master blijft de baas.
 7. **Afsluiten mag altijd**, overal; openen alleen volgens deze regels.
 
 Wat de software niet kan oplossen (hardware, bewust zo opgeschreven):
+- Een kamerscherm waaraan de zone van die kamer niet is toegewezen, opent die deur niet zonder code of
+  pincode van de eigenaar. Toewijzen is dus de stap die opsluiten voorkomt.
 - Een deur die op de IO van een **andere** computer zit, kan alleen open als die computer werkt én bereikbaar is
   (of als de stroom eraf gaat). Sluit de kamerdeur daarom aan op de IO van het scherm in die kamer.
 - Een kamer zonder scherm: gebruik een slot dat van binnen altijd mechanisch open kan (klink, noodontgrendeling),
@@ -30,7 +38,7 @@ Wat de software niet kan oplossen (hardware, bewust zo opgeschreven):
 ## Kleine schermen (WROOM, CYD 2,8", CYD 4") in een kamer
 Prioriteiten (Brendan, 30-12-2026), in deze volgorde gebouwd:
 1. **Gekoppeld aan zones en die zonder code openen** (moet): het kleine scherm volgt de zones die de master
-   (7-inch) of de webapp aan zijn computer gaf, en opent die zonder code. Het kleine scherm hoeft zelf geen
+   (7-inch) of de webapp aan zijn computer toewees, en opent die zonder code. Zonder toewijzing: alleen zone 0. Het kleine scherm hoeft zelf geen
    beheerscherm te hebben: koppelen gebeurt op de master (SLOTEN > ZONES, met pincode) of in de webapp van de
    master (INSTELLINGEN > TOEGANG).
 2. **Veilig zonder master** (moet): zie "Nooit opgesloten" hierboven.
@@ -110,9 +118,10 @@ Prioriteiten (Brendan, 30-12-2026), in deze volgorde gebouwd:
 9. **WROOM/CYD** (vanaf 0.2.261230.4): als slave van een 7-inch-master volgen ze de zones en de modus, openen ze
    hun zones zonder code, kun je CODE intikken en de modus wisselen. Codes aanmaken en zones instellen alleen op
    de 7-inch (of zijn webapp). Een klein bord als master/zelfstandig = ALLE TOEGANG. Pico: altijd ALLE TOEGANG.
-10. **Nog niet ingestelde computer** opent de zones van zijn eigen deuren (zie "Nooit opgesloten" punt 3). Ook bij
-    bestaande installaties: een computer zonder opgeslagen zones (in 0.2.261230.2/.3 = "geen") valt nu onder deze
-    regel. Wil je echt "geen zones", vink dan één keer iets aan en weer uit (dan is hij ingesteld).
+10. **Nog niet ingestelde computer** = geen eigen zones (alleen zone 0), net als in 0.2.261230.2/.3. In beta
+    0.2.261230.4 opende hij de zones van de deuren op zijn eigen IO; dat is in 0.2.261230.5 teruggedraaid
+    (Brendan: de fysieke aansluiting zegt niets over de ruimte). De markering "niet ingesteld" bestaat nog
+    alleen om na een lege master de zones van een slave terug te krijgen.
 
 ## Netwerk (master/slave)
 - De master beslist en bewaart codes, modus, zones per computer en de deurtabel. Hij stuurt elke 3 s (en meteen na

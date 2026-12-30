@@ -282,7 +282,7 @@ static void _toepassen();
 
 void slot_laden() {
     memset(_lok, 0, sizeof(_lok));
-    for (int c = 0; c < SLOT_COMP_MAX; c++) slot_comp_zones[c] = SLOT_CZ_AUTO;   // tot de eigenaar ze instelt
+    for (int c = 0; c < SLOT_COMP_MAX; c++) slot_comp_zones[c] = SLOT_CZ_AUTO;   // niet ingesteld = geen eigen zones
     _zones_melden = false; _eig_tot = 0; _eig_m = 0;
     for (int i = 0; i < SLOT_DEUR_MAX; i++) { _w_sinds[i] = 0; _w_actief[i] = false; }
     _deel_boot = (uint16_t)(_rnd() | 1);
@@ -489,19 +489,15 @@ int slot_modus_eff() {
     return slot_modus;
 }
 
-// Zones van de deuren die fysiek op computer c zitten (zone 0 telt niet mee: die mag elke computer al).
-static uint32_t _zones_op_comp(int c) {
-    uint32_t m = 0, a = _aanw_masker();
-    if (slot_deur) for (int i = 0; i < SLOT_DEUR_MAX; i++) if (((a >> i) & 1) && slot_deur[i].comp == c) m |= 1ul << slot_deur[i].zone;
-    return m & ~1ul;
-}
 bool slot_comp_zones_auto(int c) { return c < 0 || c >= SLOT_COMP_MAX || (slot_comp_zones[c] & SLOT_CZ_AUTO); }
-// Nog niet ingesteld (nieuwe computer, lege of gewiste master): de computer opent de zones van zijn eigen deuren.
-// Zo kan een scherm in een kamer de deur van die kamer altijd openen, ook voordat de eigenaar iets instelde.
+// Toegang hangt ALLEEN af van de zones die de eigenaar aan een computer toewees, nooit van op welke computer een
+// slot fysiek is aangesloten (die aansluiting kan los staan van de ruimte). Niet ingesteld = geen eigen zones
+// (alleen zone 0). De markering "niet ingesteld" dient alleen om na een lege master de zones van de slave terug
+// te krijgen (pakket SP_ZONES).
 uint32_t slot_comp_zones_eff(int c) {
     if (c < 0 || c >= SLOT_COMP_MAX) return 0;
     uint32_t v = slot_comp_zones[c];
-    if (v & SLOT_CZ_AUTO) v = _zones_op_comp(c);
+    if (v & SLOT_CZ_AUTO) return 0;
     return v & ((1ul << SLOT_ZONES_N) - 1) & ~1ul;
 }
 static uint32_t _comp_zones(int c) { return slot_comp_zones_eff(c); }
@@ -1041,7 +1037,6 @@ void slot_toegang_json(String& s) {
         s += F("{\"c\":"); s += c;
         s += F(",\"naam\":"); _js_tekst(s, lbl);
         s += F(",\"zones\":"); s += (unsigned long)slot_comp_zones_eff(c);
-        if (slot_comp_zones_auto(c)) s += F(",\"auto\":1");   // nog niet ingesteld: de zones van zijn eigen deuren
         s += F(",\"hier\":"); s += (c == _eig()) ? 1 : 0;
         s += '}';
     }

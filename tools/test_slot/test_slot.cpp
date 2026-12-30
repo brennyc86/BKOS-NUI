@@ -70,14 +70,17 @@ static int zones_test() {
     kan(10, "**SLOT", false); kan(11, "**SLOT_3", false);   // op de master: kajuitdeur (zone 0), zone 3
     fs_data.clear(); LOK = 10; EXT = 2;
 
-    // A. Nieuw kamerscherm, nooit gekoppeld (geen master): opent zijn eigen deuren, ook zone 1/2 (nog niet ingesteld)
+    // A. Nieuw kamerscherm, nooit gekoppeld (geen master). Toegang hangt nooit af van de fysieke aansluiting:
+    //    niet ingesteld = geen eigen zones. 7-inch: STANDAARD → code/eigenaar nodig; klein bord zonder ooit een
+    //    master gezien te hebben: ALLE TOEGANG (zijn standaardmodus).
     net_modus = NET_SLAVE; net_gepaard = false; io_eigen_comp = 1; ext_comp = 0; stil = 0xFFFFFFFF;
     slot_laden(); tik();
     CHECK(!slot_volgt_master() && slot_aantal() == 2);
     int kamer = deur(1, 0), kist = deur(1, 1);
-    CHECK(kamer && kist && slot_comp_zones_auto(1) && slot_comp_zones_eff(1) == ((1ul << 1) | (1ul << 2)));
-    CHECK(zet(kamer, true) == SLOT_U_OK && slot_drijf(0) == 1);
-    CHECK(zet(kamer, false) == SLOT_U_OK && slot_drijf(0) == 0);   // van binnen weer open, zonder code
+    CHECK(kamer && kist && slot_comp_zones_auto(1) && slot_comp_zones_eff(1) == 0);
+    CHECK(zet(kamer, true) == SLOT_U_OK && slot_drijf(0) == 1);   // afsluiten mag altijd
+    CHECK(zet(kamer, false) == (klein ? SLOT_U_OK : SLOT_U_PIN));
+    CHECK(zet(kamer, false, "1234") == SLOT_U_OK && slot_drijf(0) == 0);   // pincode eigenaar, lokaal
 
     // B. Gekoppeld aan een master die computer 1 zone 1 gaf (bakskist niet)
     net_gepaard = true; stil = 100;
@@ -137,7 +140,7 @@ static int zones_test() {
     memset(io_namen, 0, sizeof io_namen);
     kan(0, "**SLOT", false); kan(1, "**SLOT_3", false); kan(10, "**SLOT_1", false); kan(11, "**SLOT_2", false);
     slot_laden(); tik();
-    CHECK(slot_aantal() == 4 && slot_comp_zones_auto(1) && slot_comp_zones_eff(1) == ((1ul << 1) | (1ul << 2)));
+    CHECK(slot_aantal() == 4 && slot_comp_zones_auto(1) && slot_comp_zones_eff(1) == 0);   // niet: zones van zijn IO
     CHECK(slot_modus_eff() == (klein ? SLOT_M_ALLES : SLOT_M_STANDAARD));   // klein bord als master: ALLE TOEGANG
     uint8_t zm[7] = { 0x16, 1, 0, 1 << 3, 0, 0, 0 };
     slot_deel_ontvang(0, zm, 7);
@@ -145,18 +148,19 @@ static int zones_test() {
     zm[3] = 1 << 1; slot_deel_ontvang(0, zm, 7);
     CHECK(slot_comp_zones[1] == (1ul << 3));   // ingesteld: de master blijft de baas
     // wens van computer 1 voor zone 3 (op de master): mag nu zonder code
-    int z3 = deur(0, 1);
+    int z3 = deur(0, 1), z1 = deur(1, 0);
     zet(0, true); naar_alle.clear();
     uint8_t w[33] = {0}; w[0] = 0x12; w[1] = 1; w[3] = (uint8_t)z3; w[5] = 1; strcpy((char*)&w[6], "Hut");
     slot_deel_ontvang(0, w, 29);
     CHECK(!slot_is_dicht(z3) && naar_alle.back()[4] == SLOT_U_OK);
+    // zone 1 zit fysiek op computer 1, maar is hem niet toegewezen: geen toegang (7-inch master: STANDAARD)
+    w[3] = (uint8_t)z1; w[5] = 2; slot_deel_ontvang(0, w, 29);
+    CHECK(klein ? !slot_is_dicht(z1) : (slot_is_dicht(z1) && naar_alle.back()[4] == SLOT_U_PIN));
     // stand naar de slaves bevat de AUTO-markering voor computers die nog niet zijn ingesteld
     naar_alle.clear(); klok += 4000; slot_deel_loop(true, false);
     bool st = false;
     for (auto& p : naar_alle) if (p[0] == 0x11) { st = true; CHECK((p[13 + 4 * 2 + 3] & 0x80) && !(p[13 + 4 + 3] & 0x80)); }
     CHECK(st);
-    String jt; slot_toegang_json(jt);
-    if (!klein) CHECK(jt.indexOf("\"auto\":1") >= 0);
     printf("zones (%s): %d goed, %d fout\n", klein ? "klein bord" : "7-inch", goed, fout);
     return fout ? 1 : 0;
 }
@@ -174,10 +178,6 @@ int main(int argc, char** argv) {
         CHECK(slot_drijf(6) == -1 && slot_drijf(4) == -1);           // geen slot / voeler
         CHECK(slot_drijf(0) == 0);                                   // open = niet gedreven
         CHECK(slot_modus == SLOT_M_STANDAARD);
-        // Vanaf 0.2.261230.4: een computer die nog niet is ingesteld, opent de zones van zijn eigen deuren.
-        CHECK(slot_comp_zones_auto(0) && slot_comp_zones_eff(0) == ((1ul << 1) | (1ul << 2)) && slot_comp_zones_eff(1) == (1ul << 1));
-        // De rest van deze test: beide computers door de eigenaar ingesteld op "geen eigen zones".
-        CHECK(slot_comp_zones_zet(0, 0) && slot_comp_zones_zet(1, 0) && !slot_comp_zones_auto(0) && slot_comp_zones_eff(0) == 0);
         // voeler: 1e voeler bij de 1e deur in zone 2
         io_input[4] = 1; io_input[5] = 0;
         CHECK(slot_voeler(k1) == 1 && slot_voeler(k2) == 0 && slot_voeler(v) == -1);

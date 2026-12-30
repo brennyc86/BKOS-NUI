@@ -279,7 +279,7 @@ static void _sl_zones_teken() {
     tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM); tft.setCursor(10, y + 2);
     if (slot_modus == SLOT_M_ALLES) tft.print("Alle computers openen en sluiten alles (handig als je alleen aan boord bent).");
     else if (slot_modus == SLOT_M_PROFIEL) { char pn[SLOT_PERSOON_LEN + 4]; slot_profiel_naam(pn, sizeof(pn)); tft.print("Alle computers gedragen zich als "); tft.print(pn); tft.print("; buiten dat profiel: code."); }
-    else tft.print("Elke computer opent 'algemeen' + zijn eigen zones (ja* = nog niet ingesteld: zijn eigen deuren).");
+    else tft.print("Elke computer opent zone 'algemeen' + de zones die je hem hier geeft; voor de rest een code. Afsluiten mag altijd.");
     y += 16;
     if (_sl_is_slave()) {
         tft.setCursor(10, y + 10); tft.setTextColor(C_TEXT);
@@ -305,9 +305,9 @@ static void _sl_zones_teken() {
         ui_knop(8, ry, ZN_LBL_W - 6, TF_RIJ - 6, t, C_SURFACE, C_CYAN);
         for (int j = 0; j < nc; j++) {
             int c = _sl_comp_op(j);
-            bool aan = z == 0 || ((slot_comp_zones_eff(c) >> z) & 1), aut = slot_comp_zones_auto(c);
-            ui_knop(8 + ZN_LBL_W + j * cw, ry, cw - 6, TF_RIJ - 6, z == 0 ? "altijd" : (aan ? (aut ? "ja*" : "JA") : "-"),
-                    aan ? (z == 0 ? C_SURFACE2 : (aut ? C_SURFACE3 : C_GREEN)) : C_SURFACE2, aan && z && !aut ? C_BG : C_TEXT_DIM);
+            bool aan = z == 0 || ((slot_comp_zones_eff(c) >> z) & 1);
+            ui_knop(8 + ZN_LBL_W + j * cw, ry, cw - 6, TF_RIJ - 6, z == 0 ? "altijd" : (aan ? "JA" : "-"),
+                    aan ? (z == 0 ? C_SURFACE2 : C_GREEN) : C_SURFACE2, aan && z ? C_BG : C_TEXT_DIM);
         }
     }
     sl_max_scroll = max(0, top + nz * TF_RIJ - (int)NAV_Y);
@@ -439,11 +439,10 @@ static void _sl_zones_teken() {
     // kop: deze computer
     char lbl[40]; io_deel_comp_label(io_eigen_comp != IO_DEEL_ONBEKEND ? io_eigen_comp : 0, lbl, sizeof(lbl));
     uint8_t ec = io_eigen_comp;
-    bool aut = slot_comp_zones_auto(ec);
     uint32_t cz = slot_comp_zones_eff(ec), g = slot_zones_in_gebruik() | cz | 1;
     int y0 = top - sl_scroll, n = 0;
     tft.setTextColor(C_TEXT);
-    if (y0 >= top) { tft.setCursor(10, y0 + 4); tft.print(lbl); tft.print(aut ? " (eigen deuren):" : " opent zonder code:"); }
+    if (y0 >= top) { tft.setCursor(10, y0 + 4); tft.print(lbl); tft.print(" opent zonder code:"); }
     n++;
     for (int z = 0; z <= SLOT_ZONE_MAX; z++) {
         if (!((g >> z) & 1)) continue;
@@ -614,7 +613,7 @@ static void _sl_zones_run(int x, int y) {
     int cw = min(150, (TFT_W - 16 - ZN_LBL_W - UI_SB_W) / nc), j = (x - 8 - ZN_LBL_W) / cw;
     int c = _sl_comp_op(j);
     if (c < 0) return;
-    slot_comp_zones_zet(c, slot_comp_zones_eff(c) ^ (1ul << z));   // daarna "ingesteld" (geen ja* meer)
+    slot_comp_zones_zet(c, slot_comp_zones_eff(c) ^ (1ul << z));
     scherm_bouwen = true;
 }
 

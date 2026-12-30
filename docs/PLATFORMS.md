@@ -11,7 +11,7 @@ Je kunt dus overal de grote hangen, of op een plek waar weinig ruimte is een kle
 |---|---|---|---|
 | IO, vaarmodi, verlichting, paneel, HAVEN-dashboard | ja | ja | ja |
 | Sloten: deuren, namen, hangslot, overzicht | ja | ja | ja (zonder netwerk) |
-| Sloten: zones van de eigen computer volgen en zonder code openen | ja | ja (als slave van een 7-inch-master; vanaf 0.2.261230.4) | nee (ALLE TOEGANG) |
+| Sloten: de aan deze computer toegewezen zones volgen en zonder code openen | ja | ja (als slave van een 7-inch-master; vanaf 0.2.261230.4) | nee (ALLE TOEGANG) |
 | Sloten: CODE intikken op een deur, modus wisselen | ja | ja (code gaat naar de master; pincode eigenaar controleert het scherm zelf) | nee |
 | Sloten: codes aanmaken, zones per computer instellen, zonenamen (beheer) | ja | nee (doe je op de 7-inch of in zijn webapp); als master of zelfstandig: ALLE TOEGANG | nee |
 | Logboek-scherm + automatisch WiFi-logboek | ja | nee | nee |

@@ -5042,7 +5042,7 @@ function slotToegangRender(m){
     if (zz.length && (m.comps || []).length) {
       hc = '<div style="font-size:.72rem;color:var(--text-dim);margin-bottom:4px;">Welke boordcomputer opent welke zone zonder code (de algemene zone: altijd)</div>';
       m.comps.forEach(function(c){
-        hc += '<div style="margin-bottom:6px;font-size:.85rem;"><b>' + slotEsc(c.naam) + '</b>' + (c.auto ? ' <span style="font-size:.72rem;color:var(--text-dim);">(nog niet ingesteld: opent de zones van zijn eigen deuren)</span>' : '') + '<br>';
+        hc += '<div style="margin-bottom:6px;font-size:.85rem;"><b>' + slotEsc(c.naam) + '</b><br>';
         zz.forEach(function(x){ hc += '<label style="display:inline-block;margin:0 12px 4px 0;"><input type="checkbox" ' + ((c.zones >>> x.z) & 1 ? 'checked ' : '') + 'onchange="slotCompZet(' + c.c + ',' + x.z + ',this.checked)"> ' + slotEsc(x.naam || ('zone ' + x.z)) + '</label>'; });
         hc += '</div>';
       });

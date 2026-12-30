@@ -281,8 +281,11 @@ void slot_laden() {
     for (int i = 0; i < SLOT_DEUR_MAX; i++) { _w_sinds[i] = 0; _w_actief[i] = false; }
     _deel_boot = (uint16_t)(_rnd() | 1);
     _buf_deur();
+    if (slot_deur) for (int i = 0; i < SLOT_DEUR_MAX; i++) { memset(&slot_deur[i], 0, sizeof(SlotDeur)); slot_deur[i].comp = SLOT_LEEG; }
+    _mig = 0; _prof_ontv = 0; slot_profiel = SLOT_PROF_GEEN; slot_modus = SLOT_CODES ? SLOT_M_STANDAARD : SLOT_M_ALLES;
 #if SLOT_CODES
     if (!_zone_naam) _zone_naam = (char(*)[SLOT_NAAM_LEN])calloc(SLOT_ZONES_N, SLOT_NAAM_LEN);
+    if (_zone_naam) memset(_zone_naam, 0, SLOT_ZONES_N * SLOT_NAAM_LEN);
 #endif
     bool oud_formaat = false;
     if (SPIFFS.exists(SLOT_BESTAND)) {

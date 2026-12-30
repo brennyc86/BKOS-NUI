@@ -362,22 +362,29 @@ static void _slot_cmd(uint8_t num, const String& t) {
     const char* via = (num >= BKOS_ONLINE_NUM0) ? "online" : (num == BKOS_BLE_NUM ? "bluetooth" : "webapp");
     if (slot_volgt_master() && !eig) { _slot_antw(num, "slot_fout", "Sloten met een code bedien je via de hoofdcomputer (master)."); return; }
 
-    if (t.indexOf(F("\"t\":\"slot_toegang")) >= 0 || t.indexOf(F("\"t\":\"slot_naam\"")) >= 0) {
+    bool beheer = t.indexOf(F("\"t\":\"slot_toegang")) >= 0 || t.indexOf(F("\"t\":\"slot_naam\"")) >= 0 ||
+                  t.indexOf(F("\"t\":\"slot_zone_naam\"")) >= 0 || t.indexOf(F("\"t\":\"slot_comp\"")) >= 0 ||
+                  t.indexOf(F("\"t\":\"slot_modus\"")) >= 0;
+    if (beheer) {
         if (!eig) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); return; }
-        if (slot_volgt_master()) { _slot_antw(num, "slot_fout", "Codes en namen beheer je op de hoofdcomputer (master)."); return; }
+        if (slot_volgt_master()) { _slot_antw(num, "slot_fout", "Codes, namen en modus beheer je op de hoofdcomputer (master)."); return; }
+        char bron[40]; snprintf(bron, sizeof(bron), "eigenaar (%s)", via);
         if (t.indexOf(F("\"t\":\"slot_naam\"")) >= 0) {
-            long nr = _getal_uit(t, "nr");
-            if (nr >= 1 && nr <= SLOT_MAX) {
-                String nm = _veld_uit(t, "naam");
-                strncpy(slot_naam[nr], nm.c_str(), SLOT_NAAM_LEN - 1); slot_naam[nr][SLOT_NAAM_LEN - 1] = 0;
-                slot_opslaan();
-            }
+            slot_deur_naam_zet((int)_getal_uit(t, "nr"), _veld_uit(t, "naam").c_str());
+        } else if (t.indexOf(F("\"t\":\"slot_zone_naam\"")) >= 0) {
+            slot_zone_naam_zet((int)_getal_uit(t, "z"), _veld_uit(t, "naam").c_str());
+        } else if (t.indexOf(F("\"t\":\"slot_comp\"")) >= 0) {
+            slot_comp_zones_zet((int)_getal_uit(t, "c"), (uint32_t)_getal_uit(t, "zones"));
+        } else if (t.indexOf(F("\"t\":\"slot_modus\"")) >= 0) {
+            long pr = _getal_uit(t, "prof");
+            if (slot_modus_zet((int)_getal_uit(t, "m"), (int)pr, bron)) _slot_antw(num, "slot_fout", "Kies een profiel (een code of de eigenaar).");
+            String r; slot_json(r, -1); _tx(num, r);
         } else if (t.indexOf(F("\"t\":\"slot_toegang_zet\"")) >= 0) {
             SlotRegel r; memset(&r, 0, sizeof(r));
             long v;
             r.soort  = (uint8_t)constrain(_getal_uit(t, "soort"), 0, SLOT_T_SOORTEN - 1);
             v = _getal_uit(t, "aan");    r.aan = (v == 0) ? 0 : 1;
-            v = _getal_uit(t, "sloten"); r.sloten = (v <= 0) ? SLOT_ALLE_SLOTEN : (uint16_t)v;
+            v = _getal_uit(t, "zones");  r.zones = (v == 0 || v == -1) ? SLOT_ALLE_ZONES : (uint32_t)v;   // -1 / 0 = alle zones
             v = _getal_uit(t, "van");    r.van = v > 0 ? (uint32_t)v : 0;
             v = _getal_uit(t, "tot");    r.tot = v > 0 ? (uint32_t)v : 0;
             v = _getal_uit(t, "aantal"); r.aantal = (uint16_t)constrain(v, 0, 999);
@@ -416,7 +423,7 @@ static void _slot_cmd(uint8_t num, const String& t) {
     if (t.indexOf(F("\"t\":\"slot_zet\"")) >= 0) {
         long nr = _getal_uit(t, "nr");
         bool dicht = _getal_uit(t, "d") == 1;
-        if (nr < 0 || nr > SLOT_MAX) nr = 0;
+        if (nr < 0 || nr > SLOT_DEUR_MAX) nr = 0;
         if (eig) {
             char bron[40]; snprintf(bron, sizeof(bron), "eigenaar (%s)", via);
             slot_zet((int)nr, dicht, bron);

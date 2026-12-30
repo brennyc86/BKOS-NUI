@@ -14,7 +14,8 @@
 //                 De relay begrijpt de zin niet zelf: de boordcomputer ontleedt hem en beslist (smarthome_zin.h).
 // Slot (gast met een slotcode van 6 cijfers, zonder Google-account; firmware 0.2.261229.2+):
 //                 GET  /slot?boot=<id>                     → gastenpagina (HTML)
-//                 POST /slot {boot, pin, nr, actie}        actie 'o' open, 'd' dicht, 'q' opvragen → JSON van de boot
+//                 POST /slot {boot, pin, nr, actie}        nr = deur (0 = alle in de zones van de code); actie 'o' open,
+//                                                          'd' dicht, 'q' opvragen → JSON van de boot
 //                 De code gaat alleen in de POST-body (nooit in de URL/logs). De boordcomputer controleert hem
 //                 (gehasht) en remt zelf; de relay remt daarnaast per IP en per boot.
 //
@@ -62,7 +63,7 @@ function toon(j){if(j.t==='slot_code_fout'){sessionStorage.removeItem('slotpin')
  if(j.t==='slot_fout'){$('m').textContent=j.m;return;}
  sessionStorage.setItem('slotpin',$('pin').value.trim());$('in').hidden=true;$('m').textContent=(j.wie?j.wie+': ':'')+(j.oms||'');
  let h='';for(const s of j.s){const k=s.w?'w':(s.d?'dicht':'open');
-  h+='<div class="rij"><b>'+esc(s.naam)+'</b><span class="'+k+'">'+(s.w?'LET OP':(s.d?'DICHT':'OPEN'))+'</span>';
+  h+='<div class="rij"><b>'+esc(s.naam)+(s.zn?'<br><small style="opacity:.6">'+esc(s.zn)+'</small>':'')+'</b><span class="'+k+'">'+(s.w?'LET OP':(s.d?'DICHT':'OPEN'))+'</span>';
   if(s.d&&s.om)h+='<button onclick="vraag(\\'o\\','+s.nr+')">OPEN</button>';if(!s.d&&s.dm)h+='<button onclick="vraag(\\'d\\','+s.nr+')">DICHT</button>';h+='</div>';}
  $('lijst').innerHTML=h||'<p>Geen sloten voor deze code.</p>';$('alle').hidden=j.s.length<2;}
 function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
@@ -291,7 +292,7 @@ export default {
       if (req.method !== 'POST') return new Response(SLOT_PAGINA, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...CORS } });
       let b = {};
       try { b = await req.json(); } catch { return json({ t: 'slot_fout', m: 'Ongeldig verzoek.' }, 400); }
-      const id = String(b.boot || '').toLowerCase(), pin = String(b.pin || ''), nr = Math.max(0, Math.min(16, parseInt(b.nr, 10) || 0));
+      const id = String(b.boot || '').toLowerCase(), pin = String(b.pin || ''), nr = Math.max(0, Math.min(32, parseInt(b.nr, 10) || 0));   // deur-id (0.2.261230.2: tot 24 deuren)
       const actie = ['o', 'd'].includes(b.actie) ? b.actie : 'q';
       if (!/^[0-9a-f]{32}$/.test(id)) return json({ t: 'slot_fout', m: 'Onbekende boot.' }, 400);
       if (!/^[0-9]{6}$/.test(pin)) return json({ t: 'slot_code_fout', sec: 0 }, 403);

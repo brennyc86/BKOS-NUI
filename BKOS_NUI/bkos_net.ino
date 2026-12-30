@@ -1321,12 +1321,15 @@ static void _stuur_io_naam(const char* naam, uint8_t staat, uint8_t match_type) 
 // eigen veiligheidsregels toepast. Dus ook een gekoppelde slave stuurt zijn eigen modules gewoon aan.
 static void _kanaal_zet(int k, uint8_t staat) {   // staat = IO_AAN / IO_UIT / NET_IO_TOGGLE
     if (k < 0 || k >= io_totaal()) return;
-    {   // Slot-uitgang: via de slotlogica (master beslist, logboek). Alle aanroepers zijn het toestel zelf
-        // (IO-scherm, ook van een slave) of de eigenaar (IO-tab webapp, alleen NIVEAU_EIGENAAR).
-        int sn = slot_uitgang_nr(k);
-        if (sn) {
-            bool dicht = (staat == NET_IO_TOGGLE) ? !slot_dicht[sn] : (staat == IO_AAN || staat == IO_INV_AAN);
-            slot_zet(sn, dicht, "IO-bediening");
+    {   // Slot-uitgang: via de slotlogica (master beslist, logboek). Aanroepers zijn het toestel zelf (IO-scherm, ook
+        // van een slave) of de eigenaar (IO-tab webapp). Veilig gekozen: de regels van een boordcomputer (afsluiten
+        // altijd, openen volgens modus + zones van dit apparaat; zonder pincode, dus anders niet).
+        if (slot_is_uitgang(k)) {
+            int id = slot_deur_van_kanaal(k);
+            if (id) {
+                bool dicht = (staat == NET_IO_TOGGLE) ? !slot_is_dicht(id) : (staat == IO_AAN || staat == IO_INV_AAN);
+                slot_scherm_zet(id, dicht, "", "IO-bediening", nullptr, nullptr, nullptr);
+            }
             return;
         }
     }

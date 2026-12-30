@@ -1773,7 +1773,7 @@ void io_apparaat_toggle(const char* prefix) {
     for (int i = 0; i < n; i++) {
         if (io_richting[i] == IO_RICHTING_IN) continue;  // ingang: nooit aansturen
         if (!io_naam_match(i, prefix)) continue;
-        if (slot_uitgang_nr(i)) continue;   // slot: nooit via een paneelknop/spraak/naam, alleen via slot_zet()
+        if (slot_is_uitgang(i)) continue;   // slot: nooit via een paneelknop/spraak/naam, alleen via de slotlogica
         if (io_is_lokaal(i)) {
             io_output[i]    = nieuw;
             io_gewijzigd[i] = true;

@@ -191,13 +191,26 @@ int smarthome_opdracht(const char* c, const char* bron, char* uit, size_t n) {
             return 403;
         }
         int nr = 0;
-        if (z.rest[0]) {   // "voordeur afsluiten": slot met die naam
-            for (int i = 0; i < SLOT_MAX && !nr; i++) {
-                int k = slot_nr_op(i); if (!k) break;
+        if (z.rest[0]) {   // "voordeur afsluiten": deur met die naam (of een zone met die naam: alle deuren daarvan)
+            int zone = -1;
+            for (int i = 0; i < SLOT_DEUR_MAX && !nr; i++) {
+                int k = slot_id_op(i); if (!k) break;
                 char lbl[SLOT_NAAM_LEN + 8]; slot_label(k, lbl, sizeof(lbl));
                 if (shz_naam_gelijk(z.rest, lbl)) nr = k;
             }
-            if (!nr) { snprintf(uit, n, "Ik ken geen slot dat %s heet.", z.rest); return 404; }
+            for (int zz = 0; zz <= SLOT_ZONE_MAX && !nr && zone < 0; zz++) {
+                char zl[SLOT_NAAM_LEN]; slot_zone_label(zz, zl, sizeof(zl));
+                if (((slot_zones_in_gebruik() >> zz) & 1) && shz_naam_gelijk(z.rest, zl)) zone = zz;
+            }
+            if (!nr && zone < 0) { snprintf(uit, n, "Ik ken geen slot dat %s heet.", z.rest); return 404; }
+            if (zone >= 0) {
+                char bron2[32]; snprintf(bron2, sizeof(bron2), "spraak (%s)", bron ? bron : "?");
+                for (int i = 0; i < SLOT_DEUR_MAX; i++) { int k = slot_id_op(i); if (!k) break; if (slot_zone(k) == zone) slot_zet(k, true, bron2); }
+                _sh_klaar(c, bron);
+                char zl[SLOT_NAAM_LEN]; slot_zone_label(zone, zl, sizeof(zl));
+                snprintf(uit, n, "%s gaat op slot.", zl);
+                return 200;
+            }
         }
         char bron2[32]; snprintf(bron2, sizeof(bron2), "spraak (%s)", bron ? bron : "?");
         slot_zet(nr, true, bron2);

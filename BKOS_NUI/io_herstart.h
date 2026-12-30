@@ -90,7 +90,7 @@ static inline void _ihs_stuur_reeks(const IhsBus& bus, int n, F bit_j, uint8_t* 
 // Spiegelsessie. Verwacht: "IO\n" is al verstuurd en de eerste PCK is gegeven (zie io_boot_spiegel in io.ino).
 // k0 = eerste schatting (minstens 40 = 5 modules), cap = maximum (io_kanalen_max of 240). Daarna stuurt de
 // aanroeper '\n' (de tweede PCK). Bij ok == false (geen enkel antwoord) is er niets geschoven dat telt.
-static inline void ihs_spiegel(const IhsBus& bus, int k0, int cap, IhsBitFn bit, void* bctx, IhsResultaat* r) {
+static inline void ihs_spiegel(const IhsBus& bus, int k0, int cap, IhsBitFn bit_fn, void* bctx, IhsResultaat* r) {
     memset(r, 0, sizeof(*r));
     if (cap > IHS_MAX_K) cap = IHS_MAX_K;
     if (cap < 8) cap = 8;
@@ -118,7 +118,7 @@ static inline void ihs_spiegel(const IhsBus& bus, int k0, int cap, IhsBitFn bit,
         uint8_t* uit = r->uit;
         _ihs_stuur_reeks(bus, kk, [&](int j) {
             int p = kk - 1 - j;
-            int b = bit(bctx, p, ihs_bit(lees, p)) ? 1 : 0;
+            int b = bit_fn(bctx, p, ihs_bit(lees, p)) ? 1 : 0;
             ihs_zet(uit, p, b);
             return b;
         }, lees, &S, &R, &gemist);

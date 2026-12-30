@@ -412,7 +412,7 @@ static void _slot_cmd(uint8_t num, const String& t) {
     if (!eig) {
         String p = _veld_uit(t, "p");
         if (!p.length()) {   // nog geen code: alleen laten weten of er sloten zijn (knop tonen), telt niet als poging
-            String r = F("{\"t\":\"sloten_info\",\"n\":"); r += slot_aantal(); r += '}';
+            String r = F("{\"t\":\"sloten_info\",\"n\":"); r += slot_aantal(); r += F(",\"st\":"); r += slot_staat_alle(); r += '}';
             _tx(num, r); return;
         }
         uint8_t pid[6];

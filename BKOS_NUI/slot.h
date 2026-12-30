@@ -89,6 +89,11 @@ int  slot_alle_wissel(const char* bron, int* overgeslagen);   // kort tikken op 
 int  slot_staat_zones(uint32_t zones);   // als slot_staat_alle, alleen deuren in deze zones (bit z = zone z)
 bool slot_waarschuwing_zones(uint32_t zones);
 int  slot_zones_zet(uint32_t zones, int dicht, const char* bron, int* overgeslagen);   // 1 dicht, 0 open, -1 wissel (slotknoppen)
+// Slotknop (0.2.261230.9): één deur (id > 0) of alle deuren in `zones` (id 0), met of zonder code. Openen met een
+// code opent alles van de knop waar de code (of de pincode van de eigenaar) toegang toe geeft. Zelfde uitkomsten
+// als slot_scherm_zet; een slave stuurt de zones mee naar de master.
+int  slot_knop_zet(uint32_t zones, int id, bool dicht, const char* pin, const char* bron, int* overgeslagen, int* reden, uint32_t* wacht);
+bool slot_knop_direct(uint32_t zones, int id);   // alles van deze knop gaat zonder code open (lampje groen)
 void slot_zones_zet_eigenaar(uint32_t zones, int dicht, const char* bron);   // idem, eigenaar (webapp): geen zone-/codecontrole
 #define SLOT_ZONES_ALLE 0xFFFFFFFFul   // alle zones = hele boot
 int  slot_eigen_comp();               // computernummer zoals het slot het gebruikt (ook als de koppeling even weg is)

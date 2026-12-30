@@ -20,6 +20,7 @@
 #include "screen_huisnaam.h"
 #include "bkos_online.h"
 #include "screen_haven.h"
+#include "screen_slot.h"         // slotknop: tik/lang, pincodescherm
 #include "lamp_menu.h"          // lang indrukken op een lampgroep: kleur per groep
 #include "haven_achtergrond.h"
 #include "screen_bestanden.h"
@@ -112,6 +113,7 @@ static void _gui_taak(void*) {
         bkos_gui_spoor("gui:io");
         io_loop();
         slot_loop();       // sloten: uitgangen + voeler bewaken (slot.cpp)
+        slot_ui_loop();    // slotknop: antwoord van de master op een code (screen_slot.ino)
         bkos_gui_spoor("gui:ntp/ota/post");
         ntp_loop();
         ota_loop();
@@ -212,6 +214,7 @@ static void _gui_taak(void*) {
                         break;
                 }
             }
+            if (slot_pin_wacht) pin_overlay_herteken();   // pincodescherm van een slot blijft bovenop
             tft_flush(true);   // dubbele buffering (indien actief): volledige hertekening direct tonen
         }
 
@@ -226,11 +229,15 @@ static void _gui_taak(void*) {
         if (!aanraking_vast) lang_druk_verwerkt = false;
         // Uitgestelde tik op een lampgroep (lamp_menu.h): pas bij loslaten schakelen
         if (!aanraking_vast && vorige_touch) lamp_tik_los(ts_x - touch_start_x, ts_y - touch_start_y);
+        if (!aanraking_vast && vorige_touch) slot_tik_los(ts_x - touch_start_x, ts_y - touch_start_y);   // slotknop
 
         // Lang indrukken detectie (vóór debounce verwerking)
         if (aanraking_vast && !lang_druk_verwerkt &&
             millis() - touch_start_ms >= LANG_DRUK_MS) {
-            if (actief_scherm == SCREEN_HAVEN) {
+            if (slot_lang_indruk()) {   // slotknop lang ingedrukt: overzicht van alle sloten
+                lang_druk_verwerkt = true;
+                touch_verwerkt     = true;
+            } else if (actief_scherm == SCREEN_HAVEN) {
                 lang_druk_verwerkt = true;
                 touch_verwerkt     = true;
                 lamp_lang_indruk();   // lampgroep-tegel: kleur voor alleen die groep
@@ -265,7 +272,9 @@ static void _gui_taak(void*) {
                 // met de boordcomputer-pincode als de app vergrendeld is) — zolang
                 // die pincode-overlay op het scherm staat, gaan tikken daar juist
                 // wél naartoe (en NIET naar de app eronder).
-                if (_fs_app_pin_wacht && pin_overlay_actief) {
+                if (slot_pin_wacht && pin_overlay_actief) {   // pincodescherm van een slot: gaat voor alles
+                    slot_pin_run(ts_x, ts_y);
+                } else if (_fs_app_pin_wacht && pin_overlay_actief) {
                     if (pin_overlay_run(ts_x, ts_y)) {
                         _fs_app_pin_wacht = false;
                         if (config_ontgrendeld) {
@@ -887,6 +896,7 @@ void hw_loop() {
 
     io_loop();
     slot_loop();
+    slot_ui_loop();
     ntp_loop();
     ota_loop();
     post_loop();
@@ -968,6 +978,7 @@ void hw_loop() {
                     break;
             }
         }
+        if (slot_pin_wacht) pin_overlay_herteken();
         if (tft_actief) tft_helderheid_zet(tft_helderheid);
     }
 
@@ -980,10 +991,14 @@ void hw_loop() {
     }
     if (!aanraking_vast) lang_druk_verwerkt = false;
     if (!aanraking_vast && vorige_touch) lamp_tik_los(ts_x - touch_start_x, ts_y - touch_start_y);
+    if (!aanraking_vast && vorige_touch) slot_tik_los(ts_x - touch_start_x, ts_y - touch_start_y);   // slotknop
 
     if (aanraking_vast && !lang_druk_verwerkt &&
         millis() - touch_start_ms >= LANG_DRUK_MS) {
-        if (actief_scherm == SCREEN_HAVEN) {
+        if (slot_lang_indruk()) {   // slotknop lang ingedrukt: overzicht van alle sloten
+            lang_druk_verwerkt = true;
+            touch_verwerkt     = true;
+        } else if (actief_scherm == SCREEN_HAVEN) {
             lang_druk_verwerkt = true;
             touch_verwerkt     = true;
             lamp_lang_indruk();
@@ -1016,7 +1031,9 @@ void hw_loop() {
             // uitgang is de lang-druk verderop (evt. met de pincode als de
             // app vergrendeld is) — zolang die pincode-overlay op het scherm
             // staat, gaan tikken daar juist wél naartoe.
-            if (_fs_app_pin_wacht && pin_overlay_actief) {
+            if (slot_pin_wacht && pin_overlay_actief) {   // pincodescherm van een slot: gaat voor alles
+                slot_pin_run(ts_x, ts_y);
+            } else if (_fs_app_pin_wacht && pin_overlay_actief) {
                 if (pin_overlay_run(ts_x, ts_y)) {
                     _fs_app_pin_wacht = false;
                     if (config_ontgrendeld) {

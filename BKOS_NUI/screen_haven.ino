@@ -13,11 +13,10 @@
 #include "haven_achtergrond.h"
 #include "kamerpaneel.h"     // KAMER | HUIS (0.2.261230.6)
 #include "slot.h"
-#include "screen_slot.h"     // slot_knop_actie()
+#include "screen_slot.h"     // slotknop: tik = wissel, lang = overzicht
 #include "screen_config.h"   // config_ontgrendeld, pin_vereist_tonen()
 
 // Bijzondere tegels in hv_paneel_idx[] (naast huispaneel-indices 0..29 en kamerapparaten 1000+i)
-#define HV_IDX_SLOT   (-2)    // slottegel: alle sloten (HUIS) of die van de kamer (KAMER)
 #define HV_IDX_INST   (-3)    // KAMER: kamerpaneel instellen
 #define HV_IDX_KAMER  1000
 
@@ -144,6 +143,45 @@ static int hv_max_scroll = 0;
 static uint32_t _hv_slot_zones() { return kamer_modus ? kamer_slot_zones(-1) : SLOT_ZONES_ALLE; }
 static int _hv_verlicht_totaal() {
     return hv_lamp_cnt + hv_licht_paneel_cnt + (hv_overig_aanwezig ? 1 : 0);
+}
+
+// ─── SLOTEN-vak (0.2.261230.9, wens Brendan): eigen zone met rand en kop, los van verlichting en apparaten ──
+// Eén rij knoppen: de groepsknop (HUIS = alle sloten, KAMER = de sloten van deze kamer) en per slot een knop.
+// Past niet alles, dan als laatste "+N MEER" (overzicht). Tik = wissel, lang = overzicht (screen_slot.h).
+#if SCREEN_SMALL
+  #define HV_SL_K   3
+  #define HV_SL_TH  UI_SCY(62)
+#else
+  #define HV_SL_K   ((TFT_W >= 700) ? 4 : 3)
+  #define HV_SL_TH  UI_SCY(88)
+#endif
+#define HV_SL_PAD   6
+#define HV_SL_VAK_H (HV_SECTIE_H + HV_SL_TH + HV_SL_PAD + 2)
+static int hv_sl_ids[4];             // 0 = groepsknop, > 0 = deur, -1 = MEER
+static int hv_sl_cnt = 0, hv_sl_meer = 0;
+static int _hv_vak_x = -1, _hv_vak_y = 0, _hv_vak_w = 0;
+static uint32_t _hv_vak_som = 0;
+static int _hv_vak_h() { return hv_sl_cnt ? HV_SL_VAK_H + HV_GAP : 0; }
+static int _hv_sl_tw(int w) { return (w - (HV_SL_K + 1) * HV_SL_PAD) / HV_SL_K; }
+static void _hv_sl_scan() {
+    uint32_t z = _hv_slot_zones();
+    int ids[SLOT_DEUR_MAX], n = 0;
+    for (int i = 0; i < slot_aantal() && n < SLOT_DEUR_MAX; i++) { int id = slot_id_op(i); if (id && ((z >> slot_zone(id)) & 1)) ids[n++] = id; }
+    hv_sl_cnt = 0; hv_sl_meer = 0;
+    if (n == 1) hv_sl_ids[hv_sl_cnt++] = ids[0];   // één slot: de groepsknop is dat slot
+    if (n < 2) return;
+    hv_sl_ids[hv_sl_cnt++] = 0;
+    int toon = (n <= HV_SL_K - 1) ? n : HV_SL_K - 2;
+    for (int i = 0; i < toon; i++) hv_sl_ids[hv_sl_cnt++] = ids[i];
+    if (toon < n) { hv_sl_ids[hv_sl_cnt++] = -1; hv_sl_meer = n - toon; }
+}
+static uint32_t _hv_vak_som_nu() {
+    uint32_t z = _hv_slot_zones(), s = slot_status_som() * 31u + (uint32_t)slot_staat_zones(z);
+    for (int i = 0; i < hv_sl_cnt; i++) {
+        int id = hv_sl_ids[i];
+        s = s * 7u + (uint32_t)(id < 0 ? 0 : (slot_knop_direct(id ? SLOT_ZONES_ALLE : z, id) ? 1 : 2));
+    }
+    return s;
 }
 
 // ─── Fototegels op volle resolutie ──────────────────────────────────────────
@@ -302,8 +340,6 @@ static void _hv_scan() {
 
     hv_paneel_cnt = 0;
     hv_licht_paneel_cnt = 0;
-    // Slottegel vooraan bij de apparaten: HUIS = alle sloten, KAMER = de sloten in de zones van deze computer
-    if (hv_paneel_idx && slot_staat_zones(_hv_slot_zones()) > 0) hv_paneel_idx[hv_paneel_cnt++] = HV_IDX_SLOT;
     int pn = kamer_modus ? KP_APP_MAX : huispaneel_aantal();
     for (int i = 0; i < pn; i++) {
         if (kamer_modus && !kamer_eigen.app[i][0]) continue;
@@ -320,6 +356,7 @@ static void _hv_scan() {
     if (kamer_modus && hv_paneel_idx) hv_paneel_idx[hv_paneel_cnt++] = HV_IDX_INST;   // altijd als laatste
 
     hv_overig_aanwezig = io_hoofdverlichting_aanwezig() && (!kamer_modus || kamer_eigen.ov);
+    _hv_sl_scan();
 }
 
 // Tegelrand: fotovulling + afgeronde hoeken + rand/accent-balk (aan-status).
@@ -659,26 +696,52 @@ static const char* _hv_naam(int idx) {
     return idx >= 0 ? huispaneel_knop_naam(idx) : "";
 }
 
-// Slottegel (Brendan, .6): groot hangslot in de slotkleur (groen open, rood dicht, geel deels), tik = wissel.
-static bool _hv_pin_wacht = false;
-static int _hv_slot_x = -1, _hv_slot_y = 0, _hv_slot_w = 0, _hv_slot_h = 0;
-static uint32_t _hv_slot_som = 0;
-static void _hv_slot_tegel_teken(int x, int y, int w, int h) {
-    _hv_slot_x = x; _hv_slot_y = y; _hv_slot_w = w; _hv_slot_h = h; _hv_slot_som = slot_status_som();
-    uint32_t z = _hv_slot_zones();
-    int st = slot_staat_zones(z);
-    bool wa = slot_waarschuwing_zones(z);
-    uint16_t k = slot_staat_kleur(st, wa);
+static bool _hv_pin_wacht = false;   // pincode voor KAMER INSTELLEN
+static void _hv_sl_tegel(int i, int x, int y, int w, int h) {
+    int id = hv_sl_ids[i];
     _hv_tile_frame(x, y, w, h, false);
-    tft.fillRoundRect(x + 2, y + 2, w - 4, 5, 2, k);   // kleurbalk bovenin: ook van een afstand te zien
-    int sc = constrain(min(w, h) / 34, 1, 4);
-    int iw = 16 * sc;
-    slot_icoon(x + (w - iw) / 2, y + h * 2 / 5 + 2 * sc, st == 3, k, sc);
-    const char* lbl = wa ? "LET OP" : (st == 3 ? "DICHT" : (st == 1 ? "OPEN" : "DEELS"));
-    tft.setTextSize(w >= 90 ? 2 : 1); tft.setTextColor(k);
-    int tw = strlen(lbl) * (w >= 90 ? 12 : 6);
-    tft.setCursor(x + (w - tw) / 2, y + h - (w >= 90 ? 22 : 14));
-    tft.print(lbl);
+    if (id < 0) {   // MEER: naar het overzicht
+        char t[8]; snprintf(t, sizeof(t), "+%d", hv_sl_meer);
+        tft.setTextSize(2); tft.setTextColor(C_TEXT);
+        tft.setCursor(x + (w - (int)strlen(t) * 12) / 2, y + h / 2 - 14); tft.print(t);
+        tft.setTextSize(1); tft.setTextColor(HV_CONTENT_UIT);
+        tft.setCursor(x + (w - 24) / 2, y + h / 2 + 8); tft.print("MEER");
+        return;
+    }
+    uint32_t z = _hv_slot_zones();
+    char naam[SLOT_NAAM_LEN + 8];
+    int st; bool let;
+    if (id == 0) { st = slot_staat_zones(z); let = slot_waarschuwing_zones(z); snprintf(naam, sizeof(naam), kamer_modus ? "KAMER" : "ALLES"); }
+    else         { st = slot_is_dicht(id) ? 3 : 1; let = slot_waarschuwing(id); slot_label(id, naam, sizeof(naam)); }
+    slot_knop_inhoud(x, y, w, h, st, let, slot_knop_direct(id ? SLOT_ZONES_ALLE : z, id), naam, HV_CONTENT_UIT);
+}
+static void _hv_sl_tegels() {
+    int tw = _hv_sl_tw(_hv_vak_w), ty = _hv_vak_y + HV_SECTIE_H + 2;
+    for (int i = 0; i < hv_sl_cnt; i++) _hv_sl_tegel(i, _hv_vak_x + HV_SL_PAD + i * (tw + HV_SL_PAD), ty, tw, HV_SL_TH);
+    _hv_vak_som = _hv_vak_som_nu();
+}
+static void _hv_slotvak_teken(int x0, int y, int w) {
+    _hv_vak_x = -1;
+    if (!hv_sl_cnt || y + HV_SL_VAK_H <= HV_START_Y || y >= HV_LIST_BOT) return;
+    _hv_vak_x = x0; _hv_vak_y = y; _hv_vak_w = w;
+    tft.drawRoundRect(x0, y, w, HV_SL_VAK_H, 10, C_TEXT_DIM);
+    tft.drawRoundRect(x0 + 1, y + 1, w - 2, HV_SL_VAK_H - 2, 9, C_TEXT_DIM);
+    tft.setTextSize(1); tft.setTextColor(C_TEXT);
+    tft.setCursor(x0 + 10, y + 6); tft.print(kamer_modus ? "SLOTEN - KAMER" : "SLOTEN");
+    _hv_sl_tegels();
+}
+// Tik in het vak: slotknop (pas bij loslaten wisselen; lang = overzicht). true = afgehandeld.
+static bool _hv_slotvak_tik(int x, int y) {
+    if (_hv_vak_x < 0) return false;
+    int tw = _hv_sl_tw(_hv_vak_w), ty = _hv_vak_y + HV_SECTIE_H + 2, rx = x - _hv_vak_x - HV_SL_PAD;
+    if (y < _hv_vak_y || y >= _hv_vak_y + HV_SL_VAK_H || x < _hv_vak_x || x >= _hv_vak_x + _hv_vak_w) return false;
+    if (y < ty || y >= ty + HV_SL_TH || rx < 0 || rx % (tw + HV_SL_PAD) >= tw) return true;   // rand/kop: niets
+    int i = rx / (tw + HV_SL_PAD);
+    if (i >= hv_sl_cnt) return true;
+    int id = hv_sl_ids[i];
+    if (id < 0) screen_slot_open(false);
+    else slot_tik_uitstellen(id ? SLOT_ZONES_ALLE : _hv_slot_zones(), id);
+    return true;
 }
 static void _hv_inst_tegel_teken(int x, int y, int w, int h) {
     _hv_tile_frame(x, y, w, h, false);
@@ -694,7 +757,6 @@ static void _hv_inst_tegel_teken(int x, int y, int w, int h) {
 
 static void _hv_paneel_teken(int paneel_idx, int x, int y, int w, int h) {
     if (_hv_pin_wacht && pin_overlay_actief) return;   // niet over de pincode-invoer heen tekenen
-    if (paneel_idx == HV_IDX_SLOT) { _hv_slot_tegel_teken(x, y, w, h); return; }
     if (paneel_idx == HV_IDX_INST) { _hv_inst_tegel_teken(x, y, w, h); return; }
     const char* naam = _hv_naam(paneel_idx);
     byte s3 = (io_totaal() > 0 || paneel_idx >= HUISPANEEL_KNOP_MAX) ? io_apparaat_staat3(naam) : (dev_lokaal_huis[paneel_idx] ? 2 : 0);
@@ -703,7 +765,6 @@ static void _hv_paneel_teken(int paneel_idx, int x, int y, int w, int h) {
 }
 
 static void _hv_paneel_toggle(int paneel_idx) {
-    if (paneel_idx == HV_IDX_SLOT) { slot_knop_actie(_hv_slot_zones(), -1); return; }
     if (paneel_idx == HV_IDX_INST) {
         if (!config_ontgrendeld) { _hv_pin_wacht = true; pin_vereist_tonen(); return; }
         actief_scherm = SCREEN_KAMERPANEEL; scherm_bouwen = true; return;
@@ -790,12 +851,16 @@ static int _hv_verlichting_teken(int x0, int w, int y_top, int cols, int tile_w)
 // HV_APP_MAX_ZICHTBAAR (9) tegels; de rest van hv_paneel_idx[] bestaat al in
 // de data voor een latere paginering. Gedeeld door teken() en de tik-hittest
 // zodat de vierkantgrootte/positie nooit uit de pas kan lopen.
+// Onder het SLOTEN-vak (als er sloten zijn); zoveel rijen als nodig (max 3), zo groot als past.
+static int _hv_app_rijen() { return constrain((hv_paneel_cnt + HV_APP_COLS - 1) / HV_APP_COLS, 1, HV_APP_ROWS); }
 static void _hv_app_layout(int x0, int w, int* sq, int* grid_top) {
-    *grid_top = HV_START_Y + HV_SECTIE_H;
+    (void)x0;
+    *grid_top = HV_START_Y + _hv_vak_h() + HV_SECTIE_H;
     int beschikbaar_w = w - HV_APP_NAV_RESERVE;
     int sq_w = (beschikbaar_w - (HV_APP_COLS - 1) * HV_GAP) / HV_APP_COLS;
+    int r = _hv_app_rijen();
     int beschikbaar_h = HV_LIST_BOT - *grid_top;
-    int sq_h = (beschikbaar_h - (HV_APP_ROWS - 1) * HV_GAP) / HV_APP_ROWS;
+    int sq_h = (beschikbaar_h - (r - 1) * HV_GAP) / r;
     *sq = min(sq_w, sq_h);
 }
 
@@ -806,12 +871,14 @@ static void _hv_app_tegel_rect(int x0, int grid_top, int sq, int i, int* tx, int
 }
 
 static void _hv_apparaten_teken(int x0, int w) {
-    tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
-    tft.setCursor(x0, HV_START_Y + 4); tft.print("APPARATEN");
-
+    _hv_slotvak_teken(x0, HV_START_Y, w - HV_APP_NAV_RESERVE);
     int sq, grid_top;
     _hv_app_layout(x0, w, &sq, &grid_top);
-    int zichtbaar = min(hv_paneel_cnt, HV_APP_MAX_ZICHTBAAR);
+    if (hv_paneel_cnt > 0) {
+        tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+        tft.setCursor(x0, grid_top - HV_SECTIE_H + 4); tft.print("APPARATEN");
+    }
+    int zichtbaar = min(hv_paneel_cnt, _hv_app_rijen() * HV_APP_COLS);
     for (int i = 0; i < zichtbaar; i++) {
         int tx, ty; _hv_app_tegel_rect(x0, grid_top, sq, i, &tx, &ty);
         _hv_paneel_teken(hv_paneel_idx[i], tx, ty, sq, sq);
@@ -833,9 +900,10 @@ void haven_terug_knop_teken(int y0) {
 // Lidfuncties i.p.v. vrije functies met _HvsLay in de signatuur: die laatste zet de Arduino-
 // prototypegenerator bovenaan het sketch, vóór deze struct (brak WROOM/CYD sinds november).
 struct _HvsLay {
-    int grid_top, lamp_w, apps_lbl_y, app_grid_top, app_sq, hoogte;
+    int l_top, grid_top, lamp_w, apps_lbl_y, app_grid_top, app_sq, hoogte;
     void maak(int y0) {
-        grid_top = HV_VERLICHT_GRID_TOP(y0, HVS_W);
+        l_top    = y0 + _hv_vak_h();   // SLOTEN-vak bovenaan
+        grid_top = HV_VERLICHT_GRID_TOP(l_top, HVS_W);
         lamp_w   = (HVS_W - HV_GAP) / 2;
         int rijen  = (_hv_verlicht_totaal() + 1) / 2;
         int na     = grid_top + rijen * (HV_TILE_H + HV_GAP);
@@ -853,7 +921,7 @@ struct _HvsLay {
 #endif
 
 void screen_haven_teken() {
-    _hv_slot_x = -1;
+    _hv_vak_x = -1;
     _hv_scan();
 #if SCREEN_SMALL
     {
@@ -862,7 +930,8 @@ void screen_haven_teken() {
         _HvsLay L; L.maak(y0);
         hv_max_scroll = max(0, (HV_START_Y + L.hoogte + 8) - HV_LIST_BOT);
         if (hv_scroll_y > hv_max_scroll) { hv_scroll_y = hv_max_scroll; y0 = HV_START_Y - hv_scroll_y; L.maak(y0); }
-        _hv_verlichting_teken(HVS_X0, HVS_W, y0, 2, L.lamp_w);
+        _hv_slotvak_teken(HVS_X0, y0, HVS_W);
+        _hv_verlichting_teken(HVS_X0, HVS_W, L.l_top, 2, L.lamp_w);
         if (hv_paneel_cnt > 0) {
             if (L.apps_lbl_y + HV_SECTIE_H > HV_START_Y && L.apps_lbl_y < HV_LIST_BOT) {
                 tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
@@ -935,6 +1004,7 @@ void screen_haven_run(int x, int y, bool aanraking) {
         if (aanraking && lamp_menu_run(x, y)) scherm_bouwen = true;
         return;
     }
+    if (slot_pin_wacht) return;   // pincodescherm van een slot (hardware.ino stuurt de tikken daarheen)
     if (_hv_pin_wacht && pin_overlay_actief) {   // pincode voor KAMER INSTELLEN
         if (aanraking && pin_overlay_run(x, y)) {
             _hv_pin_wacht = false;
@@ -945,10 +1015,17 @@ void screen_haven_run(int x, int y, bool aanraking) {
     }
     if (!aanraking) {
         haven_achtergrond_tick();
-        // Slottegel bijwerken als een slot elders open/dicht ging (andere computer, webapp, statusbalk)
-        if (_hv_slot_x >= 0 && slot_status_som() != _hv_slot_som && !lamp_menu_open() && !(_hv_pin_wacht && pin_overlay_actief)) {
-            if (_hv_slot_y >= HV_START_Y && _hv_slot_y + _hv_slot_h <= HV_LIST_BOT) _hv_slot_tegel_teken(_hv_slot_x, _hv_slot_y, _hv_slot_w, _hv_slot_h);
-            else _hv_slot_som = slot_status_som();   // (deels) buiten beeld: komt bij de volgende hertekening goed
+        // SLOTEN-vak bijwerken als een slot open/dicht ging (hier, andere computer, webapp) of de toegang wijzigde
+        static unsigned long vak_ms = 0;
+        if (_hv_vak_x >= 0 && millis() - vak_ms >= 250 && !lamp_menu_open() && !pin_overlay_actief && !sb_paneel_open) {
+            vak_ms = millis();
+            if (_hv_vak_som_nu() != _hv_vak_som) {
+                int oud[4], on = hv_sl_cnt; memcpy(oud, hv_sl_ids, sizeof(oud));
+                _hv_sl_scan();
+                if (on != hv_sl_cnt || memcmp(oud, hv_sl_ids, on * sizeof(int))) scherm_bouwen = true;   // andere knoppen
+                else if (_hv_vak_y >= HV_START_Y && _hv_vak_y + HV_SL_VAK_H <= HV_LIST_BOT) _hv_sl_tegels();
+                else _hv_vak_som = _hv_vak_som_nu();   // (deels) buiten beeld: komt bij de volgende hertekening goed
+            }
         }
         return;
     }
@@ -997,7 +1074,13 @@ void screen_haven_run(int x, int y, bool aanraking) {
     _hv_layout(col_w, &cols_l, &tw_l);
 #endif
 
+    if (_hv_slotvak_tik(x, y)) return;   // SLOTEN-vak
+
     int y0 = HV_START_Y - hv_scroll_y;
+#if SCREEN_SMALL
+    const int yv = y0;          // begin van de kolom (APPARATEN-indeling)
+    y0 += _hv_vak_h();          // VERLICHTING staat onder het SLOTEN-vak
+#endif
 
     // ── VERLICHTING: ALGEMEEN-rij (WIT, ROOD, ALLES AAN, ALLES UIT) ──
     // Gerichte hertekening i.p.v. screen_haven_teken(): de achtergrondfoto
@@ -1063,7 +1146,7 @@ void screen_haven_run(int x, int y, bool aanraking) {
 #if SCREEN_SMALL
     // ── APPARATEN (staand: scrollt mee, 3 naast elkaar) ──
     {
-        _HvsLay L; L.maak(y0);
+        _HvsLay L; L.maak(yv);
         for (int i = 0; i < hv_paneel_cnt; i++) {
             int tx, ty; L.app_rect(i, &tx, &ty);
             if (x >= tx && x < tx + L.app_sq && y >= ty && y < ty + L.app_sq) {
@@ -1078,7 +1161,7 @@ void screen_haven_run(int x, int y, bool aanraking) {
     // ── APPARATEN (vast 3x3-raster, geen scroll-offset in de y-berekening) ──
     int app_sq, app_grid_top;
     _hv_app_layout(right_x, col_w, &app_sq, &app_grid_top);
-    int app_zichtbaar = min(hv_paneel_cnt, HV_APP_MAX_ZICHTBAAR);
+    int app_zichtbaar = min(hv_paneel_cnt, _hv_app_rijen() * HV_APP_COLS);
     if (y >= app_grid_top && x >= right_x) {
         int row  = (y - app_grid_top) / (app_sq + HV_GAP);
         int rely = (y - app_grid_top) % (app_sq + HV_GAP);

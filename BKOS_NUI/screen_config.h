@@ -46,6 +46,11 @@ void screen_config_rijen_teken();
 void screen_config_toetsenbord_teken();
 bool screen_config_toetsenbord_run(int x, int y);
 void pin_vereist_tonen();
+// Code voor een slot (0.2.261230.9): zelfde pincodescherm, maar 4 of 6 cijfers en geen eigen controle.
+// Na OK staat de code in pin_slot_code (leeg = geannuleerd) en geeft pin_overlay_run true.
+extern char pin_slot_code[7];
+void pin_slot_tonen(const char* melding, bool fout);
+void pin_overlay_herteken();   // na een volledige hertekening van het scherm eronder
 void screen_config_computernaam_bewerken();   // vanaf NETWERK: CONFIG → BOOT met toetsenbord voor de computernaam
 bool pin_overlay_run(int x, int y);
 void pin_lezen_pub(char* buf, int len);    // public wrapper

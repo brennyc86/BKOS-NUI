@@ -87,25 +87,34 @@ Prioriteiten (Brendan, 30-12-2026), in deze volgorde gebouwd:
 ## Bediening
 - **Kleuren (vanaf 0.2.261230.6, overal gelijk: statusbalk, overzicht, huispaneel, webapp)**: groen = open,
   rood = dicht, geel = deels open/deels dicht, paars = LET OP (moet dicht, voeler bevestigt het niet).
-- **Hangslot in de statusbalk** (vanaf .6): tikken opent het uitklappaneel, net als bij updates en wifi. Daar staat
-  de rij SLOTEN (hele boot) met twee grote knoppen **OPEN** en **DICHT**, en als dit scherm een eigen kamer met
-  sloten heeft ook SLOTEN KAMER. Elders op de rij tikken = overzicht. OPEN opent wat deze computer zonder code mag;
-  mag een deur niet, dan opent het overzicht met de melding hoeveel er zijn overgeslagen (daar kan de code in).
-- **Slottegel op het huis-/kamerpaneel (HAVEN)**: eerste tegel bij APPARATEN, groot hangslot in de slotkleur.
-  Tik = wissel (iets open → alles dicht; alles dicht → open wat mag). HUIS = alle sloten, KAMER = de sloten van
-  de kamer.
+- **De slotknop (vanaf 0.2.261230.9, overal hetzelfde: huis-/kamerpaneel, uitklappaneel, overzicht, webapp, app)**:
+  - **Tik = wissel**: staat er iets open → alles van die knop dicht; is alles dicht → openen. Afsluiten vraagt nooit
+    een code.
+  - **Openen zonder toegang → meteen het pincodescherm** (zelfde stijl als bij CONFIG): de pincode van de eigenaar
+    (4 cijfers) opent alles van die knop, een code van 6 cijfers opent alleen de sloten waar die code toegang toe
+    geeft. Een knop van één slot = alleen dat slot. Kan een deel zonder code al open, dan opent dat meteen en vraagt
+    het scherm een code voor de rest ("NOG n MET CODE"). Foute code: "ONJUISTE CODE" in hetzelfde scherm; na te veel
+    pogingen "TE VAAK FOUT: WACHT n MIN".
+  - **Lang drukken = overzicht**: één grote knop per slot, alleen knoppen (geen invoervelden): hangslot in de
+    slotkleur, de naam en rechtsboven een **lampje**: groen = deze computer opent hem zonder code, rood = code nodig.
+    Tik = wissel (met pincodescherm als het moet). Beheer (namen, ZONES, CODES) zit onder CONFIG → BOOT → SLOTEN.
+- **Vak SLOTEN op het huis-/kamerpaneel (HAVEN)**: eigen vak met rand en kop "SLOTEN" (KAMER: "SLOTEN - KAMER"),
+  los van verlichting en apparaten (liggend rechtsboven, staand bovenaan). Eerst de groepsknop (ALLES / KAMER),
+  daarna een knop per slot; past het niet, dan als laatste "+N MEER" (= overzicht). Eén slot = alleen die knop.
+  De groepsknop werkt op alle sloten van het paneel (HUIS: hele boot, KAMER: de zones van dit scherm); een slave
+  stuurt die zones mee naar de master, zodat die precies die deuren schakelt.
+- **Hangslot in de statusbalk**: opent het uitklappaneel; de rij SLOTEN (en SLOTEN KAMER) is één slotknop
+  (OPENEN als alles dicht is, anders SLUITEN) met hetzelfde lampje.
 - **Kamerpaneel en huispaneel**: HAVEN heeft een wisselknop KAMER | HUIS in de statusbalk. HUIS = alles in de
   boot en op alle schermen gelijk. KAMER = de ruimte van dit scherm, per scherm in te stellen (tegel
   "+ KAMER INSTELLEN", pincode zoals CONFIG): welke lampgroepen en apparaten. De **sloten van een kamer** zijn de
   deuren in de zones die de eigenaar aan die computer gaf (zone 0 niet). Dat is bewust geen eigen lijstje: zo
   kan de kamer nooit meer of minder deuren tonen dan hij zonder code mag openen, en blijft "nooit opgesloten"
   op één plek geregeld. Een computer zonder zones heeft geen kamerslot (de sloten staan dan op HUIS).
-- **Webapp (BKOS Offline) en app (BKOS Online)**, tab HUIS: dezelfde wisselknop, plus een keuzelijst met alle
-  kamers (computers). Sloten volgen de rechten van de login: eigenaar alles; met een slotcode alleen de deuren
-  van die code, en OPEN staat grijs (niet te gebruiken) als de code dat slot niet mag openen. DICHT staat er
-  alleen als de code dat ook mag. Zonder code: knop CODE INVOEREN.
-- **Overzicht (SLOTEN)**: per deur OPEN/DICHT. Mag deze computer een deur niet openen, dan staat er **CODE**: tik
-  erop en typ een code of de pincode van de eigenaar. ALLES OPEN opent wat mag; daarna vraagt hij een code voor de rest.
+- **Webapp (BKOS Offline) en app (BKOS Online)**, tab HUIS: hetzelfde vak SLOTEN met knop OVERZICHT. Tik op een
+  slotknop = wissel; zonder toegang een pincodevenster (4 cijfers = eigenaar, 6 = code; de code blijft voor die
+  sessie bewaard). Lang drukken of OVERZICHT = dezelfde knoppen met lampjes per slot. Het lampje volgt de login:
+  eigenaar groen, met een code groen voor de sloten van die code.
 - **ZONES** (7-inch): modus kiezen, zones een naam geven, per boordcomputer aanvinken welke zones hij zonder code
   opent. **CODES** (7-inch): codes aanmaken met zones; met PROFIEL kies je die code direct als profiel.
 - Webapp (INSTELLINGEN → TOEGANG, eigenaar): deurnamen, zonenamen, zones per computer, codes. In het slot-venster

@@ -39,7 +39,8 @@ static uint32_t sl_som = 0;             // periodiek hertekenen als stand/voeler
 static unsigned long sl_wacht_antw = 0; // slave: wacht op antwoord van de master (0 = niet)
 
 // Toetsenbord: 1 = deurnaam, 2 = naam persoon, 3 = code (formulier), 4 = van, 5 = tot, 6 = aantal,
-// 7 = code om te openen (nr = deur, 0 = alle), 8 = pincode eigenaar (nr = modus), 9 = profielcode, 10 = zonenaam
+// 8 = pincode eigenaar (nr = modus), 9 = profielcode, 10 = zonenaam. Een code om te openen gaat via het
+// pincodescherm (pin_slot_tonen, zie "Slotknop" hieronder).
 static int  sl_kb = 0;
 static int  sl_kb_nr = 0;
 
@@ -97,13 +98,8 @@ static void _sl_uitkomst(int u, int id, int overg, int reden, uint32_t wacht) {
         }
         break;
     case SLOT_U_PIN:
-#if SL_ZONES_HIER
-        _sl_kb_open(7, id, "", "Code (6) of pincode (4):", true, true);
-        return;
-#else
         _sl_flits("Geen toegang vanaf deze computer (code via webapp of 7-inch)", true);
         break;
-#endif
     case SLOT_U_CODE_FOUT: _sl_flits("Deze code klopt niet", true); break;
     case SLOT_U_WACHT:
         snprintf(t, sizeof(t), "Te veel foute codes: probeer het over %lu min opnieuw", (unsigned long)max(1UL, (unsigned long)(wacht + 59) / 60));
@@ -115,28 +111,104 @@ static void _sl_uitkomst(int u, int id, int overg, int reden, uint32_t wacht) {
     scherm_bouwen = true;
 }
 
-static void _sl_deur_actie(int id, bool dicht, const char* pin) {
-    char bron[40]; _sl_bron(bron, sizeof(bron));
+// ─── Slotknop (0.2.261230.9, wens Brendan): tik = wissel, lang = overzicht ─────────────────
+// Eén regel voor elke slotknop (huis-/kamerpaneel, uitklappaneel, overzicht): is er iets open, dan gaat alles
+// van de knop dicht; is alles dicht, dan gaat open wat deze computer mag. Mag (een deel) niet zonder code, dan
+// meteen het pincodescherm: de pincode van de eigenaar opent alles van de knop, een code (6 cijfers) de sloten
+// waar die code toegang toe geeft. Afsluiten vraagt nooit een code.
+bool slot_pin_wacht = false;               // pincodescherm voor een slot staat open (hardware.ino stuurt tikken hierheen)
+static uint32_t _sk_zones = 0, _sk_pz = 0;
+static int  _sk_id = 0, _sk_pid = 0;
+static bool _sk_tik = false;
+static unsigned long _sk_antw_ms = 0;      // slave: wacht op het antwoord van de master op een code
+
+static void _sk_pin(uint32_t zones, int id, const char* mld, bool fout) {
+#if SL_ZONES_HIER
+    _sk_pz = zones; _sk_pid = id; slot_pin_wacht = true;
+    pin_slot_tonen(mld, fout);
+#else
+    (void)zones; (void)id; (void)mld; (void)fout;
+#endif
+}
+// Uitkomst met een ingetikte code: klaar, wachten op de master, of de melding in het pincodescherm.
+static void _sk_uitkomst(int u, int reden, uint32_t wacht) {
+    char t[40];
+    switch (u) {
+    case SLOT_U_OK: slot_pin_wacht = false; _sk_antw_ms = 0; pin_overlay_actief = false; scherm_bouwen = true; return;
+    case SLOT_U_BEZIG: _sk_antw_ms = millis() | 1; _sk_pin(_sk_pz, _sk_pid, "EVEN WACHTEN...", false); return;
+    case SLOT_U_CODE_FOUT: snprintf(t, sizeof(t), "ONJUISTE CODE"); break;
+    case SLOT_U_WACHT: snprintf(t, sizeof(t), "TE VAAK FOUT: WACHT %lu MIN", (unsigned long)max(1UL, (unsigned long)(wacht + 59) / 60)); break;
+    case SLOT_U_REDEN: snprintf(t, sizeof(t), "%s", slot_reden_tekst(reden)); break;
+    default: snprintf(t, sizeof(t), "CODES VIA DE HOOFDCOMPUTER"); break;
+    }
+    _sk_antw_ms = 0;
+    _sk_pin(_sk_pz, _sk_pid, t, true);
+}
+static void _sk_actie(uint32_t zones, int id, bool dicht, const char* pin) {
+    char b[40]; _sl_bron(b, sizeof(b));
     int overg = 0, reden = 0; uint32_t wacht = 0;
-    int u = slot_scherm_zet(id, dicht, pin, bron, &overg, &reden, &wacht);
-    if (u == SLOT_U_OK && pin && pin[0]) _sl_flits(dicht ? "Afgesloten" : "Geopend", false);
-    _sl_uitkomst(u, id, overg, reden, wacht);
-    scherm_bouwen = true;
+    int u = slot_knop_zet(zones, id, dicht, pin, b, &overg, &reden, &wacht);
+    if (pin[0]) { _sk_uitkomst(u, reden, wacht); return; }
+    if (u == SLOT_U_PIN || (u == SLOT_U_OK && overg > 0 && !dicht)) {   // (een deel) mag niet zonder code: pincodescherm
+        char t[32] = "";
+        if (u == SLOT_U_OK) snprintf(t, sizeof(t), "NOG %d MET CODE", overg);
+        _sk_pin(zones, id, t, false);
+    }
+}
+// zones: SLOT_ZONES_ALLE = hele boot, anders de sloten van een kamer; id > 0 = één deur.
+void slot_knop_wissel(uint32_t zones, int id) {
+    int st = id ? (slot_bestaat(id) ? (slot_is_dicht(id) ? 3 : 1) : 0) : slot_staat_zones(zones);
+    if (st) _sk_actie(zones, id, st != 3, "");
+}
+void slot_tik_uitstellen(uint32_t zones, int id) { _sk_zones = zones; _sk_id = id; _sk_tik = true; }
+void slot_tik_los(int dx, int dy) {
+    if (!_sk_tik) return;
+    _sk_tik = false;
+    if (dx > 25 || dx < -25 || dy > 25 || dy < -25) return;   // geveegd: geen tik
+    slot_knop_wissel(_sk_zones, _sk_id);
+}
+bool slot_lang_indruk() {
+    if (!_sk_tik) return false;
+    _sk_tik = false;
+    screen_slot_open(false);   // overzicht van alle sloten
+    return true;
+}
+// Tik terwijl het pincodescherm voor een slot openstaat (hardware.ino, vóór alle schermen).
+void slot_pin_run(int x, int y) {
+    if (!pin_overlay_run(x, y)) return;
+    if (!pin_slot_code[0]) { slot_pin_wacht = false; _sk_antw_ms = 0; scherm_bouwen = true; return; }   // ANNUL
+    char p[7]; memcpy(p, pin_slot_code, sizeof(p)); pin_slot_code[0] = 0;
+    int st = _sk_pid ? 3 : slot_staat_zones(_sk_pz);
+    if (!st) { slot_pin_wacht = false; scherm_bouwen = true; return; }
+    _sk_actie(_sk_pz, _sk_pid, false, p);
+    memset(p, 0, sizeof(p));
+}
+// Elke GUI-ronde: antwoord van de master op een code (slave), en het scherm terug als het pincodescherm weg is.
+void slot_ui_loop() {
+    if (slot_pin_wacht && !pin_overlay_actief) { slot_pin_wacht = false; _sk_antw_ms = 0; }
+    if (!_sk_antw_ms) return;
+    int u, reden, overg; uint32_t wacht;
+    if (slot_antwoord(&u, &reden, &wacht, &overg)) { _sk_uitkomst(u == SLOT_U_PIN ? SLOT_U_CODE_FOUT : u, reden, wacht); return; }
+    if (millis() - _sk_antw_ms > 6000UL) { _sk_antw_ms = 0; _sk_pin(_sk_pz, _sk_pid, "GEEN ANTWOORD HOOFDCOMPUTER", true); }
 }
 
-// ─── Slotknoppen (uitklappaneel statusbalk, slottegel op het huis-/kamerpaneel) ───────────
-// zones: SLOT_ZONES_ALLE = hele boot, anders de sloten van een kamer. dicht: 1 dicht, 0 open, -1 wissel.
-void slot_knop_actie(uint32_t zones, int dicht) {
-    char b[40]; _sl_bron(b, sizeof(b));
-    int overg = 0;
-    int u = slot_zones_zet(zones, dicht, b, &overg);
-    if (u == SLOT_U_PIN || overg > 0) {   // niet alles mocht open: naar het overzicht met uitleg
-        screen_slot_open(false);
-        char t[72]; snprintf(t, sizeof(t), "%d %s niet geopend: geen toegang zonder code%s", overg, overg == 1 ? "deur" : "deuren",
-                             SL_ZONES_HIER ? " (tik CODE)" : "");
-        _sl_flits(t, true);
-    }
-    scherm_bouwen = true;
+// Inhoud van een slotknop (achtergrond tekent de aanroeper): hangslot in de slotkleur, naam, en rechtsboven een
+// lampje: groen = gaat zonder code open, rood = code nodig. staat: 1 open, 2 deels, 3 dicht.
+void slot_knop_inhoud(int x, int y, int w, int h, int staat, bool let_op, bool direct, const char* naam, uint16_t tk) {
+    uint16_t k = slot_staat_kleur(staat, let_op);
+    int ts = ((int)strlen(naam) * 12 + 8 <= w && h >= 100) ? 2 : 1;
+    int th = 8 * ts;
+    int sc = constrain((h - th - 16) / 21, 1, 4);
+    while (sc > 1 && 16 * sc > w - 12) sc--;
+    int cy = y + 6 + (h - th - 12 - 17 * sc) / 2 + 9 * sc;
+    slot_icoon(x + (w - 16 * sc) / 2, cy, staat == 3, k, sc);
+    char t[SLOT_NAAM_LEN + 8]; snprintf(t, sizeof(t), "%s", naam);
+    int maxc = max(1, (w - 6) / (6 * ts)); if ((int)strlen(t) > maxc) t[maxc] = 0;
+    tft.setTextSize(ts); tft.setTextColor(let_op ? k : tk);
+    tft.setCursor(x + (w - (int)strlen(t) * 6 * ts) / 2, y + h - th - 6); tft.print(t);
+    int r = w >= 100 ? 6 : 4, lx = x + w - r - 6, ly = y + r + 6;
+    tft.fillCircle(lx, ly, r, direct ? C_GREEN : C_RED_BRIGHT);
+    tft.drawCircle(lx, ly, r, C_BLACK);
 }
 
 // ─── Tekenen ─────────────────────────────────────────────────────────────────
@@ -461,11 +533,60 @@ static void _sl_toegang_teken() {
 }
 #endif
 
+// ─── Overzicht (lang drukken op een slotknop, wens Brendan .9): alleen grote knoppen, één per slot ─────
+// Tik = wissel (met het pincodescherm als het moet). Namen, zones en codes beheren: CONFIG > BOOT > SLOTEN.
+#define SO_GAP  8
+#define SO_COLS (TFT_W >= 700 ? 4 : (TFT_W >= 400 ? 3 : 2))
+#define SO_H    (TFT_W >= 700 ? 112 : (TFT_H >= 400 ? 96 : 76))
+#define SO_TOP  (CONTENT_Y + 8)
+static int _so_w() { return (TFT_W - 16 - UI_SB_W - (SO_COLS - 1) * SO_GAP) / SO_COLS; }
+static void _so_teken() {
+    int n = slot_aantal(), w = _so_w(), y0 = SO_TOP - sl_scroll;
+    tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+    if (!n) {
+        tft.setCursor(12, SO_TOP + 8); tft.print("Nog geen sloten. Noem een uitgang **SLOT of **SLOT_<zone>.");
+        sl_max_scroll = 0; return;
+    }
+    for (int i = 0; i < n; i++) {
+        int id = slot_id_op(i), x = 8 + (i % SO_COLS) * (w + SO_GAP), y = y0 + (i / SO_COLS) * (SO_H + SO_GAP);
+        if (y + SO_H <= CONTENT_Y || y >= NAV_Y) continue;
+        bool d = slot_is_dicht(id), let = slot_waarschuwing(id);
+        tft.fillRoundRect(x, y, w, SO_H, 10, C_SURFACE);
+        uint16_t rk = slot_staat_kleur(d ? 3 : 1, let);
+        tft.drawRoundRect(x, y, w, SO_H, 10, rk); tft.drawRoundRect(x + 1, y + 1, w - 2, SO_H - 2, 9, rk);
+        char lbl[SLOT_NAAM_LEN + 8]; slot_label(id, lbl, sizeof(lbl));
+        slot_knop_inhoud(x, y, w, SO_H, d ? 3 : 1, let, slot_scherm_mag_open(id), lbl, C_TEXT);
+    }
+    int inhoud = ((n + SO_COLS - 1) / SO_COLS) * (SO_H + SO_GAP);
+    sl_max_scroll = max(0, SO_TOP + inhoud + 16 - (int)NAV_Y);
+    sl_scroll = constrain(sl_scroll, 0, sl_max_scroll);
+    if (sl_max_scroll > 0) ui_scrollbar(TFT_W - UI_SB_W, CONTENT_Y, NAV_Y - CONTENT_Y, sl_scroll, sl_max_scroll);
+    else if (SO_TOP + inhoud + 12 < NAV_Y) {
+        tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM); tft.setCursor(12, NAV_Y - 14);
+        tft.print(TFT_W >= 700 ? "Tik = open/dicht. Lampje groen: zonder code, rood: code nodig. Beheer: CONFIG > BOOT > SLOTEN."
+                               : "Tik = open/dicht. Groen: zonder code, rood: code.");
+    }
+}
+static void _so_run(int x, int y) {
+    if (sl_max_scroll > 0 && x >= TFT_W - UI_SB_W) {
+        int dir = ui_scrollbar_klik(x, y, TFT_W - UI_SB_W, CONTENT_Y, NAV_Y - CONTENT_Y);
+        if (dir) { sl_scroll = constrain(sl_scroll + dir * (SO_H + SO_GAP), 0, sl_max_scroll); scherm_bouwen = true; }
+        return;
+    }
+    int w = _so_w(), rx = x - 8, ry = y - SO_TOP + sl_scroll;
+    if (rx < 0 || ry < 0 || rx % (w + SO_GAP) >= w || ry % (SO_H + SO_GAP) >= SO_H) return;
+    int c = rx / (w + SO_GAP), i = (ry / (SO_H + SO_GAP)) * SO_COLS + c;
+    if (c >= SO_COLS || i >= slot_aantal()) return;
+    slot_knop_wissel(SLOT_ZONES_ALLE, slot_id_op(i));
+    if (!slot_pin_wacht) scherm_bouwen = true;
+}
+
 static uint32_t _sl_som_nu() { return slot_status_som() ^ ((uint32_t)slot_toegang_cnt << 8) ^ ((uint32_t)slot_profiel << 20); }
 
 void screen_slot_teken() {
     if (sl_kb) { screen_config_toetsenbord_teken(); nav_bar_teken(); return; }
     tft.fillRect(0, CONTENT_Y, TFT_W, NAV_Y - CONTENT_Y, C_BG);
+    if (!sl_beheer) _so_teken(); else
 #if SL_BEHEER_HIER
     if (sl_tab == 0) _sl_overzicht_teken(); else if (sl_tab == 1) _sl_zones_teken(); else _sl_codes_teken();
 #elif SL_ZONES_HIER
@@ -473,7 +594,7 @@ void screen_slot_teken() {
 #else
     if (sl_tab == 0) _sl_overzicht_teken(); else _sl_toegang_teken();
 #endif
-    _sl_header();   // na de lijst: gescrolde rijen lopen niet over de kop
+    if (sl_beheer) _sl_header();   // na de lijst: gescrolde rijen lopen niet over de kop
     _sl_flits_teken();
     sb_scherm_teken("SLOTEN", C_CYAN);
     nav_bar_teken();
@@ -505,7 +626,6 @@ static void _sl_kb_klaar() {
     case 10: _sl_flits(slot_zone_naam_zet(sl_kb_nr, in) ? "Zonenaam opgeslagen" : "Opslaan mislukt", false); break;
 #endif
 #if SL_ZONES_HIER
-    case 7: if (in[0]) _sl_deur_actie(sl_kb_nr, false, in); break;
     case 8:   // pincode eigenaar gegeven → modus (PROFIEL: nu de code van de gebruiker)
         snprintf(sl_eig_pin, sizeof(sl_eig_pin), "%s", in);
         if (sl_kb_nr == SLOT_M_PROFIEL) { _sl_kb_open(9, SLOT_M_PROFIEL, "", "Code gebruiker / pincode:", true, true); return; }
@@ -528,7 +648,8 @@ static void _sl_overzicht_run(int x, int y) {
     int yk = CONTENT_Y + SL_HDR_H + 6, hw = (TFT_W - 24) / 2;
     if (y >= yk && y < yk + SL_KNOP_H) {
         if (!slot_aantal()) return;
-        _sl_deur_actie(0, x < 8 + hw + 4, "");
+        if (x < 8 + hw + 4) _sk_actie(SLOT_ZONES_ALLE, 0, true, "");
+        else if (slot_staat_alle() != 1) _sk_actie(SLOT_ZONES_ALLE, 0, false, "");
         return;
     }
     int top = _sl_lijst_top();
@@ -542,7 +663,7 @@ static void _sl_overzicht_run(int x, int y) {
     if (i < 0 || i >= slot_aantal()) return;
     int id = slot_id_op(i);
     if (x >= TFT_W - 16 - SL_PIL_W) {   // DICHT altijd; OPEN volgens modus/zones, anders code
-        _sl_deur_actie(id, !slot_is_dicht(id), "");
+        slot_knop_wissel(SLOT_ZONES_ALLE, id);
     } else if (x >= 50 && x < TFT_W - 16 - SL_PIL_W - 10) {
         if (!_sl_mag_beheren()) { _sl_flits("Naam wijzigen: via CONFIG > BOOT > SLOTEN (pincode)", true); scherm_bouwen = true; return; }
         if (_sl_is_slave()) { _sl_flits("Namen wijzig je op de hoofdcomputer (master)", true); scherm_bouwen = true; return; }
@@ -700,7 +821,7 @@ void screen_slot_run(int x, int y, bool aanraking) {
     if (!aanraking) {
         // Periodiek: stand/voeler veranderd of antwoord van de master → opnieuw tekenen (max 2x/s)
         static unsigned long ms = 0;
-        if (sl_kb || millis() - ms < 500) return;
+        if (sl_kb || slot_pin_wacht || millis() - ms < 500) return;
         ms = millis();
         int u, reden, overg; uint32_t wacht;
         if (slot_antwoord(&u, &reden, &wacht, &overg)) {
@@ -722,6 +843,11 @@ void screen_slot_run(int x, int y, bool aanraking) {
             if (sl_kb == oud) { sl_kb = 0; cfg_kb_numeriek = false; cfg_kb_wachtwoord = false; }
             scherm_bouwen = true;
         }
+        return;
+    }
+    if (!sl_beheer) {   // overzicht: alleen knoppen
+        if (sl_max_scroll > 0 && abs(hw_touch_drag_dy) >= 25) { sl_scroll = constrain(sl_scroll - hw_touch_drag_dy, 0, sl_max_scroll); scherm_bouwen = true; return; }
+        _so_run(x, y);
         return;
     }
     if (y >= CONTENT_Y && y < CONTENT_Y + SL_HDR_H) {

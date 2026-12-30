@@ -109,6 +109,12 @@ static int zones_test() {
       CHECK(slot_zones_zet(1ul << 1, -1, "kamer", &o) == SLOT_U_OK && o == 0 && slot_drijf(0) == 0);
       CHECK(slot_zones_zet(1ul << 3, 0, "kamer", &o) == SLOT_U_PIN && o == 1);   // zone 3 hoort niet bij deze kamer
       CHECK(slot_staat_zones(1ul << 5) == 0 && slot_zones_zet(1ul << 5, 1, "kamer", &o) == SLOT_U_NIET); }
+    // Slotknop (.9) op de slave: de code gaat met de zones van de knop naar de master
+    { int o = 0, rd = 0; uint32_t wt = 0; naar_master.clear();
+      CHECK(slot_knop_direct(1ul << 1, 0) && !slot_knop_direct((1ul << 1) | (1ul << 3), 0) && !slot_knop_direct(SLOT_ZONES_ALLE, 4));
+      CHECK(slot_knop_zet((1ul << 2) | (1ul << 3), 0, false, "583920", "knop", &o, &rd, &wt) == SLOT_U_BEZIG);
+      CHECK(naar_master.size() == 1 && naar_master[0].size() == 33 && (naar_master[0][4] & 4) && naar_master[0][3] == 0 &&
+            naar_master[0][29] == ((1 << 2) | (1 << 3)) && naar_master[0][30] == 0); }
     // Code op het kleine scherm: gaat naar de master
     CHECK(zet(3, false, "583920") == SLOT_U_BEZIG && !strcmp((char*)&naar_master.back()[22], "583920"));
     CHECK(zet(3, false, "1234") == SLOT_U_OK && (naar_master.back()[4] & 2));   // pincode eigenaar, hier gecontroleerd
@@ -210,6 +216,19 @@ int main(int argc, char** argv) {
         CHECK(zet(0, true) == SLOT_U_OK);
         CHECK(zet(0, false, "583920") == SLOT_U_OK && overg == 2);
         CHECK(!slot_is_dicht(v) && !slot_is_dicht(k1) && !slot_is_dicht(k2) && slot_is_dicht(s1) && slot_is_dicht(r1));
+        // Slotknop (.9): knop voor zone 1+2 met de code van Jan (zone 2) opent alleen zone 2; zone 0 blijft buiten de knop
+        { int o = 0, rd = 0; uint32_t wt = 0;
+          CHECK(zet(0, true) == SLOT_U_OK);
+          CHECK(!slot_knop_direct((1ul << 1) | (1ul << 2), 0) && !slot_knop_direct(SLOT_ZONES_ALLE, k1) && slot_knop_direct(SLOT_ZONES_ALLE, v));
+          CHECK(slot_knop_zet((1ul << 1) | (1ul << 2), 0, false, "", "knop", &o, &rd, &wt) == SLOT_U_PIN && o == 4);
+          CHECK(slot_knop_zet((1ul << 1) | (1ul << 2), 0, false, "583920", "knop", &o, &rd, &wt) == SLOT_U_OK && o == 2);
+          CHECK(!slot_is_dicht(k1) && !slot_is_dicht(k2) && slot_is_dicht(s1) && slot_is_dicht(r1) && slot_is_dicht(v));
+          CHECK(slot_knop_zet(SLOT_ZONES_ALLE, s1, false, "583920", "knop", &o, &rd, &wt) == SLOT_U_REDEN && slot_is_dicht(s1));
+          CHECK(slot_knop_zet((1ul << 1) | (1ul << 2), 0, false, "1234", "knop", &o, &rd, &wt) == SLOT_U_OK && o == 0);   // eigenaar: alles van de knop
+          CHECK(!slot_is_dicht(s1) && !slot_is_dicht(r1) && slot_is_dicht(v));
+          CHECK(slot_knop_zet((1ul << 1), 0, true, "", "knop", &o, &rd, &wt) == SLOT_U_OK && slot_is_dicht(s1) && slot_is_dicht(r1) && !slot_is_dicht(k1));
+          CHECK(slot_knop_zet(SLOT_ZONES_ALLE, 0, false, "999999", "knop", &o, &rd, &wt) == SLOT_U_CODE_FOUT);
+          zet(0, true); zet(0, false, "583920"); }
         // zones per computer
         CHECK(slot_comp_zones_zet(0, 1ul << 1));
         CHECK(zet(s1, false) == SLOT_U_OK && !slot_is_dicht(s1));
@@ -246,6 +265,14 @@ int main(int argc, char** argv) {
         slot_comp_zones_zet(1, 1ul << 1); w[22] = 0; w[5] = 9;   // computer 1 krijgt zone 1
         slot_deel_ontvang(0, w, sizeof w);
         CHECK(!slot_is_dicht(r1) && naar_alle.back()[4] == SLOT_U_OK);
+        // wens met zones (.9): deur 0 + bit2 = alleen de deuren in die zones
+        { zet(0, true); uint8_t z[33] = {0}; z[0] = 0x12; z[1] = 1; z[4] = 4; z[5] = 10; strcpy((char*)&z[6], "Vooronder");
+          strcpy((char*)&z[22], "583920"); z[29] = (1 << 2);
+          slot_deel_ontvang(0, z, sizeof z);
+          CHECK(!slot_is_dicht(k1) && !slot_is_dicht(k2) && slot_is_dicht(v) && naar_alle.back()[4] == SLOT_U_OK);
+          zet(0, true); z[5] = 11; z[29] = (1 << 1); z[22] = 0;   // zone 1 is van computer 1: zonder code
+          slot_deel_ontvang(0, z, sizeof z);
+          CHECK(!slot_is_dicht(r1) && slot_is_dicht(v) && slot_is_dicht(k1)); }
         // stand naar de slaves
         naar_alle.clear(); klok += 4000; slot_deel_loop(true, false);
         bool st = false; for (auto& p : naar_alle) if (p[0] == 0x11) { st = true; CHECK(p[8] == 5 && p.size() == 49 + 20); }

@@ -102,7 +102,12 @@ static void kb_wachtwoord_print(const char* s) {
 bool  config_ontgrendeld     = false;
 bool  pin_overlay_actief     = false;
 static int   pin_stap               = 0;   // 0=unlock, 1=nieuw PIN, 2=bevestig PIN
-static char  pin_invoer[5]          = "";
+static char  pin_invoer[7]          = "";   // 6 voor een slotcode (pin_stap 3)
+// pin_stap 3 = code voor een slot (0.2.261230.9): pincode van de eigenaar (4) of een code (6), zie screen_slot.ino
+char pin_slot_code[7] = "";
+static char pin_slot_mld[40] = "";
+static bool pin_slot_fout = false;
+static int  _pin_max() { return pin_stap == 3 ? 6 : 4; }
 static char  pin_nieuw[5]           = "";
 static bool  pin_na_unlock_wijzigen = false;
 // Instellingen die ALTIJD de pincode vragen, ook als het menu al ontgrendeld is (0.2.261209.3)
@@ -187,19 +192,25 @@ static void pico_pin_overlay_teken() {
     tft.fillRoundRect(PICO_PIN_OV_X, PICO_PIN_OV_Y, PICO_PIN_OV_W, PICO_PIN_OV_H, 8, C_SURFACE);
     tft.drawRoundRect(PICO_PIN_OV_X, PICO_PIN_OV_Y, PICO_PIN_OV_W, PICO_PIN_OV_H, 8, C_CYAN);
 
-    const char* titel = (pin_stap == 1) ? "NIEUW PINCODE" : (pin_stap == 2) ? "BEVESTIG" : "PINCODE VEREIST";
+    const char* titel = (pin_stap == 1) ? "NIEUW PINCODE" : (pin_stap == 2) ? "BEVESTIG" : (pin_stap == 3) ? "CODE VOOR SLOT" : "PINCODE VEREIST";
     tft.setTextSize(1); tft.setTextColor(C_CYAN);
     int ttw = strlen(titel) * 6;
-    tft.setCursor(PICO_PIN_OV_X + (PICO_PIN_OV_W - ttw) / 2, PICO_PIN_OV_Y + 8);
+    tft.setCursor(PICO_PIN_OV_X + (PICO_PIN_OV_W - ttw) / 2, PICO_PIN_OV_Y + 6);
     tft.print(titel);
 
-    // 4 invoer stippen
-    int slot_w = 40, slot_h = 26, slot_gap = 6;
-    int slot_total = 4 * slot_w + 3 * slot_gap;
+    // 4 (of 6) invoer stippen
+    int n = _pin_max(), slot_gap = 6, slot_h = 26;
+    int slot_w = min(40, (PICO_PIN_OV_W - 16 - (n - 1) * slot_gap) / n);
+    int slot_total = n * slot_w + (n - 1) * slot_gap;
     int sx = PICO_PIN_OV_X + (PICO_PIN_OV_W - slot_total) / 2;
-    int sy = PICO_PIN_OV_Y + 24;
+    int sy = PICO_PIN_OV_Y + 18;
+    if (pin_stap == 3 && pin_slot_mld[0]) {
+        tft.setTextColor(pin_slot_fout ? C_RED_BRIGHT : C_AMBER);
+        tft.setCursor(PICO_PIN_OV_X + (PICO_PIN_OV_W - (int)strlen(pin_slot_mld) * 6) / 2, PICO_PIN_OV_Y + 47);
+        tft.print(pin_slot_mld);
+    }
     int ingevoerd = strlen(pin_invoer);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < n; i++) {
         int ix = sx + i * (slot_w + slot_gap);
         tft.fillRoundRect(ix, sy, slot_w, slot_h, 4, C_SURFACE2);
         tft.drawRoundRect(ix, sy, slot_w, slot_h, 4, (i < ingevoerd) ? C_CYAN : C_SURFACE3);
@@ -1045,19 +1056,32 @@ static void pin_overlay_teken() {
     const char* titel;
     if      (pin_stap == 1) titel = "NIEUW PINCODE";
     else if (pin_stap == 2) titel = "BEVESTIG PINCODE";
+    else if (pin_stap == 3) titel = "CODE VOOR SLOT";
     else                    titel = "PINCODE VEREIST";
     tft.setTextSize(2); tft.setTextColor(C_CYAN);
     int ttw = strlen(titel) * 12;
     tft.setCursor(PIN_OV_X + (PIN_OV_W - ttw) / 2, PIN_OV_Y + 12);
     tft.print(titel);
 
-    // 4 invoer stippen
-    int slot_w = UI_SCX(52), slot_h = UI_SCY(46), slot_gap = UI_SCX(10);
-    int slot_total = 4 * slot_w + 3 * slot_gap;
+    // 4 invoer stippen (slot: 6, iets smaller)
+    int n = _pin_max();
+    int slot_w = n > 4 ? UI_SCX(44) : UI_SCX(52), slot_h = n > 4 ? UI_SCY(40) : UI_SCY(46), slot_gap = n > 4 ? UI_SCX(8) : UI_SCX(10);
+    int slot_total = n * slot_w + (n - 1) * slot_gap;
     int sx = PIN_OV_X + (PIN_OV_W - slot_total) / 2;
     int sy = PIN_OV_Y + UI_SCY(44);
+    if (pin_stap == 3) {
+        tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+        const char* h = "pincode eigenaar (4 cijfers) of code (6 cijfers)";
+        tft.setCursor(PIN_OV_X + (PIN_OV_W - (int)strlen(h) * 6) / 2, PIN_OV_Y + 32); tft.print(h);
+        if (pin_slot_mld[0]) {
+            int ts = (int)strlen(pin_slot_mld) * 12 <= PIN_OV_W - 16 ? 2 : 1;
+            tft.setTextSize(ts); tft.setTextColor(pin_slot_fout ? C_RED_BRIGHT : C_AMBER);
+            tft.setCursor(PIN_OV_X + (PIN_OV_W - (int)strlen(pin_slot_mld) * 6 * ts) / 2, sy + slot_h + UI_SCY(4) + (2 - ts) * 4);
+            tft.print(pin_slot_mld);
+        }
+    }
     int ingevoerd = strlen(pin_invoer);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < n; i++) {
         int ix = sx + i * (slot_w + slot_gap);
         tft.fillRoundRect(ix, sy, slot_w, slot_h, 5, C_SURFACE2);
         tft.drawRoundRect(ix, sy, slot_w, slot_h, 5, (i < ingevoerd) ? C_CYAN : C_SURFACE3);
@@ -1124,7 +1148,7 @@ bool pin_overlay_run(int x, int y) {
         int bky = ky + r * (PICO_PIN_KH + PICO_PIN_KGAP);
         if (y >= bky && y < bky + PICO_PIN_KH) {
             int k = (x - kx) / (PICO_PIN_KW + PICO_PIN_KGAP);
-            if (k >= 0 && k < 3 && strlen(pin_invoer) < 4) {
+            if (k >= 0 && k < 3 && strlen(pin_invoer) < _pin_max()) {
                 int bkx = kx + k * (PICO_PIN_KW + PICO_PIN_KGAP);
                 if (x >= bkx && x < bkx + PICO_PIN_KW) {
                     tft.fillRoundRect(bkx + 2, bky + 2, PICO_PIN_KW - 4, PICO_PIN_KH - 4, 4, C_CYAN);
@@ -1143,7 +1167,7 @@ bool pin_overlay_run(int x, int y) {
     int ky4 = ky + 3 * (PICO_PIN_KH + PICO_PIN_KGAP);
     if (y >= ky4 && y < ky4 + PICO_PIN_KH) {
         int del_x = kx + 2 * (PICO_PIN_KW + PICO_PIN_KGAP);
-        if (x >= kx && x < del_x && strlen(pin_invoer) < 4) {
+        if (x >= kx && x < del_x && strlen(pin_invoer) < _pin_max()) {
             tft.fillRoundRect(kx + 2, ky4 + 2, PICO_PIN_KW * 2 + PICO_PIN_KGAP - 4, PICO_PIN_KH - 4, 4, C_CYAN);
             tft.setTextSize(2); tft.setTextColor(C_TEXT_DARK);
             tft.setCursor(kx + (PICO_PIN_KW - 6) / 2, ky4 + (PICO_PIN_KH - 16) / 2); tft.print("0");
@@ -1162,7 +1186,7 @@ bool pin_overlay_run(int x, int y) {
     if (y >= btn_y && y < btn_y + PICO_PIN_KH) {
         if (x >= kx && x < kx + btn_w) {
             pin_invoer[0]='\0'; pin_nieuw[0]='\0'; pin_overlay_actief=false; pin_stap=0;
-            pin_na_unlock_wijzigen=false; pin_na_actie=0; return true;
+            pin_na_unlock_wijzigen=false; pin_na_actie=0; pin_slot_code[0]='\0'; return true;
         }
         if (x >= kx + btn_w + PICO_PIN_KGAP) return pin_verwerk_ok();
     }
@@ -1178,7 +1202,7 @@ bool pin_overlay_run(int x, int y) {
             int k = (x - kx) / (PIN_KW + PIN_KGAP);
             if (k >= 0 && k < 3) {
                 int bkx = kx + k * (PIN_KW + PIN_KGAP);
-                if (x >= bkx && x < bkx + PIN_KW && strlen(pin_invoer) < 4) {
+                if (x >= bkx && x < bkx + PIN_KW && strlen(pin_invoer) < _pin_max()) {
                     tft.fillRoundRect(bkx + 4, bky + 4, PIN_KW - 8, PIN_KH - 8, 6, C_CYAN);
                     tft.setTextSize(3); tft.setTextColor(C_TEXT_DARK);
                     tft.setCursor(bkx + (PIN_KW - 18) / 2, bky + (PIN_KH - 24) / 2);
@@ -1195,7 +1219,7 @@ bool pin_overlay_run(int x, int y) {
     int ky4 = ky + 3 * (PIN_KH + PIN_KGAP);
     if (y >= ky4 && y < ky4 + PIN_KH) {
         int del_x = kx + 2 * (PIN_KW + PIN_KGAP);
-        if (x >= kx && x < del_x && strlen(pin_invoer) < 4) {  // "0"
+        if (x >= kx && x < del_x && strlen(pin_invoer) < _pin_max()) {  // "0"
             tft.fillRoundRect(kx + 4, ky4 + 4, PIN_KW * 2 + PIN_KGAP - 8, PIN_KH - 8, 6, C_CYAN);
             tft.setTextSize(3); tft.setTextColor(C_TEXT_DARK);
             tft.setCursor(kx + PIN_KW - 9, ky4 + (PIN_KH - 24) / 2); tft.print("0");
@@ -1217,7 +1241,7 @@ bool pin_overlay_run(int x, int y) {
         if (x >= kx && x < kx + btn_w) {  // ANNUL
             pin_invoer[0] = '\0'; pin_nieuw[0] = '\0';
             pin_overlay_actief = false; pin_stap = 0;
-            pin_na_unlock_wijzigen = false; pin_na_actie = 0;
+            pin_na_unlock_wijzigen = false; pin_na_actie = 0; pin_slot_code[0] = '\0';
             return true;
         }
         if (x >= kx + btn_w + PIN_KGAP) {  // OK
@@ -1246,6 +1270,13 @@ static void _pin_actie_uitvoeren() {
 }
 
 static bool pin_verwerk_ok() {
+    if (pin_stap == 3) {   // slot: de code gaat terug naar screen_slot.ino (die controleert hem, ook via de master)
+        int n = strlen(pin_invoer);
+        if (n != 4 && n != 6) return false;
+        memcpy(pin_slot_code, pin_invoer, n + 1);
+        pin_invoer[0] = '\0'; pin_overlay_actief = false; pin_stap = 0;
+        return true;
+    }
     char opgeslagen[5]; pin_lezen(opgeslagen, sizeof(opgeslagen));
 
     if (pin_stap == 0) {
@@ -1297,6 +1328,17 @@ static bool pin_verwerk_ok() {
     }
     return false;
 }
+
+void pin_slot_tonen(const char* melding, bool fout) {
+    pin_stap = 3;
+    pin_invoer[0] = '\0'; pin_slot_code[0] = '\0';
+    pin_na_unlock_wijzigen = false; pin_na_actie = 0;
+    snprintf(pin_slot_mld, sizeof(pin_slot_mld), "%s", melding ? melding : "");
+    pin_slot_fout = fout;
+    pin_overlay_actief = true;
+    pin_overlay_teken();
+}
+void pin_overlay_herteken() { if (pin_overlay_actief) pin_overlay_teken(); }
 
 void pin_vereist_tonen() {
     pin_stap = 0;

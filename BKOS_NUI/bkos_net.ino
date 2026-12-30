@@ -504,6 +504,99 @@ void net_deel_naar_peer(int peer_idx, uint8_t type, const uint8_t* data, int len
 #endif
 }
 
+// Rechtstreeks naar één MAC (antwoord op een opstartvraag; ook als de koppeling nog niet "gepaard" heet)
+void net_deel_naar_mac(const uint8_t* mac, uint8_t type, const uint8_t* data, int len) {
+#if PLATFORM_ESP32
+    if (!_espnow_ok || !mac || len < 0) return;
+    NetPaket pkt = {};
+    _deel_pkt(pkt, type, data, len);
+    if (len > (int)sizeof(pkt.data)) len = sizeof(pkt.data);
+    _stuur(mac, pkt, len);
+#endif
+}
+
+// ─── Opstartvraag: kent een andere boordcomputer onze laatste IO-stand? (0.2.261230.7) ──────────────
+// Vóór de eerste IO-cyclus, dus vóór net_setup()/WiFi: radio kort zelf aanzetten, ESP-NOW starten, op de
+// gangbare kanalen een vraag uitzenden, alleen een antwoord van een vertrouwde computer aannemen (master:
+// een bevestigde slave; slave: zijn master), en alles weer netjes afsluiten zodat net_loop() later gewoon
+// zijn eigen ESP-NOW-start doet. Antwoord: NET_MSG_DEEL_BOOTSTAND (io_deel.ino bouwt het).
+#if PLATFORM_ESP32
+static volatile int _bv_len = 0;
+static uint8_t*     _bv_buf = nullptr;   // heap (sizeof(NetPaket)): DRAM-BSS op de classic ESP32 is krap
+static uint8_t      _bv_mac[6];
+static bool _bv_vertrouwd(const uint8_t* mac) {
+    if (net_modus == NET_MASTER) { int i = _zoek_peer(mac); return i >= 0 && net_peers[i].bevestigd; }
+    return net_master_bekend() && _mac_gelijk(mac, net_master_mac);
+}
+#endif
+int net_boot_stand_vragen(uint8_t* uit, int maxlen) {
+#if PLATFORM_ESP32
+    net_laden();
+    bool iemand = false;
+    if (net_modus == NET_MASTER) { for (int i = 0; i < net_peers_cnt; i++) if (net_peers[i].bevestigd) iemand = true; }
+    else if (net_modus == NET_SLAVE || net_modus == NET_EXTRA) iemand = net_master_bekend();
+    if (!iemand) return 0;
+    if (!_bv_buf) _bv_buf = (uint8_t*)malloc(sizeof(NetPaket));
+    if (!_bv_buf) return 0;
+    unsigned long t0 = millis();
+    wifi_mode_t oud = WiFi.getMode();
+    if (!(oud & WIFI_MODE_STA)) WiFi.mode((oud & WIFI_MODE_AP) ? WIFI_AP_STA : WIFI_STA);
+    if (esp_now_init() != ESP_OK) { if (WiFi.getMode() != oud) WiFi.mode(oud); return 0; }
+    _bv_len = 0;
+#if ESP_IDF_VERSION_MAJOR >= 5
+    esp_now_register_recv_cb([](const struct esp_now_recv_info* info, const uint8_t* d, int len) {
+        const uint8_t* mac = info->src_addr;
+#else
+    esp_now_register_recv_cb([](const uint8_t* mac, const uint8_t* d, int len) {
+#endif
+        if (_bv_len || len < 3 || len > (int)sizeof(NetPaket) || d[1] != NET_MSG_DEEL_BOOTSTAND) return;
+        memcpy(_bv_mac, mac, 6); memcpy(_bv_buf, d, len); _bv_len = len;
+    });
+    static const uint8_t bc[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+    _peer_registreren(bc);
+    uint32_t nonce = esp_random();
+    NetPaket q = {};
+    q.versie = NET_PROTOCOL_VERSIE; q.type = NET_MSG_DEEL_BOOTVRAAG; q.modus = net_modus;
+    strncpy(q.naam, net_eigen_naam, NET_NAAM_LEN - 1);
+    q.data[0] = NET_BOOTSTAND_MAGIC; memcpy(&q.data[1], &nonce, 4);
+    const int qlen = (int)(sizeof(NetPaket) - sizeof(q.data)) + 5;
+    static const uint8_t kanalen[] = {1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13};
+    bool vast = (WiFi.status() == WL_CONNECTED);   // verbonden: het access point bepaalt het kanaal
+    int n = 0, hop = 0;
+    for (int ki = 0; ki < (int)sizeof(kanalen) && !n; ki++) {
+        if (!vast) esp_wifi_set_channel(kanalen[ki], WIFI_SECOND_CHAN_NONE);
+        hop++;
+        for (int herh = 0; herh < 2 && !n; herh++) {
+            esp_now_send(bc, (const uint8_t*)&q, qlen);
+            unsigned long t = millis();
+            while (!n && millis() - t < 60) {
+                if (_bv_len) {
+                    int len = _bv_len;
+                    int kop = (int)(sizeof(NetPaket) - sizeof(q.data));
+                    const uint8_t* d = _bv_buf + kop;
+                    if (_bv_buf[0] == NET_PROTOCOL_VERSIE && len >= kop + 27 && _bv_vertrouwd(_bv_mac) &&
+                        d[0] == NET_BOOTSTAND_MAGIC && memcmp(&d[1], &nonce, 4) == 0) {
+                        n = len - kop; if (n > maxlen) n = maxlen;
+                        memcpy(uit, d, n);
+                    } else _bv_len = 0;   // niet voor ons of niet vertrouwd: verder luisteren
+                }
+                vTaskDelay(pdMS_TO_TICKS(2));
+            }
+        }
+        if (vast) break;
+    }
+    esp_now_unregister_recv_cb();
+    esp_now_deinit();
+    if (WiFi.getMode() != oud) WiFi.mode(oud);
+    logboek_log("ESP-NOW: opstartvraag IO-stand: %s (%d kanalen geprobeerd, %lu ms)",
+                n ? "antwoord" : "geen antwoord", hop, (unsigned long)(millis() - t0));
+    return n;
+#else
+    (void)uit; (void)maxlen;
+    return 0;
+#endif
+}
+
 void net_deel_naar_alle(uint8_t type, const uint8_t* data, int len, int behalve_peer) {
 #if PLATFORM_ESP32
     if (!_espnow_ok || net_modus != NET_MASTER) return;
@@ -974,6 +1067,7 @@ static void _verwerk(const uint8_t* mac, const NetPaket& pkt) {
     case NET_MSG_DEEL_CRASH:
     case NET_MSG_DEEL_SLOT:
     case NET_MSG_DEEL_KAMER:
+    case NET_MSG_DEEL_BOOTVRAAG:
     case NET_MSG_DEEL_WENS: {
         int dlen = _rx_len_huidig - (int)(sizeof(NetPaket) - sizeof(pkt.data));
         if (dlen < 0) dlen = 0;

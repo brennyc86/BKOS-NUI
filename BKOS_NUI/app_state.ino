@@ -47,9 +47,48 @@ char  boot_app_id[24]           = "";    // leeg = normale opstart
 
 #define CONFIG_BESTAND "/bkos_config.csv"
 
+// 0.2.261230.7: state_save() wordt bij elke modus-/verlichtingsknop aangeroepen (HAVEN: ALLES AAN/UIT,
+// WIT/ROOD). Eerst in het geheugen opbouwen en alleen schrijven als het bestand echt anders wordt: een knop die
+// niets aan de bewaarde instellingen verandert, slijt de flash dan niet meer.
+struct _StateBuf : public Print {
+    char* b = nullptr; size_t n = 0, cap = 0; bool vol = false;
+    size_t write(uint8_t c) override { if (n < cap) { b[n++] = (char)c; return 1; } vol = true; return 0; }
+};
+static void _state_regels(Print& f);
 void state_save() {
-    File f = SPIFFS.open(CONFIG_BESTAND, "w");
+    static char* buf = nullptr;
+    const size_t CAP = 4096;
+    if (!buf) buf = (char*)malloc(CAP);   // heap: DRAM-BSS is krap op de classic ESP32
+    if (buf) {
+        _StateBuf sb; sb.b = buf; sb.cap = CAP;
+        _state_regels(sb);
+        if (!sb.vol) {
+            File oud = SPIFFS.open(CONFIG_BESTAND, "r");
+            if (oud) {
+                bool gelijk = ((size_t)oud.size() == sb.n);
+                char blok[64];
+                for (size_t i = 0; gelijk && i < sb.n; ) {
+                    size_t m = sb.n - i < sizeof(blok) ? sb.n - i : sizeof(blok);
+                    if (oud.read((uint8_t*)blok, m) != m || memcmp(blok, buf + i, m) != 0) gelijk = false;
+                    i += m;
+                }
+                oud.close();
+                if (gelijk) return;   // niets veranderd: niet schrijven
+            }
+            File f = SPIFFS.open(CONFIG_BESTAND, "w");
+            if (!f) return;
+            f.write((const uint8_t*)buf, sb.n);
+            f.close();
+            return;
+        }
+    }
+    File f = SPIFFS.open(CONFIG_BESTAND, "w");   // geen buffer: zoals vroeger rechtstreeks
     if (!f) return;
+    _state_regels(f);
+    f.close();
+}
+
+static void _state_regels(Print& f) {
     f.printf("modus=%d\n",   (int)vaar_modus);
     f.printf("modus_auto=%d\n", (int)vaarmodus_auto);
     f.printf("licht=%d\n",   (int)licht_instelling);
@@ -108,7 +147,6 @@ void state_save() {
     f.printf("held_dag=%d\n",  held_dag);
     f.printf("held_na=%d\n",   held_nacht_anker);
     f.printf("held_nv=%d\n",   held_nacht_varend);
-    f.close();
 }
 
 void state_load() {

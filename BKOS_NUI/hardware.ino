@@ -704,6 +704,7 @@ void hw_setup() {
 
     // Start netwerk taak op Core 0 (niet-blokkerend)
     wifi_taak_start();
+    io_boot_stand_vasthouden();   // 0.2.261230.7: handmatige standen van vóór de herstart weer overnemen (geen flash)
     io_setup_taak(); // IO cyclus op Core 0 — UI loop niet meer geblokkeerd door UART
     // Vanaf hier het gekozen lettertype (+ het basislettertype voor veldnamen in de instellingen). Opstartlogo en
     // herstelmenu hierboven bleven bewust klassiek: daar mag niets geladen zijn (lettertype.h).

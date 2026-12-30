@@ -61,6 +61,11 @@ void io_boot();
 void io_warm_herstel();
 bool io_warm_hersteld();        // deze start is de stand van vóór de herstart teruggezet
 bool io_warm_lamp_behouden();   // lamp_laden(): eenmalig true = lamp_aan[] niet op de opstartstand zetten
+// Herstart zonder te schakelen (0.2.261230.7, io_herstart.h): na hw_setup's laden van vaarmodus/lampen, vlak
+// vóór io_setup_taak(). Neemt uitgangen die anders staan dan de automatische stand weer als handmatig over.
+void io_boot_stand_vasthouden();
+const char* io_herstart_verslag();   // uitkomst bij het opstarten (bron, kanalen, duur)
+uint8_t io_donker_vlaggen();         // voor een andere computer die opstart: bit0 bekend, bit1 nav aan, bit2 interieur rood
 void io_setup_taak();
 void io_bkoss_check();
 void io_detect();

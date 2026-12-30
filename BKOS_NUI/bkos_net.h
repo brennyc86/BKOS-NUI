@@ -51,6 +51,9 @@
 #define NET_MSG_KANAAL      0x6B  // master → slave (tijdens kanaal-zoeken op een ander kanaal): [0xC7, kanaal van de master]
 #define NET_MSG_DEEL_SLOT   0x6C  // sloten (slot.cpp): master → slaves stand [1,comp,req,start-ID,versie,bitmap], slave → master wens [2,comp,req,nr,dicht,bron]
 #define NET_MSG_DEEL_KAMER  0x6D  // kamerpaneel (kamerpaneel.cpp): computer → master → rest [comp, vlaggen, n, 0, lampen 13 B, n x naam]
+#define NET_MSG_DEEL_BOOTVRAAG 0x6E  // opstartende computer → broadcast: wie kent mijn IO-stand? [0xB5, nonce 4]
+#define NET_MSG_DEEL_BOOTSTAND 0x6F  // antwoord (io_deel.ino): [0xB5, nonce 4, comp, cnt, vaar, licht, cfg, interieur, donker, leeftijd 2, lampen 13, uit 4 bits/kanaal]
+#define NET_BOOTSTAND_MAGIC    0xB5
 #define NET_MSG_DEEL_WENS   0x66  // slave → master: knop op paneel aan/uit [soort, aan, req, naam]
 
 // Speciale staat-waarde voor toggle (gebruik samen met NET_MSG_IO_TOGGLE / NET_MSG_IO_NAAM)
@@ -176,6 +179,10 @@ void        net_io_apparaat_zet(const char* prefix, uint8_t staat); // zet alle 
 void        net_deel_naar_master(uint8_t type, const uint8_t* data, int len, bool betrouwbaar);  // betrouwbaar: data[2] = req_id
 void        net_deel_naar_peer(int peer_idx, uint8_t type, const uint8_t* data, int len);
 void        net_deel_naar_alle(uint8_t type, const uint8_t* data, int len, int behalve_peer);    // alle bevestigde peers
+void        net_deel_naar_mac(const uint8_t* mac, uint8_t type, const uint8_t* data, int len);  // ook ongepaard
+// Opstart (0.2.261230.7): vraag een andere boordcomputer om onze laatste IO-stand. Geeft de lengte van het
+// antwoord (data-deel van NET_MSG_DEEL_BOOTSTAND) of 0. Zet de radio zelf even aan en weer uit.
+int         net_boot_stand_vragen(uint8_t* uit, int maxlen);
 int         net_peer_van_comp(uint8_t comp);   // peer-index met dit computernummer, -1 = geen
 uint8_t     net_peer_comp(int peer_idx);       // computernummer van een peer (0xFF = onbekend)
 uint32_t    net_master_stil_ms();              // slave: ms sinds laatste heartbeat van de master (0xFFFFFFFF = nooit)

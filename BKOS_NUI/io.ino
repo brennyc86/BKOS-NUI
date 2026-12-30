@@ -1,5 +1,6 @@
 #include "io_deel.h"   // gedeelde IO: kanalen van andere computers achter de eigen kanalen
 #include "io.h"
+#include "io_herstart.h"    // herstart zonder te schakelen (pc-test: tools/test_io_herstart.cpp)
 #include "io_handmatig.h"   // override bij handmatig schakelen in het IO-scherm (pc-test: tools/test_io_handmatig.cpp)
 #include <ctype.h>
 #include "app_state.h"
@@ -16,6 +17,7 @@
 #include "huispaneel.h"  // huispaneel_knop[]/huispaneel_aantal() — huispaneel-vinkje/migratie
 #include "logboek.h"     // logboek_log() — warme herstart van de uitgangen
 #if PLATFORM_ESP32
+#include <Preferences.h>   // ketenlengte van de laatste ID-detectie (alleen bij wijziging geschreven)
 #include "esp_system.h"  // esp_reset_reason() — warme herstart
 #endif
 
@@ -156,9 +158,258 @@ static void io_warm_voorloop() {
 #endif
 }
 
+// ─── Herstart zonder te schakelen (0.2.261230.7, wens Brendan) ───────────────────────────────────────
+// Zie io_herstart.h voor hoe de keten werkt. Volgorde bij het opstarten (alleen S3/CYD, ATtiny-brug):
+//   1. Warme herstart met geldige RTC-stand: die stand (bestond al, 0.2.261209.2).
+//   2. Markering op de ATtiny ("AT TIMEOUT" = 11) weg: de ATtiny is net aangezet, dus de hele keten had geen
+//      stroom. Dan gewoon de opstartstand per kanaal (IO_BOOT_UIT/AAN/ONTHOUD), zoals altijd.
+//   3. Anders eerst een andere boordcomputer vragen (ESP-NOW) die onze laatste stand kent.
+//   4. Niets gevonden: de stand spiegelen uit de terugkoppeling (ingangslijn).
+// In alle gevallen loopt eerst een IO-sessie die minstens 40 kanalen inleest en precies terugschrijft wat er
+// moet staan (io_boot_spiegel), en daarna de ID-detectie die datzelfde patroon weer afschuift: geen van beide
+// parallelle klokslagen verandert dan iets. Er wordt niets naar flash geschreven.
+// Wat daarna anders is dan de automatische stand (een handmatig geschakelde uitgang) wordt weer als handmatig
+// overgenomen in io_boot_stand_vasthouden() (vlak voor de IO-taak start).
+static uint8_t  _ihs_bron     = IHS_BRON_GEEN;
+static int      _ihs_marker   = -1;      // 1 = ATtiny hield stroom, 0 = vers aangezet, -1 = onbekend
+static int      _ihs_boot_k   = 0;       // posities die de spiegelsessie zette (alleen tijdens het opstarten)
+static int      _ihs_bekend_n = 0;       // posities met een bekende stand (RTC/partner)
+static uint8_t  _ihs_fysiek[MAX_IO_KANALEN / 8];   // stand die na het opstarten op de uitgangen staat
+static int      _ihs_fysiek_n = 0;
+static uint8_t* _ihs_oud_out  = nullptr; // io_output[] vóór de spiegel (opstartstand per kanaal)
+static char     _ihs_verslag[100] = "";  // laatste uitkomst (INFO/logboek)
+const char* io_herstart_verslag() { return _ihs_verslag; }
+
+// io_output[p] zo zetten dat io_drijf_hoog(p) == hoog (soort normaal/omgekeerd behouden; geblokkeerd blijft)
+static void _ihs_zet_fysiek(int p, bool hoog) {
+    uint8_t o = io_output[p];
+    if (o == IO_GEBLOKKEERD || o == IO_INV_GEBLOKKEERD) return;
+    bool inv = (o == IO_INV_UIT || o == IO_INV_AAN);
+    io_output[p] = hoog ? (inv ? IO_INV_UIT : IO_AAN) : (inv ? IO_INV_AAN : IO_UIT);
+}
+
+#if !(PLATFORM_PICO || PLATFORM_WROOM)
+static void _ihs_ser_stuur(void*, const char* t, int n) {
+    IO_SERIAL.write((const uint8_t*)t, (size_t)n);
+    IO_SERIAL.flush();
+}
+static int _ihs_ser_lees(void*, int wacht_ms) {
+    unsigned long t = millis();
+    while (!IO_SERIAL.available()) {
+        if (millis() - t >= (unsigned long)wacht_ms) return -1;
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    return IO_SERIAL.read();
+}
+static void _ihs_leeg() { while (IO_SERIAL.available()) IO_SERIAL.read(); }
+
+// "AT TIMEOUT ?" → 10 (standaard, ATtiny net aangezet) of 11 (onze markering: hij hield stroom). Daarna de
+// markering (opnieuw) zetten. Een oudere BKOSS zonder dit commando antwoordt niet: onbekend (-1).
+static int _ihs_marker_check() {
+    _ihs_leeg();
+    IO_SERIAL.print("AT TIMEOUT ?\n");
+    IO_SERIAL.flush();
+    char buf[24]; int n = 0;
+    unsigned long t = millis();
+    while (millis() - t < 250) {
+        while (IO_SERIAL.available() && n < (int)sizeof(buf) - 1) buf[n++] = (char)IO_SERIAL.read();
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    buf[n] = 0;
+    int r = ihs_marker_uitkomst(buf);
+    if (r != 1) {
+        IO_SERIAL.print("AT TIMEOUT =11\n");
+        IO_SERIAL.flush();
+        delay(150);
+        _ihs_leeg();
+    }
+    return r;
+}
+
+// Hoogste kanaal dat iets ingesteld heeft (naam, richting, opstartgedrag): die vallen altijd binnen de
+// spiegel, zodat bv. een slot-uitgang nooit een plaatsvervangende 0 krijgt.
+static int _ihs_hoogst_ingesteld() {
+    int h = -1;
+    for (int i = 0; i < MAX_IO_KANALEN; i++) {
+        char std[IO_NAAM_LEN];
+        snprintf(std, sizeof(std), "IO %d", i);
+        if (strcmp(io_namen[i], std) != 0 || io_richting[i] || io_boot_gedrag[i]) h = i;
+    }
+    return h;
+}
+
+// Ketenlengte van de laatste geslaagde ID-detectie (NVS, alleen geschreven als hij verandert: in de praktijk
+// alleen als er een module bij of af gaat). Bovengrens voor de spiegel: achter het eind van de keten leest de
+// ingangslijn vaak enen ("inputs lezen ff"), en zonder grens zou elke start dan tot 240 kanalen doorlezen (~4 s).
+static int _ihs_keten_lees() {
+#if PLATFORM_ESP32
+    Preferences p;
+    if (!p.begin("ioherst", true)) return 0;
+    int v = p.getUChar("keten", 0);
+    p.end();
+    return v;
+#else
+    return 0;
+#endif
+}
+static void _ihs_keten_bewaar(int n) {
+#if PLATFORM_ESP32
+    if (n <= 0 || n > MAX_IO_KANALEN) return;
+    static int laatst = -1;
+    if (laatst < 0) laatst = _ihs_keten_lees();
+    if (laatst == n) return;
+    Preferences p;
+    if (!p.begin("ioherst", false)) return;
+    p.putUChar("keten", (uint8_t)n);
+    p.end();
+    laatst = n;
+#endif
+}
+
+// Spiegelfase: bit voor positie p. Ingang nooit, slot volgt de bewaarde slotstand, bekende stand (RTC,
+// partner, koude start) via io_drijf_hoog, anders de teruggelezen terugkoppeling.
+static int _ihs_bit_cb(void*, int p, int in) {
+    if (p < 0 || p >= MAX_IO_KANALEN) return 0;
+    if (io_richting[p] == IO_RICHTING_IN) return 0;
+    if (slot_drijf(p) >= 0) return io_drijf_hoog(p) ? 1 : 0;
+    bool bekend = (_ihs_bron == IHS_BRON_KOUD) ||
+                  ((_ihs_bron == IHS_BRON_RTC || _ihs_bron == IHS_BRON_PARTNER) && p < _ihs_bekend_n);
+    if (!bekend) _ihs_zet_fysiek(p, in != 0);
+    return io_drijf_hoog(p) ? 1 : 0;
+}
+static int _ihs_patroon_cb(void*, int p) { return (p >= 0 && p < MAX_IO_KANALEN && io_drijf_hoog(p)) ? 1 : 0; }
+
+static const char* _ihs_bron_naam(uint8_t b) {
+    switch (b) {
+        case IHS_BRON_KOUD:    return "koude start (opstartstand)";
+        case IHS_BRON_RTC:     return "RTC-geheugen";
+        case IHS_BRON_PARTNER: return "andere boordcomputer";
+        case IHS_BRON_SPIEGEL: return "terugkoppeling gespiegeld";
+        default:               return "geen";
+    }
+}
+
+// Stand van een andere boordcomputer (ESP-NOW, zie net_boot_stand_vragen in bkos_net.ino).
+// Pakket: [0 magic, 1..4 nonce, 5 comp, 6 cnt, 7 vaarmodus, 8 licht, 9 cfg, 10 interieur, 11 donker-vlaggen,
+//          12..13 leeftijd s, 14..26 lampen (bit n), 27.. io_output per kanaal (4 bits)]
+static bool _ihs_partner_vragen() {
+#if PLATFORM_ESP32
+    uint8_t b[220];
+    int n = net_boot_stand_vragen(b, sizeof(b));
+    if (n < 27) return false;
+    int cnt = b[6];
+    if (cnt <= 0 || cnt > MAX_IO_KANALEN || n < 27 + (cnt + 1) / 2) return false;
+    if (b[7] > 3 || b[8] > 2 || b[10] > 3) return false;
+    for (int p = 0; p < cnt; p++) {
+        uint8_t v = (b[27 + (p >> 1)] >> ((p & 1) * 4)) & 0x0F;
+        io_output[p] = (v > IO_INV_GEBLOKKEERD) ? IO_UIT : v;
+    }
+    vaar_modus = b[7]; licht_instelling = b[8]; licht_cfg_idx = b[9]; interieur_modus = b[10];
+    for (int nr = 1; nr <= LAMP_MAX && nr < 104; nr++) lamp_aan[nr] = (b[14 + nr / 8] >> (nr % 8)) & 1;
+    if (b[11] & 1) { _iw_auto_bekend = 1; _iw_nav_auto = (b[11] >> 1) & 1; _iw_int_auto = (b[11] >> 2) & 1; }
+    _iw_hersteld  = true;   // zelfde gevolgen als een warme herstart: lampen + vaarmodus niet opnieuw afleiden
+    _ihs_bekend_n = cnt;
+    logboek_log("IO: stand van computer %u overgenomen: %d kanalen, %u s oud", (unsigned)b[5], cnt,
+                (unsigned)(b[12] | (b[13] << 8)));
+    return true;
+#else
+    return false;
+#endif
+}
+
+static void io_boot_spiegel() {
+    if (!_ihs_oud_out) _ihs_oud_out = (uint8_t*)malloc(MAX_IO_KANALEN);
+    if (_ihs_oud_out) memcpy(_ihs_oud_out, io_output, MAX_IO_KANALEN);
+    int k0 = 40;   // minstens 5 modules (Brendan)
+    k0 = max(k0, io_kanalen_cfg);
+    k0 = max(k0, _ihs_hoogst_ingesteld() + 1);
+    if (_ihs_bron == IHS_BRON_RTC || _ihs_bron == IHS_BRON_PARTNER) k0 = max(k0, _ihs_bekend_n);
+    k0 = min(ihs_rond8(k0), MAX_IO_KANALEN);
+    int keten = _ihs_keten_lees();
+    int cap = (io_kanalen_max > 0) ? max(k0, ihs_rond8(io_kanalen_max))
+            : (keten > 0)          ? max(k0, ihs_rond8(keten))
+            :                        MAX_IO_KANALEN;
+    cap = min(cap, MAX_IO_KANALEN);
+
+    _ihs_leeg();
+    IO_SERIAL.print("IO\n");
+    IO_SERIAL.flush();
+    delay(io_tune_pck_ms);   // ATtiny: commando lezen + eerste PCK (verandert niets, zie io_herstart.h)
+    _ihs_leeg();
+    IhsBus bus = {nullptr, _ihs_ser_stuur, _ihs_ser_lees};
+    IhsResultaat* rp = (IhsResultaat*)malloc(sizeof(IhsResultaat));   // heap: DRAM-BSS op de classic ESP32 is krap
+    if (!rp) { IO_SERIAL.print('\n'); IO_SERIAL.flush(); delay(io_tune_pck_ms); _ihs_leeg(); return; }   // nog niets geschoven
+    IhsResultaat& r = *rp;
+    unsigned long t0 = millis();
+    ihs_spiegel(bus, k0, cap, _ihs_bit_cb, nullptr, &r);
+    IO_SERIAL.print('\n');   // tweede PCK: zet precies wat er al stond
+    IO_SERIAL.flush();
+    delay(io_tune_pck_ms);
+    _ihs_leeg();
+    unsigned long duur = millis() - t0;
+    if (!r.ok) {
+        if (_ihs_oud_out) memcpy(io_output, _ihs_oud_out, MAX_IO_KANALEN);
+        _ihs_boot_k = 0;
+        snprintf(_ihs_verslag, sizeof(_ihs_verslag), "geen antwoord van de ATtiny (%s)", _ihs_bron_naam(_ihs_bron));
+        logboek_log("IO: herstart-spiegel: geen antwoord van de ATtiny");
+        free(rp);
+        return;
+    }
+    _ihs_boot_k = r.k;
+    for (int p = 0; p < r.k; p++) io_input[p] = ihs_bit(r.in, p);
+    // Posities K .. 2K-1 kregen de plaatsvervangende 0 (die bestaan alleen als de ID-detectie straks meer
+    // kanalen vindt dan K): io_output daarop afstemmen, anders schakelt de ID-detectie ze alsnog.
+    for (int p = r.k; p < 2 * r.k && p < MAX_IO_KANALEN; p++) {
+        if (io_richting[p] == IO_RICHTING_IN || slot_drijf(p) >= 0) continue;
+        bool bekend = (_ihs_bron == IHS_BRON_KOUD) ||
+                      ((_ihs_bron == IHS_BRON_RTC || _ihs_bron == IHS_BRON_PARTNER) && p < _ihs_bekend_n);
+        if (!bekend) _ihs_zet_fysiek(p, false);
+    }
+    int aan = 0;
+    for (int p = 0; p < r.k; p++) aan += ihs_bit(r.uit, p);
+    snprintf(_ihs_verslag, sizeof(_ihs_verslag), "%s: %d kanalen, %d aan, %d bits, %lu ms%s%s",
+             _ihs_bron_naam(_ihs_bron), r.k, aan, r.stappen, duur,
+             r.verlengd ? ", meer modules gezien" : "", r.gemist ? ", antwoorden gemist" : "");
+    logboek_log("IO: herstart-stand %s (ATtiny %s, %d gemist)", _ihs_verslag,
+                _ihs_marker == 1 ? "hield stroom" : _ihs_marker == 0 ? "net aangezet" : "onbekend", r.gemist);
+    free(rp);
+}
+
+// Na de ID-detectie: wat staat er nu fysiek op de eigen kanalen; posities buiten de eigen kanalen terug naar
+// de opstartwaarde (die waren alleen nodig om de keten stil te houden). Gespiegeld: vaarmodus uit de relais.
+static void _ihs_na_detect() {
+    int n = io_zichtbaar();
+    for (int p = 0; p < n; p++) ihs_zet(_ihs_fysiek, p, io_drijf_hoog(p) ? 1 : 0);
+    _ihs_fysiek_n = n;
+    if (_ihs_oud_out) for (int p = n; p < MAX_IO_KANALEN; p++) io_output[p] = _ihs_oud_out[p];
+    _ihs_boot_k = 0;
+    if (_ihs_bron != IHS_BRON_SPIEGEL) return;
+    int m = -1, aantal = 0;
+    for (int p = 0; p < n; p++) {
+        if (io_richting[p] == IO_RICHTING_IN || !ihs_bit(_ihs_fysiek, p)) continue;
+        int v = io_naam_is(p, "**haven") ? MODE_HAVEN : io_naam_is(p, "**zeilen") ? MODE_ZEILEN :
+                io_naam_is(p, "**motor") ? MODE_MOTOR : io_naam_is(p, "**anker") ? MODE_ANKER : -1;
+        if (v < 0) continue;
+        if (v != m) { m = v; aantal++; }
+    }
+    if (aantal == 1 && m != vaar_modus) {
+        logboek_log("IO: vaarmodus %d overgenomen uit het relais dat aan staat (was %d)", m, (int)vaar_modus);
+        vaar_modus = m;
+    }
+}
+#endif
+
 void io_boot() {
     io_warm_voorloop();
     io_bkoss_check();
+#if !(PLATFORM_PICO || PLATFORM_WROOM)
+    _ihs_marker = _ihs_marker_check();
+    if (_iw_hersteld)            { _ihs_bron = IHS_BRON_RTC; _ihs_bekend_n = _iw_voorloop_n; }
+    else if (_ihs_marker == 0)   { _ihs_bron = IHS_BRON_KOUD; _ihs_bekend_n = MAX_IO_KANALEN; }
+    else if (_ihs_partner_vragen()) _ihs_bron = IHS_BRON_PARTNER;
+    else                           _ihs_bron = IHS_BRON_SPIEGEL;
+    io_boot_spiegel();
+#endif
     // io_detect() ALTIJD uitvoeren. Het heeft eigen timeouts (~0,5s) en breekt
     // direct af als er geen ATtiny antwoordt — het kan dus niet hangen, ook niet
     // bij testen zonder IO-hardware. Op de S3-build is IO_SERIAL = hardware UART0
@@ -175,6 +426,9 @@ void io_boot() {
     // ook als de versiestring niet (correct) terugkwam. Zo kloppen IO, splash,
     // INFO en CONFIG, en werkt io_attiny_slaap().
     if (io_kanalen_cnt > 0) bkoss_actief = true;
+#if !(PLATFORM_PICO || PLATFORM_WROOM)
+    _ihs_na_detect();
+#endif
 }
 
 // Zelfde als io_detect(), maar veilig aan te roepen terwijl het systeem al
@@ -364,49 +618,30 @@ void io_detect() {
     delay(10);
     while (IO_SERIAL.available()) IO_SERIAL.read();
 
-    for (int m = 0; m < MAX_MODULES; m++) {
-        byte id = 0;
-        bool ok = true;
-        // Stuur alle 8 klokpulsen in één burst, lees daarna de 8 reacties
-        IO_SERIAL.print("00000000");
-        IO_SERIAL.flush();
-        unsigned long t = millis();
-        for (int bit = 0; bit < 8; bit++) {
-            while (!IO_SERIAL.available() && millis() - t < 400) vTaskDelay(pdMS_TO_TICKS(1));
-            if (!IO_SERIAL.available()) { ok = false; break; }
-            char c = IO_SERIAL.read();
-            if (c == '1') id |= (1 << bit);
-        }
-        // Spoel resterende bufferbytes weg (bijv. module-overgang karakter)
-        while (IO_SERIAL.available()) IO_SERIAL.read();
-        if (!ok || id == 0 || id == 255) break;
-
-        tmp_aparaten[tmp_aparaten_cnt++] = id;
+    // Per module 8 klokpulsen in één burst, dan de 8 ID-bits terug (io_herstart.h, zelfde als voorheen)
+    IhsBus bus = {nullptr, _ihs_ser_stuur, _ihs_ser_lees};
+    tmp_aparaten_cnt = ihs_ids_lezen(bus, tmp_aparaten, MAX_MODULES);
+    for (int m = 0; m < tmp_aparaten_cnt; m++) {
+        byte id = tmp_aparaten[m];
         tmp_kanalen_cnt += (id == MODULE_LOGICA16 || id == MODULE_SCHAKEL16) ? 16 : 8;
     }
+    _ihs_keten_bewaar(tmp_kanalen_cnt);
 
     // 0.2.261209.2: de detectie schuift via de uitgangslijn alleen nullen door ("00000000" per module), en de
     // afsluitende '\n' laat de ATtiny een klokpuls geven die dat register vastzet: ALLE uitgangen gingen dan even
     // uit tot de eerstvolgende io_cyclus (bij elke herstart en elke herscan: lampen knipperen, TV valt weg).
     // Daarom vóór de '\n' het actuele uitgangspatroon nog doorschuiven, precies zoals io_cyclus() het stuurt:
     // de laatste n bits in de keten zijn dan de gewenste stand. Ingangen: io_drijf_hoog() (altijd laag).
-    if (tmp_kanalen_cnt > 0) {
-        int n = (io_kanalen_cfg > 0) ? max(tmp_kanalen_cnt, io_kanalen_cfg) : tmp_kanalen_cnt;
-        if (io_kanalen_max > 0) n = min(n, io_kanalen_max);
-        if (io_ext_begrensd && n > io_ext_basis) n = io_ext_basis;
-        n = min(n, MAX_IO_KANALEN);
-        for (int i = 0; i < n; i += 8) {
-            int stuk = min(8, n - i);
-            for (int j = 0; j < stuk; j++) IO_SERIAL.print(io_drijf_hoog(n - 1 - (i + j)) ? '1' : '0');
-            IO_SERIAL.flush();
-            unsigned long t = millis();
-            int got = 0;
-            while (got < stuk && millis() - t < 400) {
-                if (IO_SERIAL.available()) { IO_SERIAL.read(); got++; }
-                else vTaskDelay(pdMS_TO_TICKS(1));
-            }
-        }
-    }
+    // 0.2.261230.7: ook als de ID's niet te lezen zijn (voorheen werd dan niets afgeschoven en schoof de latch
+    // alle uitgangen een module op), en bij het opstarten minstens zo ver als de spiegelsessie kwam.
+    int n = 0;
+    if (tmp_kanalen_cnt > 0) n = (io_kanalen_cfg > 0) ? max(tmp_kanalen_cnt, io_kanalen_cfg) : tmp_kanalen_cnt;
+    else                     n = io_zichtbaar();   // ID onleesbaar: de bekende eigen kanalen
+    if (io_kanalen_max > 0) n = min(n, io_kanalen_max);
+    if (_ihs_boot_k > n) n = _ihs_boot_k;
+    if (io_ext_begrensd && n > io_ext_basis) n = io_ext_basis;
+    n = min(n, MAX_IO_KANALEN);
+    if (n > 0) ihs_patroon_schuiven(bus, n, _ihs_patroon_cb, nullptr);
 
     IO_SERIAL.print('\n');
     delay(100);
@@ -1627,6 +1862,77 @@ void io_verlichting_update() {
     // hardware": de slave zette zijn lampen dan pas om bij een volgende schrijfactie (uit/aan).
     for (int i = 0; i < n; i++) io_gewijzigd[i] = true;
     io_direct_aanvraag = true;
+}
+
+// Donker-uitkomst voor de stand die een andere computer bij zijn opstart vraagt (bit0 bekend, bit1 navigatie,
+// bit2 interieur rood). Alleen met bekende tijd, of de bewaarde uitkomst van vóór een herstart.
+uint8_t io_donker_vlaggen() {
+    if (_tijd_onbekend()) {
+        if (!(_iw_hersteld && _iw_auto_bekend)) return 0;
+        return (uint8_t)(1 | (_iw_nav_auto ? 2 : 0) | (_iw_int_auto ? 4 : 0));
+    }
+    return (uint8_t)(1 | (_nav_licht_auto_aan() ? 2 : 0) | (_int_rood_auto_aan() ? 4 : 0));
+}
+
+// Vlak voor de IO-taak start (hardware.ino): alles is geladen (vaarmodus, verlichting, lampgroepen). Een
+// uitgang die BKOS zelf stuurt en die nu anders staat dan de automatische stand, stond vóór de herstart
+// handmatig: weer als handmatig overnemen, zodat de eerste cyclus niets omzet. Geen flash.
+void io_boot_stand_vasthouden() {
+#if !(PLATFORM_PICO || PLATFORM_WROOM)
+    uint8_t bron = _ihs_bron;
+    if (bron != IHS_BRON_RTC && bron != IHS_BRON_PARTNER && bron != IHS_BRON_SPIEGEL) return;
+    int n = min(io_zichtbaar(), _ihs_fysiek_n);
+    if (n <= 0) return;
+    if (bron == IHS_BRON_SPIEGEL && _ihs_marker != 1) {
+        // Niet zeker dat de keten stroom hield (oudere BKOSS zonder markering) en alles staat uit: behandelen
+        // als koude start, dus de opstartstand per kanaal (IO_BOOT_AAN/ONTHOUD) alsnog toepassen.
+        bool iets = false;
+        for (int p = 0; p < n && !iets; p++) if (ihs_bit(_ihs_fysiek, p)) iets = true;
+        if (!iets) {
+            if (_ihs_oud_out) for (int p = 0; p < n; p++)
+                if (io_richting[p] != IO_RICHTING_IN && slot_drijf(p) < 0) io_output[p] = _ihs_oud_out[p];
+            logboek_log("IO: alles stond uit en de ATtiny-markering is onbekend: opstartstand per kanaal");
+            io_verlichting_update();
+            return;
+        }
+    }
+    if (bron == IHS_BRON_SPIEGEL) {
+        // Lampgroepen met een eigen kanaal: aan als een van hun kanalen aan staat
+        uint8_t gezien[(LAMP_MAX + 8) / 8], aan[(LAMP_MAX + 8) / 8];
+        memset(gezien, 0, sizeof(gezien)); memset(aan, 0, sizeof(aan));
+        for (int p = 0; p < n; p++) {
+            if (io_richting[p] == IO_RICHTING_IN) continue;
+            int nr = io_il_kanaal_lamp_nr(p);
+            if (nr < 1 || nr > LAMP_MAX) continue;
+            ihs_zet(gezien, nr, 1);
+            if (ihs_bit(_ihs_fysiek, p)) ihs_zet(aan, nr, 1);
+        }
+        for (int nr = 1; nr <= LAMP_MAX; nr++) if (ihs_bit(gezien, nr)) lamp_aan[nr] = ihs_bit(aan, nr);
+    }
+    io_verlichting_update();   // automatische stand met alles wat nu bekend is
+    if (!_ovr_klaar()) return;
+    int hand = 0, terug = 0;
+    for (int p = 0; p < n; p++) {
+        if (io_richting[p] == IO_RICHTING_IN || slot_drijf(p) >= 0) continue;
+        bool f = ihs_bit(_ihs_fysiek, p) != 0;
+        if (io_drijf_hoog(p) == f) continue;
+        if (_ovr_sig(p, false, false, false)) {
+            // Gespiegeld en uit: bij een navigatielicht kan dat ook "geen terugkoppeling" zijn. Dan liever de
+            // automatische stand (aan) dan op zee zonder navigatieverlichting.
+            if (bron == IHS_BRON_SPIEGEL && !f && _is_nav_naam(p)) continue;
+            _ihs_zet_fysiek(p, f);
+            ovr_markeer(&_ovr[p], io_output[p] == IO_AAN || io_output[p] == IO_INV_AAN);
+            hand++;
+        } else {
+            _ihs_zet_fysiek(p, f);   // gewone uitgang: die stuurt BKOS niet zelf, stand gewoon houden
+            terug++;
+        }
+    }
+    if (hand) io_verlichting_update();   // signatuur van nu vastleggen (zoals io_handmatig_gezet)
+    if (hand || terug)
+        logboek_log("IO: na de herstart %d uitgang(en) weer handmatig overgenomen, %d gewone teruggezet (%s)",
+                    hand, terug, _ihs_bron_naam(bron));
+#endif
 }
 
 void io_zekering_check() {

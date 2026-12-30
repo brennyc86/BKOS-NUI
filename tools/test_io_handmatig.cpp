@@ -121,6 +121,27 @@ int main() {
         is("licht UIT: hek uit", b, K_HEK, 0, false);
         is("licht UIT: anker uit", b, K_ANKER, 0, false);
     }
+    {   // herstart (0.2.261230.7, io_boot_stand_vasthouden): de overrides zijn weg, de fysieke stand niet.
+        // Vóór de herstart: zeilen, ankerlicht handmatig aan, 3kl handmatig uit.
+        Boot voor; voor.vaar = ZEILEN; voor.donker = true; update(voor);
+        hand(voor, K_ANKER); hand(voor, K_3KL);
+        int fysiek[K_N]; for (int k = 0; k < K_N; k++) fysiek[k] = voor.out[k];
+        // Na de herstart: zelfde instellingen, geen overrides, automatische stand berekend
+        Boot na; na.vaar = ZEILEN; na.donker = true; update(na);
+        // Overnemen: wat anders staat dan automatisch weer als handmatig markeren, dan opnieuw rekenen
+        for (int k = 0; k < K_N; k++)
+            if (na.out[k] != fysiek[k]) { na.out[k] = fysiek[k]; ovr_markeer(&na.ovr[k], fysiek[k]); }
+        update(na);
+        for (int k = 0; k < K_N; k++)
+            if (na.out[k] != fysiek[k]) { fout++; printf("FOUT herstart: %s schakelt (%d -> %d)\n", naam[k], fysiek[k], na.out[k]); }
+            else ok++;
+        is("herstart: anker weer handmatig", na, K_ANKER, 1, true);
+        is("herstart: 3kl weer handmatig uit", na, K_3KL, 0, true);
+        is("herstart: wit gewoon automatisch", na, K_IL_WIT, voor.out[K_IL_WIT], false);
+        na.vaar = ANKER; update(na);   // gebeurtenis: daarna gewoon automatisch
+        is("herstart, daarna anker-modus: anker automatisch", na, K_ANKER, 1, false);
+        is("herstart, daarna anker-modus: 3kl automatisch uit", na, K_3KL, 0, false);
+    }
     printf("%d goed, %d fout\n", ok, fout);
     return fout ? 1 : 0;
 }

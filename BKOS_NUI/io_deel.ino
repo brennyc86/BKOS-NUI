@@ -759,6 +759,30 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
     else if (!van_master) return;
 
     switch (type) {
+    case NET_MSG_DEEL_BOOTVRAAG: {
+        // Een computer start op en vraagt zijn laatste IO-stand (0.2.261230.7, io_herstart.h). Wij hebben die
+        // als kopie (IoDeelComp). Master: van een bevestigde slave (nummer via de koppeling); slave: van de master.
+        if (len < 5 || data[0] != NET_BOOTSTAND_MAGIC) break;
+        uint8_t c = (net_modus == NET_MASTER) ? net_peer_comp(peer_idx) : 0;
+        if (c >= IO_DEEL_MAX_COMP || c == io_eigen_comp) break;
+        IoDeelComp* d = _comp[c];
+        uint32_t leeftijd = d ? (millis() - d->gezien_ms) : 0xFFFFFFFFUL;
+        if (!d || !d->cnt || leeftijd > 600000UL) break;   // ouder dan 10 min: niet meer betrouwbaar
+        uint8_t b[220];
+        memset(b, 0, sizeof(b));
+        memcpy(b, data, 5);   // magic + nonce terug
+        b[5] = c; b[6] = d->cnt;
+        b[7] = (uint8_t)vaar_modus; b[8] = (uint8_t)licht_instelling; b[9] = licht_cfg_idx; b[10] = (uint8_t)interieur_modus;
+        b[11] = io_donker_vlaggen();
+        uint32_t s = leeftijd / 1000UL; if (s > 65535UL) s = 65535UL;
+        b[12] = (uint8_t)(s & 0xFF); b[13] = (uint8_t)(s >> 8);
+        for (int n = 1; n <= LAMP_MAX && n < 104; n++) if (lamp_aan[n]) b[14 + n / 8] |= (uint8_t)(1 << (n % 8));
+        for (int k = 0; k < d->cnt; k++) b[27 + (k >> 1)] |= (uint8_t)((d->out[k] & 0x0F) << ((k & 1) * 4));
+        net_deel_naar_mac(mac, NET_MSG_DEEL_BOOTSTAND, b, 27 + (d->cnt + 1) / 2);
+        logboek_log("IO-deel: computer %u start op, laatste stand teruggestuurd (%u kanalen, %lu s oud)",
+                    (unsigned)c, (unsigned)d->cnt, (unsigned long)(leeftijd / 1000UL));
+        break;
+    }
     case NET_MSG_DEEL_NR:
         if (net_modus != NET_MASTER && len >= 1 && data[0] != io_eigen_comp) {
             io_eigen_comp = data[0];

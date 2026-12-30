@@ -34,18 +34,20 @@ Technisch: de vlaggen staan in `BKOS_NUI/platform.h` (`BKOS_LOGBOEK`, `BKOS_VICT
 Moet er later nog iets van de kleine borden af, dan eerst de rest van meteo (WEER/GETIJ) of andere minder
 belangrijke delen, nooit het slot.
 
-## Flash per bord (0.2.261230.9)
-| Bord | Firmware | Maximum | Vrij | Was (0.2.261230.6) |
+## Flash per bord (0.2.261230.11)
+| Bord | Firmware | Maximum | Vrij | Was (0.2.261230.9) |
 |---|---|---|---|---|
-| 7-inch S3 | 3.254.977 | 3.342.336 (97%) | 87.359 | 3.241.729 |
-| WROOM | 1.901.997 | 1.966.080 (96%) | 64.083 | 1.894.245 |
-| CYD 2,8" | 1.923.933 | 1.966.080 (97%) | 42.147 | 1.910.833 |
-| CYD 4" liggend (40H) | 1.956.761 | 1.966.080 (99%) | 9.319 | 1.943.433 (22.647 vrij) |
-| CYD 4" staand (40V) | 1.924.829 | 1.966.080 (97%) | 41.251 | 1.911.609 |
-| Pico | 1.134.660 | 2.027.520 (55%) | 892.860 | 1.131.724 |
+| 7-inch S3 | 3.259.725 | 3.342.336 (97%) | 82.611 | 3.254.977 |
+| WROOM | 1.889.741 | 1.966.080 (96%) | 76.339 | 1.901.997 |
+| CYD 2,8" | 1.911.761 | 1.966.080 (97%) | 54.319 | 1.923.933 |
+| CYD 4" liggend (40H) | 1.945.509 | 1.966.080 (98%) | 20.571 | 1.956.761 (9.319 vrij) |
+| CYD 4" staand (40V) | 1.912.533 | 1.966.080 (97%) | 53.547 | 1.924.829 |
+| Pico | 1.135.548 | 2.027.520 (56%) | 891.972 | 1.134.660 |
 
-Herstart zonder schakelen (.7/.8) en het nieuwe slotvak + pincodescherm + overzicht (.9) kostten samen ±13 KB op
-de CYD40H. **CYD40H heeft nog maar ±9 KB**: vóór de volgende toevoeging eerst ruimte maken (kandidaten: webapp-pagina
-kleiner, of een S3-only onderdeel achter een vlag zoals `BKOS_LOGBOEK`/`BKOS_VICTRON`). Sloten gaan voor.
+Ruimte gemaakt in .10/.11: op WROOM/CYD is de ingebakken nachtfoto van HAVEN (`haven_foto_2`) opnieuw
+gecomprimeerd (JPEG q30, 15,6 KB i.p.v. 31,7 KB; op die schermen nauwelijks te zien). De S3 houdt het origineel.
+Het beheer van gebruikers per slot (tab GEBRUIKERS, WIE) staat achter `SLOT_CODES` en zit dus alleen op de S3;
+de slotkolom/zoneknoppen kosten op de kleine borden ±5 KB. **CYD40H heeft nu ±20 KB vrij**; volgende
+kandidaten als het weer krap wordt: de webapp-pagina kleiner of een S3-only onderdeel achter een vlag. Sloten gaan voor.
 
 De zones op de kleine borden kostten ±4 KB; het VICTRON-scherm eraf gaf ±8 KB terug, de STROMING-tab ±30 KB.

@@ -113,12 +113,16 @@ void nav_midden_bouwen() {
   #if TFT_W == 240
     _voeg("NETWERK", SCREEN_NETWERK);
     _voeg("APPS",    SCREEN_APPS);
+#if BKOS_LOGBOEK
     _voeg("LOGBOEK", SCREEN_LOGBOEK);   // tussen APPS en CONFIG (0.2.261230.1)
+#endif
     _voeg("CONFIG",  SCREEN_CONFIG);
   #else
     _voeg("NETWERK", SCREEN_NETWERK);
     _voeg("APPS",    SCREEN_APPS);
+#if BKOS_LOGBOEK
     _voeg("LOGBOEK", SCREEN_LOGBOEK);   // direct links van de vaste CONFIG-knop (0.2.261230.1)
+#endif
   #endif
 #endif
 
@@ -999,6 +1003,7 @@ void nav_bar_teken() {
         bool act = _sys_knop(NB_R1X, actief_scherm == SCREEN_APPS);
         _nav_icon_store(NB_R1X + NB_SQ / 2, cy, act ? C_CYAN : C_TEXT_DIM);
     }
+#if BKOS_LOGBOEK
     {   // LOGBOEK: smalle vaste knop tussen APPSTORE en CONFIG
         bool act = actief_scherm == SCREEN_LOGBOEK;
         if (act) nb_fill_actief(NB_LBX + 1, y + 1, NB_LBW - 2, NAV_H - 2, C_SURFACE2);
@@ -1007,6 +1012,7 @@ void nav_bar_teken() {
         tft.drawFastVLine(NB_LBX - 1, y + 4, NAV_H - 8, C_SURFACE2);
         _nav_icon_logboek(NB_LBX + NB_LBW / 2, cy, act ? C_CYAN : C_TEXT_DIM);
     }
+#endif
     {
         bool act = _sys_knop(NB_R2X, actief_scherm == SCREEN_CONFIG);
         _nav_icon_config(NB_R2X + NB_SQ / 2, cy, act ? C_CYAN : C_TEXT_DIM);
@@ -1070,7 +1076,9 @@ int nav_bar_klik(int x, int y) {
     // ── Rechts ──────────────────────────────────────────────────────────────
     if (x >= NB_R3X)    return SCREEN_INFO;
     if (x >= NB_R2X)    return SCREEN_CONFIG;
+#if BKOS_LOGBOEK
     if (x >= NB_LBX)    return SCREEN_LOGBOEK;
+#endif
     if (x >= NB_R1X)    return SCREEN_APPS;
     if (x >= NB_R0X)    return SCREEN_NETWERK;
 

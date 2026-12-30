@@ -33,7 +33,11 @@
 // 0.2.261230.1: smalle vaste LOGBOEK-knop (NB_LBW) tussen APPSTORE en CONFIG; de app-knoppen zijn daarvoor
 // iets smaller (S3: nog steeds 4 zichtbaar, CYD40H: 1, zoals voorheen).
 #define NB_SQ    NAV_H
+#if BKOS_LOGBOEK
 #define NB_LBW   (TFT_W >= 800 ? 28 : 24)
+#else
+#define NB_LBW   0   // geen LOGBOEK-knop op de kleine borden
+#endif
 #define NB_MX    (4 * NB_SQ)
 #define NB_MW    (TFT_W - 8 * NB_SQ - NB_LBW)
 #define NB_R0X   (TFT_W - 4 * NB_SQ - NB_LBW)

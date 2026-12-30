@@ -205,6 +205,19 @@ int io_comp_van(int k) {
     return -1;
 }
 
+int io_deel_idx_van(int k) {   // index van kanaal k op de computer waar het fysiek zit (sloten: deur-sleutel)
+    if (io_is_lokaal(k)) return k;
+    int j = k - io_ext_basis;
+    if (j >= 0 && j < io_ext_cnt) return _ext_idx[j];
+    return -1;
+}
+
+bool io_deel_comp_bekend(int c) {   // deze computer, of een andere waarvan we de kanalen hebben
+    if (c < 0 || c >= IO_DEEL_MAX_COMP) return false;
+    if (c == io_eigen_comp) return true;
+    return _comp[c] && _comp[c]->geldig;
+}
+
 bool io_deel_actief() {
     if (io_ext_cnt > 0) return true;
     if (net_modus == NET_MASTER) {
@@ -1167,6 +1180,8 @@ bool io_deel_lamp_volgt_master() { return false; }
 bool io_is_lokaal(int k) { return k >= 0 && k < io_zichtbaar(); }
 bool io_handmatig(int k) { return io_handmatig_lokaal(k); }
 int  io_comp_van(int k) { return 0; }
+int  io_deel_idx_van(int k) { return io_is_lokaal(k) ? k : -1; }
+bool io_deel_comp_bekend(int c) { return c == 0; }
 bool io_deel_actief() { return false; }
 int  io_weergave_kanaal(int p) { return p; }
 void io_deel_label(int k, char* buf, size_t n) { if (n) buf[0] = 0; }

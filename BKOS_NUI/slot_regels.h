@@ -1,45 +1,50 @@
 #pragma once
-// slot_regels.h — regels voor de elektrische sloten (0.2.261229.2), bewust zonder Arduino: ook op een pc te
-// testen (tools/test_slot_regels.cpp). Alles static inline, zodat de Arduino-prototypegenerator er niets mee doet.
+// slot_regels.h — regels voor de elektrische sloten (0.2.261229.2, zones vanaf 0.2.261230.2), bewust zonder
+// Arduino: ook op een pc te testen (tools/test_slot_regels.cpp). Alles static inline, zodat de
+// Arduino-prototypegenerator er niets mee doet.
 //
-// Naamgeving (IO-kanaalnaam, max 11 tekens):
-//   **SLOT        uitgang = slot 1           **SLOT_<n>   uitgang = slot n (1..SLOT_MAX)
-//   een INGANG met dezelfde naam, of met _v erachter (**SLOT_v, **SLOT_2_v) = voeler van dat slot:
-//   actief = het slot meldt dat het echt dicht zit.
+// Model (zie docs/SLOT.md): ELKE uitgang met een slotnaam is een eigen deur of luik (eigen naam, eigen stand).
+// Het nummer in de naam is de ZONE (ruimte) van die deur:
+//   **SLOT        uitgang in zone 0 = algemene toegang tot de boot
+//   **SLOT_<n>    uitgang in zone n (1..SLOT_ZONE_MAX), bv. de slaapkamer of een bakskist
+//   een INGANG met dezelfde naam, of met _v erachter (**SLOT_v, **SLOT_2_v) = voeler van een deur in die zone
+//   (bij meer deuren in één zone op dezelfde computer: de 1e voeler hoort bij de 1e deur, enz.).
 // Uitgang AAN = dicht (stroom op het slot), uitgang UIT = open. Stroom weg (lege accu, storing) = open (fail-safe).
 //
 // Toegang voor anderen: per persoon een eigen pincode van 6 cijfers (de eigenaars- en gastcodes zijn 4 cijfers,
 // dus ze kunnen nooit botsen), alleen als gezouten SHA-256 bewaard. Soorten: altijd, periode van-tot,
-// een aantal keer openen, of alleen afsluiten.
+// een aantal keer openen, of alleen afsluiten. Een code geldt voor een set zones.
 #include <stdint.h>
 #include <string.h>
 #include <stddef.h>
 
-#define SLOT_MAX       16
+#define SLOT_ZONE_MAX  16          // zones 1..16; zone 0 = algemeen
+#define SLOT_ZONES_N   (SLOT_ZONE_MAX + 1)
 #define SLOT_PIN_LEN   6
+#define SLOT_ALLE_ZONES 0xFFFFFFFFul   // ook zones die er later bij komen
 
 // ─── Naam ────────────────────────────────────────────────────────────────────
 static inline char slot_klein(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
 
-// Geeft het slotnummer (1..SLOT_MAX) van een kanaalnaam, of 0. *met_v = de naam eindigt op _v.
-static inline int slot_naam_ontleed(const char* naam, bool* met_v) {
+// Geeft de zone (0..SLOT_ZONE_MAX) van een kanaalnaam, of -1 (geen slotnaam). *met_v = de naam eindigt op _v.
+static inline int slot_naam_zone(const char* naam, bool* met_v) {
     if (met_v) *met_v = false;
-    if (!naam) return 0;
+    if (!naam) return -1;
     while (*naam == ' ') naam++;
-    if (naam[0] != '*' || naam[1] != '*') return 0;   // systeemnaam: altijd met **
+    if (naam[0] != '*' || naam[1] != '*') return -1;   // systeemnaam: altijd met **
     naam += 2;
     if (slot_klein(naam[0]) != 's' || slot_klein(naam[1]) != 'l' || slot_klein(naam[2]) != 'o' ||
-        slot_klein(naam[3]) != 't') return 0;
+        slot_klein(naam[3]) != 't') return -1;
     const char* p = naam + 4;
-    int nr = 1;
+    int z = 0;
     if (*p == '_' && p[1] >= '0' && p[1] <= '9') {
-        p++; nr = 0;
-        while (*p >= '0' && *p <= '9') { nr = nr * 10 + (*p - '0'); if (nr > 99) return 0; p++; }
-        if (nr < 1 || nr > SLOT_MAX) return 0;
+        p++; z = 0;
+        while (*p >= '0' && *p <= '9') { z = z * 10 + (*p - '0'); if (z > 99) return -1; p++; }
+        if (z < 1 || z > SLOT_ZONE_MAX) return -1;
     }
     if (*p == '_' && slot_klein(p[1]) == 'v') { if (met_v) *met_v = true; p += 2; }
     while (*p == ' ') p++;
-    return *p ? 0 : nr;   // iets anders erachter (**SLOTEN, **SLOT_1x): geen slot
+    return *p ? -1 : z;   // iets anders erachter (**SLOTEN, **SLOT_1x): geen slot
 }
 
 // ─── SHA-256 (compact, geen bibliotheek nodig; ook op de Pico) ───────────────
@@ -136,10 +141,8 @@ static inline int slot_pin_vorm(const char* pin) {
 #define SLOT_T_DICHT    3   // alleen afsluiten
 #define SLOT_T_SOORTEN  4
 
-#define SLOT_ALLE_SLOTEN 0xFFFFu   // ook sloten die er later bij komen
-
 #define SLOT_R_OK            0
-#define SLOT_R_GEEN_SLOT     1   // dit slot hoort niet bij deze code
+#define SLOT_R_GEEN_SLOT     1   // de zone van deze deur hoort niet bij deze code
 #define SLOT_R_ALLEEN_DICHT  2   // deze code mag alleen afsluiten
 #define SLOT_R_NOG_NIET      3   // periode nog niet begonnen
 #define SLOT_R_VERLOPEN      4   // periode voorbij
@@ -150,16 +153,16 @@ static inline int slot_pin_vorm(const char* pin) {
 struct SlotRegel {
     uint8_t  soort;    // SLOT_T_*
     uint8_t  aan;      // 0 = gepauzeerd door de eigenaar
-    uint16_t sloten;   // bit (nr-1) = slot nr; SLOT_ALLE_SLOTEN = alle
+    uint32_t zones;    // bit z = zone z (0 = algemeen); SLOT_ALLE_ZONES = alle
     uint32_t van, tot; // PERIODE
     uint16_t aantal;   // AANTAL: hoe vaak nog openen
 };
 
-// Mag deze regel slot nr openen (openen=true) of afsluiten? Afsluiten is altijd de veilige kant: dat mag met
-// elke geldige code voor dat slot, behalve buiten de periode (dan is de code gewoon niet geldig).
-static inline int slot_regel_mag(const SlotRegel* r, int nr, bool openen, uint32_t nu, bool tijd_ok) {
+// Mag deze regel een deur in `zone` openen (openen=true) of afsluiten? Afsluiten is de veilige kant: dat mag met
+// elke geldige code voor die zone, behalve buiten de periode (dan is de code gewoon niet geldig).
+static inline int slot_regel_mag(const SlotRegel* r, int zone, bool openen, uint32_t nu, bool tijd_ok) {
     if (!r->aan) return SLOT_R_UIT;
-    if (nr < 1 || nr > SLOT_MAX || !((r->sloten >> (nr - 1)) & 1)) return SLOT_R_GEEN_SLOT;
+    if (zone < 0 || zone > SLOT_ZONE_MAX || !((r->zones >> zone) & 1)) return SLOT_R_GEEN_SLOT;
     switch (r->soort) {
     case SLOT_T_ALTIJD: return SLOT_R_OK;
     case SLOT_T_PERIODE:
@@ -176,10 +179,51 @@ static inline int slot_regel_mag(const SlotRegel* r, int nr, bool openen, uint32
     }
 }
 
+// Zones die deze regel NU mag openen (voor het toegangsprofiel): 0 als de code nu niet mag openen.
+static inline uint32_t slot_regel_open_zones(const SlotRegel* r, uint32_t nu, bool tijd_ok) {
+    uint32_t m = 0;
+    for (int z = 0; z <= SLOT_ZONE_MAX; z++) if (slot_regel_mag(r, z, true, nu, tijd_ok) == SLOT_R_OK) m |= 1ul << z;
+    return m;
+}
+
+// Codes van vóór de zones (0.2.261229.2/.3): bit (nr-1) = slot nr, **SLOT en **SLOT_1 waren allebei slot 1.
+// Nu is **SLOT zone 0 en **SLOT_1 zone 1: oud slot 1 wordt dus zone 0 én 1.
+static inline uint32_t slot_zones_uit_oud(uint32_t oud) {
+    if ((oud & 0xFFFFu) == 0xFFFFu || oud == 0) return SLOT_ALLE_ZONES;
+    uint32_t m = (oud & 1) ? 3u : 0u;
+    for (int nr = 2; nr <= 16; nr++) if ((oud >> (nr - 1)) & 1) m |= 1ul << nr;
+    return m;
+}
+
+// ─── Modi: wat mag een boordcomputer (scherm, ook van een slave) zonder pincode? ─────────────────
+#define SLOT_M_STANDAARD 0   // alleen zone 0 + de zones van deze computer; de rest met een pincode
+#define SLOT_M_PROFIEL   1   // als STANDAARD, plus de zones van het gekozen profiel (een gebruiker of de eigenaar)
+#define SLOT_M_ALLES     2   // elke computer opent alles (eigenaar alleen aan boord)
+#define SLOT_M_N         3
+
+// Afsluiten mag op een boordcomputer altijd en overal (aanroeper); dit gaat alleen over openen.
+static inline bool slot_comp_mag_open(int modus, int zone, uint32_t comp_zones, uint32_t profiel_zones) {
+    if (zone == 0) return true;                        // algemene toegang: elke computer
+    if (zone < 0 || zone > SLOT_ZONE_MAX) return false;
+    if (modus == SLOT_M_ALLES) return true;
+    if ((comp_zones >> zone) & 1) return true;
+    if (modus == SLOT_M_PROFIEL && ((profiel_zones >> zone) & 1)) return true;
+    return false;
+}
+
+static inline const char* slot_modus_naam(int m) {
+    switch (m) {
+    case SLOT_M_STANDAARD: return "STANDAARD";
+    case SLOT_M_PROFIEL:   return "PROFIEL";
+    case SLOT_M_ALLES:     return "ALLE TOEGANG";
+    default:               return "?";
+    }
+}
+
 static inline const char* slot_reden_tekst(int r) {
     switch (r) {
     case SLOT_R_OK:            return "ok";
-    case SLOT_R_GEEN_SLOT:     return "Deze code geldt niet voor dit slot.";
+    case SLOT_R_GEEN_SLOT:     return "Deze code geldt niet voor deze deur.";
     case SLOT_R_ALLEEN_DICHT:  return "Met deze code kun je alleen afsluiten.";
     case SLOT_R_NOG_NIET:      return "Deze code is nog niet geldig.";
     case SLOT_R_VERLOPEN:      return "Deze code is verlopen.";

@@ -13,6 +13,7 @@ extern int hw_touch_drag_dy;
 #define LB_KOP_LEN 64
 #define LB_SUB_LEN 96
 
+#if BKOS_LOGBOEK   // alleen de 7-inch (platform.h)
 static int      lb_tab = 0;   // 0 = tochten, 1 = wifi
 static int      lb_scroll = 0, lb_max_scroll = 0;
 static uint32_t lb_som = 0;
@@ -122,3 +123,8 @@ void screen_logboek_run(int x, int y, bool aanraking) {
         scherm_bouwen = true;
     }
 }
+
+#else
+void screen_logboek_teken() { actief_scherm = SCREEN_MAIN; herteken = true; }
+void screen_logboek_run(int, int, bool) {}
+#endif

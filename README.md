@@ -5,6 +5,7 @@ Het project zit nog in de testfase en gebruik is op eigen risico.
 
 - Website: https://brennyc86.github.io/bootcomputer-site/ (straks https://bootcomputer.nl)
 - Installeren: https://brennyc86.github.io/BKOS-NUI/installer/
+- Wat zit er op welke boordcomputer (groot vs. klein): [`docs/PLATFORMS.md`](docs/PLATFORMS.md)
 - Apps maken: [`docs/BKOS_APP_HANDLEIDING.md`](docs/BKOS_APP_HANDLEIDING.md)
 - Voor ontwikkelaars en AI's: [`AGENTS.md`](AGENTS.md) en [`CLAUDE.md`](CLAUDE.md)
 

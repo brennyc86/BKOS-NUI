@@ -27,6 +27,8 @@ extern uint8_t          io_eigen_comp;  // computernummer van dit apparaat
 int  io_totaal();                 // eigen + andere computers (voor schermen/panelen/webapp)
 bool io_is_lokaal(int k);         // k is een kanaal van dit apparaat zelf
 int  io_comp_van(int k);          // computernummer van kanaal k
+int  io_deel_idx_van(int k);      // index van kanaal k op zijn eigen computer (-1 = onbekend)
+bool io_deel_comp_bekend(int c);  // computer c is dit apparaat, of zijn kanalen zijn hier bekend
 bool io_deel_actief();            // netwerk met gedeelde IO actief (labels met computernummer)
 int  io_weergave_kanaal(int p);   // p-de kanaal in weergavevolgorde (computers oplopend)
 void io_deel_label(int k, char* buf, size_t n);   // label van een kanaal van een andere computer

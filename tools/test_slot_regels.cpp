@@ -10,22 +10,24 @@ static void hex(const uint8_t* b, char* uit) { for (int i = 0; i < 32; i++) spri
 
 int main() {
     bool v;
-    // Namen
-    CHECK(slot_naam_ontleed("**SLOT", &v) == 1 && !v);
-    CHECK(slot_naam_ontleed("**slot", &v) == 1);
-    CHECK(slot_naam_ontleed("**SLOT_2", &v) == 2 && !v);
-    CHECK(slot_naam_ontleed("**SLOT_16", &v) == 16);
-    CHECK(slot_naam_ontleed("**SLOT_17", &v) == 0);
-    CHECK(slot_naam_ontleed("**SLOT_0", &v) == 0);
-    CHECK(slot_naam_ontleed("**SLOT_2_v", &v) == 2 && v);
-    CHECK(slot_naam_ontleed("**SLOT_v", &v) == 1 && v);
-    CHECK(slot_naam_ontleed("**SLOT_12_V", &v) == 12 && v);
-    CHECK(slot_naam_ontleed("SLOT", &v) == 0);          // zonder ** geen systeemnaam
-    CHECK(slot_naam_ontleed("**SLOTEN", &v) == 0);
-    CHECK(slot_naam_ontleed("**SLOT_2x", &v) == 0);
-    CHECK(slot_naam_ontleed("**SLOT_", &v) == 0);
-    CHECK(slot_naam_ontleed(" **SLOT_3 ", &v) == 3);
-    CHECK(slot_naam_ontleed("**IL_wit1", &v) == 0);
+    // Namen → zone (0 = algemeen, -1 = geen slot)
+    CHECK(slot_naam_zone("**SLOT", &v) == 0 && !v);
+    CHECK(slot_naam_zone("**slot", &v) == 0);
+    CHECK(slot_naam_zone("**SLOT_1", &v) == 1 && !v);    // zone 1 is iets anders dan de algemene zone
+    CHECK(slot_naam_zone("**SLOT_2", &v) == 2 && !v);
+    CHECK(slot_naam_zone("**SLOT_16", &v) == 16);
+    CHECK(slot_naam_zone("**SLOT_17", &v) == -1);
+    CHECK(slot_naam_zone("**SLOT_0", &v) == -1);
+    CHECK(slot_naam_zone("**SLOT_2_v", &v) == 2 && v);
+    CHECK(slot_naam_zone("**SLOT_v", &v) == 0 && v);
+    CHECK(slot_naam_zone("**SLOT_12_V", &v) == 12 && v);
+    CHECK(slot_naam_zone("SLOT", &v) == -1);          // zonder ** geen systeemnaam
+    CHECK(slot_naam_zone("**SLOTEN", &v) == -1);
+    CHECK(slot_naam_zone("**SLOT_2x", &v) == -1);
+    CHECK(slot_naam_zone("**SLOT_", &v) == -1);
+    CHECK(slot_naam_zone(" **SLOT_3 ", &v) == 3);
+    CHECK(slot_naam_zone("**IL_wit1", &v) == -1);
+    CHECK(slot_naam_zone(nullptr, &v) == -1);
 
     // SHA-256 testvectoren
     uint8_t h[32]; char s[65];
@@ -53,16 +55,19 @@ int main() {
     CHECK(slot_pin_vorm("987654") == 2);
     CHECK(slot_pin_vorm("123457") == 0);
 
-    // Toegangsregels
-    SlotRegel r = {SLOT_T_ALTIJD, 1, 0x0003, 0, 0, 0};   // slot 1 en 2
+    // Toegangsregels (per zone)
+    SlotRegel r = {SLOT_T_ALTIJD, 1, 0x0006, 0, 0, 0};   // zone 1 en 2
     CHECK(slot_regel_mag(&r, 1, true, 0, false) == SLOT_R_OK);
     CHECK(slot_regel_mag(&r, 2, false, 0, false) == SLOT_R_OK);
     CHECK(slot_regel_mag(&r, 3, true, 0, false) == SLOT_R_GEEN_SLOT);
-    CHECK(slot_regel_mag(&r, 0, true, 0, false) == SLOT_R_GEEN_SLOT);
+    CHECK(slot_regel_mag(&r, 0, true, 0, false) == SLOT_R_GEEN_SLOT);   // algemeen hoort er niet bij
+    CHECK(slot_regel_mag(&r, -1, true, 0, false) == SLOT_R_GEEN_SLOT);
+    CHECK(slot_regel_mag(&r, 17, true, 0, false) == SLOT_R_GEEN_SLOT);
     r.aan = 0; CHECK(slot_regel_mag(&r, 1, false, 0, true) == SLOT_R_UIT); r.aan = 1;
-    r.sloten = SLOT_ALLE_SLOTEN; CHECK(slot_regel_mag(&r, 16, true, 0, true) == SLOT_R_OK);
+    r.zones = SLOT_ALLE_ZONES; CHECK(slot_regel_mag(&r, 16, true, 0, true) == SLOT_R_OK);
+    CHECK(slot_regel_mag(&r, 0, true, 0, true) == SLOT_R_OK);
 
-    SlotRegel p = {SLOT_T_PERIODE, 1, SLOT_ALLE_SLOTEN, 1000, 2000, 0};
+    SlotRegel p = {SLOT_T_PERIODE, 1, SLOT_ALLE_ZONES, 1000, 2000, 0};
     CHECK(slot_regel_mag(&p, 1, true, 999, true) == SLOT_R_NOG_NIET);
     CHECK(slot_regel_mag(&p, 1, false, 999, true) == SLOT_R_NOG_NIET);
     CHECK(slot_regel_mag(&p, 1, true, 1000, true) == SLOT_R_OK);
@@ -73,17 +78,53 @@ int main() {
     CHECK(slot_regel_mag(&p, 1, false, 1500, false) == SLOT_R_OK);             // wel afsluiten
 
     SlotRegel n = {SLOT_T_AANTAL, 1, 0x0001, 0, 0, 2};
-    CHECK(slot_regel_mag(&n, 1, true, 0, false) == SLOT_R_OK);
+    CHECK(slot_regel_mag(&n, 0, true, 0, false) == SLOT_R_OK);
     n.aantal = 0;
-    CHECK(slot_regel_mag(&n, 1, true, 0, false) == SLOT_R_OP);
-    CHECK(slot_regel_mag(&n, 1, false, 0, false) == SLOT_R_OK);   // afsluiten blijft mogen
+    CHECK(slot_regel_mag(&n, 0, true, 0, false) == SLOT_R_OP);
+    CHECK(slot_regel_mag(&n, 0, false, 0, false) == SLOT_R_OK);   // afsluiten blijft mogen
 
-    SlotRegel d = {SLOT_T_DICHT, 1, SLOT_ALLE_SLOTEN, 0, 0, 0};
+    SlotRegel d = {SLOT_T_DICHT, 1, SLOT_ALLE_ZONES, 0, 0, 0};
     CHECK(slot_regel_mag(&d, 4, true, 0, true) == SLOT_R_ALLEEN_DICHT);
     CHECK(slot_regel_mag(&d, 4, false, 0, true) == SLOT_R_OK);
 
-    SlotRegel x = {9, 1, SLOT_ALLE_SLOTEN, 0, 0, 0};
+    SlotRegel x = {9, 1, SLOT_ALLE_ZONES, 0, 0, 0};
     CHECK(slot_regel_mag(&x, 1, false, 0, true) == SLOT_R_UIT);   // onbekende soort: niets
+
+    // Zones die een code nu mag openen (toegangsprofiel)
+    SlotRegel q = {SLOT_T_ALTIJD, 1, 0x0005, 0, 0, 0};   // zone 0 en 2
+    CHECK(slot_regel_open_zones(&q, 0, false) == 0x0005);
+    q.aan = 0; CHECK(slot_regel_open_zones(&q, 0, false) == 0); q.aan = 1;
+    q.soort = SLOT_T_DICHT; CHECK(slot_regel_open_zones(&q, 0, true) == 0);
+    q.soort = SLOT_T_PERIODE; q.van = 1000; q.tot = 2000;
+    CHECK(slot_regel_open_zones(&q, 1500, true) == 0x0005);
+    CHECK(slot_regel_open_zones(&q, 2500, true) == 0);
+    CHECK(slot_regel_open_zones(&q, 1500, false) == 0);
+    q.soort = SLOT_T_AANTAL; q.aantal = 0; CHECK(slot_regel_open_zones(&q, 0, true) == 0);
+    q.aantal = 3; CHECK(slot_regel_open_zones(&q, 0, true) == 0x0005);
+    q.soort = SLOT_T_ALTIJD; q.zones = SLOT_ALLE_ZONES; CHECK(slot_regel_open_zones(&q, 0, true) == 0x1FFFF);
+
+    // Oude codes (vóór de zones): oud slot 1 = **SLOT én **SLOT_1 → zone 0 en 1
+    CHECK(slot_zones_uit_oud(0xFFFF) == SLOT_ALLE_ZONES);
+    CHECK(slot_zones_uit_oud(0) == SLOT_ALLE_ZONES);
+    CHECK(slot_zones_uit_oud(0x0001) == 0x0003);
+    CHECK(slot_zones_uit_oud(0x0002) == 0x0004);            // oud slot 2 → zone 2
+    CHECK(slot_zones_uit_oud(0x8001) == (0x0003 | 0x10000)); // oud slot 16 → zone 16
+
+    // Modi: wat mag een boordcomputer zonder pincode openen?
+    uint32_t cz = 0x0004;      // deze computer: zone 2
+    uint32_t pz = 0x0008;      // profiel: zone 3
+    CHECK(slot_comp_mag_open(SLOT_M_STANDAARD, 0, 0, 0));      // algemeen: altijd
+    CHECK(slot_comp_mag_open(SLOT_M_STANDAARD, 2, cz, pz));
+    CHECK(!slot_comp_mag_open(SLOT_M_STANDAARD, 3, cz, pz));   // profiel telt niet in STANDAARD
+    CHECK(!slot_comp_mag_open(SLOT_M_STANDAARD, 1, cz, pz));
+    CHECK(slot_comp_mag_open(SLOT_M_PROFIEL, 3, cz, pz));
+    CHECK(slot_comp_mag_open(SLOT_M_PROFIEL, 2, cz, pz));      // eigen zones blijven
+    CHECK(!slot_comp_mag_open(SLOT_M_PROFIEL, 1, cz, pz));     // buiten profiel: pincode nodig
+    CHECK(slot_comp_mag_open(SLOT_M_PROFIEL, 1, 0, SLOT_ALLE_ZONES));   // profiel eigenaar = alles
+    CHECK(slot_comp_mag_open(SLOT_M_ALLES, 16, 0, 0));
+    CHECK(!slot_comp_mag_open(SLOT_M_ALLES, 17, 0, 0));
+    CHECK(!slot_comp_mag_open(SLOT_M_STANDAARD, -1, SLOT_ALLE_ZONES, 0));
+    CHECK(!strcmp(slot_modus_naam(SLOT_M_ALLES), "ALLE TOEGANG"));
 
     // Datum-invoer DDMMUUMM (lokale tijd, tz +3600)
     uint32_t nu = 1798588800u;   // 2026-12-30 00:00:00 UTC

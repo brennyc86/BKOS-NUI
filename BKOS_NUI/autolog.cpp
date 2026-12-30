@@ -8,7 +8,7 @@
 #include "tocht.h"
 #include "bkos_net.h"     // net_modus
 
-#if PLATFORM_ESP32
+#if BKOS_LOGBOEK   // alleen de 7-inch (platform.h); elders de lege stubs onderaan
 #include "platform_fs.h"
 #include <esp_heap_caps.h>
 

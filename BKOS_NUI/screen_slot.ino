@@ -396,8 +396,8 @@ static void _sl_zones_teken() {
                     aan ? (z == 0 ? C_SURFACE2 : C_GREEN) : C_SURFACE2, aan && z ? C_BG : C_TEXT_DIM);
         }
         int n = 0; for (int g = 0; g < gast_pin_cnt; g++) if ((gast_pin[g].sl_zones >> z) & 1) n++;
-        char t[12]; snprintf(t, sizeof(t), "WIE (%d)", n);
-        ui_knop(TFT_W - UI_SB_W - ZN_WIE_W, ry, ZN_WIE_W - 6, TF_RIJ - 6, t, C_SURFACE2, C_CYAN);
+        char wt[12]; snprintf(wt, sizeof(wt), "WIE (%d)", n);
+        ui_knop(TFT_W - UI_SB_W - ZN_WIE_W, ry, ZN_WIE_W - 6, TF_RIJ - 6, wt, C_SURFACE2, C_CYAN);
     }
     sl_max_scroll = max(0, top + nz * TF_RIJ - (int)NAV_Y);
     sl_scroll = constrain(sl_scroll, 0, sl_max_scroll);

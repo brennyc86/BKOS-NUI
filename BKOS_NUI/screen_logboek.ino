@@ -125,6 +125,6 @@ void screen_logboek_run(int x, int y, bool aanraking) {
 }
 
 #else
-void screen_logboek_teken() { actief_scherm = SCREEN_MAIN; herteken = true; }
+void screen_logboek_teken() { actief_scherm = SCREEN_MAIN; scherm_bouwen = true; }
 void screen_logboek_run(int, int, bool) {}
 #endif

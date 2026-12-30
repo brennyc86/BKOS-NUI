@@ -68,6 +68,7 @@
 // sloten > de rest > logboek/meteo/Victron. Zie docs/PLATFORMS.md voor het overzicht per bord.
 #define BKOS_LOGBOEK (PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD)   // LOGBOEK-scherm + WiFi-autolog
 #define BKOS_VICTRON (PLATFORM_ESP32 && !PLATFORM_WROOM && !PLATFORM_CYD)   // VICTRON-scherm (BLE-scan zat er al niet op)
+#define BKOS_STROMING (!PLATFORM_WROOM && !PLATFORM_CYD)                     // METEO > STROMING (vaartijd vs getij); Pico houdt hem
 
 // ─── SCREEN_SMALL: compacte 240×320 / 320×480 portret UI ─────────────────────
 #define SCREEN_SMALL (PLATFORM_PICO || PLATFORM_WROOM || PLATFORM_CYD28 || PLATFORM_CYD40V)

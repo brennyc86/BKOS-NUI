@@ -1649,12 +1649,18 @@ static void _str_fase_tabel() {
 
 static volatile bool _web_str_vraag = false;   // webapp-weergave van STROOM verversen (zie meteo_web_tick)
 static void meteo_stroming_teken() {
-    _web_str_vraag = true;
     tft.fillRect(0, PANEL_Y, TFT_W, PANEL_H, C_BG);
+#if BKOS_STROMING
+    _web_str_vraag = true;
     if      (str_fase == 0) _str_fase_vertrek();
     else if (str_fase == 1) _str_fase_aankomst();
     else if (str_fase == 2) _str_fase_route();
     else                    _str_fase_tabel();
+#else   // klein bord: geen ruimte (de flash gaat naar het slot)
+    tft.setTextSize(1); tft.setTextColor(C_TEXT_DIM);
+    tft.setCursor(12, PANEL_Y + 20); tft.print("Stroming (vaartijd vs getij) zit alleen op de 7-inch.");
+    tft.setCursor(12, PANEL_Y + 34); tft.print("Op dit kleine scherm gaat de ruimte naar de sloten.");
+#endif
 }
 
 // ─── WEER: plaats kiezen (havens gesorteerd op afstand + typ-optie) ────────
@@ -1747,7 +1753,9 @@ void screen_meteo_run(int x, int y, bool aanraking) {
     // Auto-refresh stroming zodra getijdata voor ijkstation binnen is
     if (!aanraking && meteo_tab == METEO_TAB_STROMING && getijdata_ophalen_klaar) {
         getijdata_ophalen_klaar = false;
+#if BKOS_STROMING
         str_rstation = -1;
+#endif
         meteo_stroming_teken();
         return;
     }
@@ -2026,6 +2034,7 @@ void screen_meteo_run(int x, int y, bool aanraking) {
         }
     }
 
+#if BKOS_STROMING   // platform.h: STROMING-tab alleen op de 7-inch
     // ── STROMING TAB interactie (vertrek->aankomst->route->dag/uur) ─────────
     if (meteo_tab == METEO_TAB_STROMING) {
         int topy = PANEL_Y + 2, toph = STR_TOP_H - 4;
@@ -2200,6 +2209,7 @@ void screen_meteo_run(int x, int y, bool aanraking) {
             }
         }
     }
+#endif
 }
 
 
@@ -2399,12 +2409,18 @@ void meteo_web_tick() {
     if (a) {
         _web_str_actie = 0;
         if (a != '?') {
+#if BKOS_STROMING
             _web_str_actie_doe(a, _web_str_waarde);
+#endif
             if (actief_scherm == SCREEN_METEO && meteo_tab == METEO_TAB_STROMING && !scherm_bouwen) meteo_stroming_teken();
         }
         _web_str_vraag = true;
     }
+#if BKOS_STROMING
     if (_web_str_vraag && !_web_str_klaar) { _web_str_vraag = false; _web_str_bouw(); }
+#else
+    _web_str_vraag = false;   // geen STROMING op dit bord: de webapp krijgt geen stroomweergave
+#endif
 }
 
 // 0.2.261113.12: getijstation kiezen vanuit de webapp (zelfde stappen als de stationsknop op het LOCATIE-tabblad).

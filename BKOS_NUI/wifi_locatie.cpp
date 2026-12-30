@@ -7,6 +7,7 @@
 #include "melding.h"
 #include "bkos_net.h"     // net_modus
 #include "tocht.h"        // logboek van netwerk-/locatiegebeurtenissen
+#include "autolog.h"      // WiFi-sessies (0.2.261230.1)
 
 bool    wifi_locatie_aan      = true;    // standaard aan: zoeken naar (open) WiFi + logboek (uit te zetten in CONFIG)
 uint8_t wifi_zoek_min         = 5;       // 1 / 5 / 10
@@ -210,6 +211,7 @@ static void _wl_onthoud(const char* ssid, const char* plaats, const char* land, 
     strncpy(_wl_ssid, ssid, sizeof(_wl_ssid) - 1);       _wl_ssid[sizeof(_wl_ssid) - 1] = 0;
     _wl_lat = lat; _wl_lon = lon; _wl_tijd = nu;
     _wl_tekst_maak();
+    autolog_ip_plaats(ssid, plaats, lat, lon);
 }
 
 static void _wl_tijd_tekst(uint32_t nu, char* uit, size_t n) {
@@ -228,6 +230,7 @@ bool wifi_locatie_open_meld(const char* ssid) {
     unsigned ram = _wl_ram();
     if (ram < WL_RAM_MIN) { logboek_log("WiFi-locatie: te weinig intern RAM (%u), overgeslagen", ram); return false; }
     logboek_log("WiFi-locatie: open netwerk '%s' heeft internet | RAM %u", ssid, ram);
+    autolog_wifi(true, ssid, WiFi.BSSID(), true);   // korte sessie op het open netwerk (sluit in de volgende netwerkronde)
     char plaats[32], land[8]; float lat, lon;
     bool geo = _wl_geo(plaats, sizeof(plaats), land, sizeof(land), &lat, &lon);
     uint32_t nu = _wl_klok();

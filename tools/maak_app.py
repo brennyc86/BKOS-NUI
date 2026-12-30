@@ -6,7 +6,7 @@ transportlaag onder (Web Bluetooth) en een startscherm voor. Opnieuw draaien na 
 in webapp_html.h:   python3 tools/maak_app.py
 Ontwerp: docs/BKOS_APP_ONTWERP.md
 """
-import re, sys, pathlib
+import json, re, sys, pathlib
 
 root = pathlib.Path(__file__).resolve().parent.parent
 bron = (root / "BKOS_NUI" / "webapp_html.h").read_text(encoding="utf-8")
@@ -152,7 +152,7 @@ js = r"""
   // WebSocket-achtig object zodat de bestaande pagina ongewijzigd werkt.
   function BleSocket(dev){
     window.BKOS_VIA_INTERNET=false;
-    var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null;
+    var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null; s.ble=true;   // logboek: telefoonpositie alleen via Bluetooth (= aan boord)
     var rx=null, txc=null, buf=[], schrijfKetting=Promise.resolve(), dec=new TextDecoder('utf-8');
     function sluit(){ if(s.readyState===3) return; s.readyState=3; if(s.onclose) s.onclose({}); }
     s.close=function(){ try{ if(dev.gatt.connected) dev.gatt.disconnect(); }catch(e){} sluit(); };
@@ -615,16 +615,21 @@ js = r"""
 
 lb_css = (root / "tools" / "app_logboek.css").read_text(encoding="utf-8")
 lb_js  = (root / "tools" / "app_logboek.js").read_text(encoding="utf-8")
+# Polarsteps-import (fase 4) + havens met coördinaten uit de STROMING-module (voor het herkennen van vaaretappes)
+ps_js  = (root / "tools" / "app_polarsteps.js").read_text(encoding="utf-8")
+_havens = re.findall(r'\{\s*"([^"]+)",\s*"[^"]*",\s*N_\w+,\s*STROM_LAND_\w+,[^}]*?(-?\d+\.\d+)f,\s*(-?\d+\.\d+)f\s*\}',
+                     (root / "BKOS_NUI" / "stroming.cpp").read_text(encoding="utf-8"))
+ps_js = "window.BKOS_HAVENS=" + json.dumps([[n, float(a), float(b)] for n, a, b in _havens], separators=(",", ":")) + ";\n" + ps_js
 lb_html = """
 <div id="bkosLogboek">
   <div class="lbKop"><button onclick="BKOS_LB.sluit()" aria-label="terug">&larr;</button><b>Logboek</b><button onclick="BKOS_LB.nieuw()">+ Tocht</button></div>
-  <div class="lbTabs"><button class="lbTab akt" data-tab="tochten" onclick="BKOS_LB.tab('tochten')">Tochten</button><button class="lbTab" data-tab="gebeurtenissen" onclick="BKOS_LB.tab('gebeurtenissen')">Gebeurtenissen</button></div>
+  <div class="lbTabs"><button class="lbTab akt" data-tab="tochten" onclick="BKOS_LB.tab('tochten')">Tochten</button><button class="lbTab" data-tab="autolog" onclick="BKOS_LB.tab('autolog')">Autolog</button><button class="lbTab" data-tab="gebeurtenissen" onclick="BKOS_LB.tab('gebeurtenissen')">Gebeurtenissen</button></div>
   <div class="lbStatusRij"><span id="lbStatus"></span><button id="lbKoppel" onclick="BKOS_LB.koppel()" style="display:none">Google Drive koppelen</button></div>
   <div id="lbInhoud"></div>
   <div id="lbToast"></div>
 </div>
 """
-html = html.replace("</head>", css + "<style>\n" + lb_css + "</style>\n" + js + "<script>\n" + lb_js + "</script>\n</head>", 1)
+html = html.replace("</head>", css + "<style>\n" + lb_css + "</style>\n" + js + "<script>\n" + lb_js + "</script>\n<script>\n" + ps_js + "</script>\n</head>", 1)
 html = re.sub(r"(<body[^>]*>)", lambda mo: mo.group(1) + overlay + lb_html, html, count=1)
 
 (root / "app").mkdir(exist_ok=True)

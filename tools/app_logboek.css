@@ -45,3 +45,15 @@
 #lbInhoud .lbForm input{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:11px;border-radius:10px;border:1px solid #1d4660;background:#0b2233;color:#e6f1f7;font-size:16px}
 #lbToast{display:none;position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));background:#0f2419;border:1px solid #d8c48e;color:#efe6cf;border-radius:12px;padding:12px;text-align:center;z-index:10001}
 #bkosStart button.lbStart{background:#1c2f22;color:#d8c48e}
+#lbInhoud .lbKaart.kort{opacity:.6}
+#lbInhoud .lbSpoor{width:100%;height:auto;border-radius:10px;border:1px solid #1d4660;display:block;margin:6px 0 4px}
+#lbInhoud .lbSpoorUitleg{display:block;color:#8fb3c7;margin-bottom:10px}
+#lbInhoud .lbPsTekst{white-space:normal;line-height:1.45;color:#c7dbe6}
+#lbInhoud .lbPsReis{margin:14px 0 6px;color:#7fe3ff}
+#lbInhoud .lbPsReis small{color:#8fb3c7}
+#lbInhoud .lbPsReis a{color:#d8c48e;font-size:13px}
+#lbInhoud .lbPsEt{display:flex;gap:8px;align-items:flex-start;background:#0b2233;border:1px solid #1d4660;border-radius:10px;padding:9px;margin:0 0 6px;cursor:pointer}
+#lbInhoud .lbPsEt.aan{border-color:#7fe3ff}
+#lbInhoud .lbPsEt input{margin-top:4px;transform:scale(1.3)}
+#lbInhoud .lbPsEt small{color:#8fb3c7}
+#lbInhoud .fout{color:#ffb27a}

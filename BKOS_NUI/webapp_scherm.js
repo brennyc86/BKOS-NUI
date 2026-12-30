@@ -17,7 +17,7 @@ var BKS = (function () {
 
   // ── Schermnummers (app_state.h) ────────────────────────────────────────────
   var SC = { MAIN: 0, IO: 1, METEO: 2, CONFIG: 3, WIFI: 4, INFO: 5, APPS: 8, LUA: 9, VICTRON: 11, NETWERK: 12, BRUG: 13,
-             MELDING: 14, PANEEL: 15, BERICHT: 16, HAVEN: 20 };
+             MELDING: 14, PANEEL: 15, BERICHT: 16, HAVEN: 20, LOGBOEK: 28 };
 
   // ── RGB565 ─────────────────────────────────────────────────────────────────
   function RGB(r, g, b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | ((b & 0xF8) >> 3); }
@@ -526,6 +526,11 @@ var BKS = (function () {
     fillCircle(cx, cy, 6, c); fillCircle(cx, cy, 3, bg);
     for (var i = 0; i < 6; i++) { var a = i * Math.PI / 3; fillCircle(cx + Math.trunc(9.5 * Math.cos(a)), cy + Math.trunc(9.5 * Math.sin(a)), 3, c); }
   }
+  // Logboek: open boekje (nav_bar.ino _nav_icon_logboek)
+  function navLogboek(cx, cy, c) {
+    drawRect(cx - 8, cy - 7, 8, 14, c); drawRect(cx, cy - 7, 8, 14, c); vl(cx, cy - 8, 16, c);
+    for (var i = 0; i < 3; i++) { hl(cx - 6, cy - 3 + i * 3, 4, c); hl(cx + 2, cy - 3 + i * 3, 4, c); }
+  }
   function navInfo(cx, cy, c) { drawCircle(cx, cy, 12, c); drawCircle(cx, cy, 11, c); fillRect(cx - 1, cy - 6, 3, 3, c); fillRect(cx - 1, cy - 1, 3, 8, c); }
   function navSolar(cx, cy, c) {
     var pw = 20, ph = 12, px0 = cx - 10, py0 = cy - 6 + 3;
@@ -567,8 +572,9 @@ var BKS = (function () {
   }
 
   // ── Navigatiebalk ──────────────────────────────────────────────────────────
-  var NB_SQ = NAV_H, NB_MX = 4 * NB_SQ, NB_MW = W - 8 * NB_SQ, NB_AW = 22, NB_KW = 100,
-      NB_R0X = W - 4 * NB_SQ, NB_R1X = W - 3 * NB_SQ, NB_R2X = W - 2 * NB_SQ, NB_R3X = W - NB_SQ;
+  // 0.2.261230.1: smalle vaste LOGBOEK-knop tussen APPS en CONFIG (nav_bar.h NB_LBW/NB_LBX)
+  var NB_SQ = NAV_H, NB_LBW = W >= 800 ? 28 : 24, NB_MX = 4 * NB_SQ, NB_MW = W - 8 * NB_SQ - NB_LBW, NB_AW = 22, NB_KW = W >= 800 ? 96 : 76,
+      NB_R0X = W - 4 * NB_SQ - NB_LBW, NB_R1X = W - 3 * NB_SQ - NB_LBW, NB_LBX = W - 2 * NB_SQ - NB_LBW, NB_R2X = W - 2 * NB_SQ, NB_R3X = W - NB_SQ;
   var navScroll = 0;
   var navMidden = [];   // [{l,s}]
   var zones = [];       // klikzones, gevuld tijdens het tekenen
@@ -579,6 +585,7 @@ var BKS = (function () {
     nbFill(0, y, W, NAV_H, C_NAVBAR, 165); hl(0, y, W, C_SURFACE2);
     navMidden = ((S.ui && S.ui.nav) ? S.ui.nav : []).slice();
     // BERICHT (aan de eigenaar) is voor wie niet ingelogd is; ingelogd (pincode of BKOS Brug) niet in de balk
+    navMidden = navMidden.filter(function (it) { return it.s !== SC.LOGBOEK; });   // vaste knop (staand toestel stuurt hem mee)
     if ((S.web || {}).ing) navMidden = navMidden.filter(function (it) { return it.s !== SC.BERICHT; });
     else if (!navMidden.some(function (it) { return it.s === SC.BERICHT; })) navMidden.unshift({ l: 'BERICHT', s: SC.BERICHT });
     function sysKnop(x, act, scherm, uit) {
@@ -626,6 +633,11 @@ var BKS = (function () {
     vl(NB_R2X - 1, y + 4, NAV_H - 8, C_SURFACE2); vl(NB_R3X - 1, y + 4, NAV_H - 8, C_SURFACE2);
     a = sysKnop(NB_R0X, actief === SC.NETWERK, SC.NETWERK, true); navNetwerk(NB_R0X + NB_SQ / 2, cy, a ? C_CYAN : C_TEXT_DARK); uitStreep(NB_R0X, NB_SQ);
     a = sysKnop(NB_R1X, actief === SC.APPS, SC.APPS, true); navStore(NB_R1X + NB_SQ / 2, cy, a ? C_CYAN : C_TEXT_DARK); uitStreep(NB_R1X, NB_SQ);
+    a = actief === SC.LOGBOEK;   // LOGBOEK: in de app het volledige logboek (verhalen/foto's), anders het logboekscherm
+    if (a) { nbFillActief(NB_LBX + 1, y + 1, NB_LBW - 2, NAV_H - 2, C_SURFACE2); hl(NB_LBX + 3, y, NB_LBW - 6, C_CYAN); hl(NB_LBX + 3, y + 1, NB_LBW - 6, C_CYAN); }
+    else nbFill(NB_LBX + 1, y + 1, NB_LBW - 2, NAV_H - 2, C_SURFACE);
+    vl(NB_LBX - 1, y + 4, NAV_H - 8, C_SURFACE2); navLogboek(NB_LBX + (NB_LBW >> 1), cy, a ? C_CYAN : C_TEXT_DIM);
+    zone(NB_LBX, y, NB_LBW, NAV_H, function () { return { logboek: true }; });
     a = sysKnop(NB_R2X, actief === SC.CONFIG, SC.CONFIG); navConfig(NB_R2X + NB_SQ / 2, cy, a ? C_CYAN : C_TEXT_DIM, a ? C_SURFACE2 : C_SURFACE);
     a = sysKnop(NB_R3X, actief === SC.INFO, SC.INFO); navInfo(NB_R3X + NB_SQ / 2, cy, a ? C_CYAN : C_TEXT_DIM);
   }
@@ -1189,9 +1201,9 @@ var BKS = (function () {
     a = knop(rx, actief === SC.INFO, SC.INFO); navInfo(rx + (SQ >> 1), cy, a ? C_CYAN : C_TEXT_DIM); vl(rx - 1, y + 2, NAV_H - 4, C_SURFACE2);
     // Midden: METEO, VICTRON, (BERICHT), apps, NETWERK, APPS — volgorde van nav_midden_bouwen() op een staand scherm
     var ing = !!(S.web || {}).ing, mid = [{ s: SC.METEO }, { s: SC.VICTRON }];
-    ((S.ui && S.ui.nav) || []).forEach(function (it) { if (it.s !== SC.BERICHT) mid.push(it); });
+    ((S.ui && S.ui.nav) || []).forEach(function (it) { if (it.s !== SC.BERICHT && it.s !== SC.LOGBOEK) mid.push(it); });
     if (!ing) mid.splice(2, 0, { s: SC.BERICHT });
-    mid.push({ s: SC.NETWERK }); mid.push({ s: SC.APPS });
+    mid.push({ s: SC.NETWERK }); mid.push({ s: SC.APPS }); mid.push({ s: SC.LOGBOEK });   // LOGBOEK tussen APPS en CONFIG
     var n = mid.length;
     if (navScroll > Math.max(0, n - MAXV)) navScroll = Math.max(0, n - MAXV);
     fillRect(MX, y + 1, MW, NAV_H - 2, C_SURFACE); hl(MX, y, MW, C_SURFACE2);
@@ -1210,10 +1222,11 @@ var BKS = (function () {
       else if (it.s === SC.VICTRON) navSolar(icx, cy, k);
       else if (it.s === SC.NETWERK) navNetwerk(icx, cy, k);
       else if (it.s === SC.APPS) navStore(icx, cy, k);
+      else if (it.s === SC.LOGBOEK) navLogboek(icx, cy, k);
       else if (it.s === SC.BERICHT) tekst('BERICHT', icx - 18, cy - 4, 1, k);
       else { var lb = (it.l || '').substr(0, 8); tekst(lb, icx - lb.length * 3, cy - 4, 1, k); }
       if (uit) { drawLine(bx + 8, y + NAV_H - 8, bx + IW - 8, y + 8, C_DARK_GRAY); drawLine(bx + 9, y + NAV_H - 8, bx + IW - 7, y + 8, C_DARK_GRAY); }
-      else zone(bx, y, IW, NAV_H, (function (sc) { return function () { return { gaNaar: sc }; }; })(it.s));
+      else zone(bx, y, IW, NAV_H, (function (sc) { return function () { return sc === SC.LOGBOEK ? { logboek: true } : { gaNaar: sc }; }; })(it.s));
       if (vi < MAXV - 1 && ai + 1 < n) vl(bx + IW - 1, y + 2, NAV_H - 4, C_SURFACE2);
     }
   }

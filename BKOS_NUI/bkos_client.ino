@@ -28,6 +28,7 @@
 #include "post.h"            // post_ongelezen_aantal() — belletje in de statusbalk
 #include "meteo.h"           // weerstrook op het hoofdscherm
 #include "tocht.h"          // tocht_get / tocht_prive / tocht_nieuw (0.2.261209.3)
+#include "autolog.h"        // autolog_get / lb_pos (0.2.261230.1)
 #include "logboek.h"        // logboek_log() — trage webapp-klant gesloten
 #include "getijdata.h"       // GETIJ-tab in de webapp (getijdata_get/naam/lat_offset)
 #include "victron_ble.h"     // mini-widget interieurbalk
@@ -528,7 +529,7 @@ static int _scherm_min_niveau(int s) {
 }
 // Schermen waar de webapp naartoe mag sturen (geen kalibratie, OTA of losse Lua-app)
 static bool _scherm_toegestaan(int s) {
-    return s >= 0 && s <= SCREEN_POST && s != SCREEN_LUA_APP && s != SCREEN_CALIBRATIE && s != SCREEN_OTA;
+    return (s >= 0 && s <= SCREEN_POST && s != SCREEN_LUA_APP && s != SCREEN_CALIBRATIE && s != SCREEN_OTA) || s == SCREEN_LOGBOEK;
 }
 
 // ─── BKOS-weergave: alles wat de webapp nodig heeft om het boordcomputerscherm
@@ -1278,6 +1279,17 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
     } else if (t.indexOf(F("\"tocht_get\"")) >= 0) {   // 0.2.261209.3: havens/tochten/netwerkgebeurtenissen (logboek BKOS Online)
         if (_ws_niveau[num] < NIVEAU_EIGENAAR) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); return; }
         String s; tocht_json(s); _tx(num, s);
+
+    } else if (t.indexOf(F("\"autolog_get\"")) >= 0) {   // 0.2.261230.1: WiFi-sessies + posities (logboek)
+        if (_ws_niveau[num] < NIVEAU_EIGENAAR) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); return; }
+        String s; autolog_json(s); _tx(num, s);
+
+    } else if (t.indexOf(F("\"lb_pos\"")) >= 0) {   // {"t":"lb_pos","la":5212345,"lo":412345,"n":12}: graden x 1e5, n = meter
+        // Alleen van de eigenaar via Bluetooth: dan is de telefoon echt bij de boot. Via internet kan hij overal zijn.
+        if (_ws_niveau[num] < NIVEAU_EIGENAAR || num != BKOS_BLE_NUM) return;
+        if (t.indexOf(F("\"la\":")) < 0 || t.indexOf(F("\"lo\":")) < 0) return;
+        long n = _getal_uit(t, "n");
+        autolog_positie(_getal_uit(t, "la") / 1e5f, _getal_uit(t, "lo") / 1e5f, n > 0 ? (uint32_t)n : 0, AL_BRON_TELEFOON);
 
     } else if (t.indexOf(F("\"tocht_prive\"")) >= 0) {   // {"t":"tocht_prive","ssid":"..."}: privé-hotspot aan/uit
         if (_ws_niveau[num] < NIVEAU_EIGENAAR) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); return; }

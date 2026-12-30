@@ -24,6 +24,11 @@
 #define TT_EV_LOCATIE      7   // IP-plaats gewijzigd (bekend netwerk)
 #define TT_EV_NIEUW        8   // nieuw netwerk gezien, aankomst nog niet bevestigd
 #define TT_EV_VERVALLEN    9   // nieuw netwerk weer weg vóór bevestiging (langsgevaren)
+#define TT_EV_BEWEGING    10   // grote verplaatsing gemeten (telefoon via Bluetooth of GPS, autolog.cpp)
+
+// 0.2.261230.1: terug in dezelfde haven binnen TT_RIT_MAX_S = kort ritje (bv. naar het tankstation):
+// wel in het automatische logboek (record met "k":1), niet als echte tocht (geen tochtverslag).
+#define TT_RIT_MAX_S  (90UL * 60UL)
 
 void        tocht_tik(bool sta_verbonden, const char* sta_ssid, bool hotspot, int zoek_min);   // netwerktaak, elke ronde
 void        tocht_verbonden(const char* ssid, const char* plaats, bool open);   // aangemeld op een netwerk
@@ -36,3 +41,6 @@ uint32_t    tocht_laatste_id();                    // id van de laatste tocht (0
 void        tocht_json(String& uit);               // {"t":"tochten",...} voor app/relay
 void        tocht_laatste_json(String& uit);       // {"t":"tocht_nieuw",...}
 const char* tocht_status_tekst();                  // één regel voor CONFIG
+int         tocht_aantal();                        // records in de ring (tochten + korte ritjes)
+// LOGBOEK-scherm: record i (0 = nieuwste) als twee regels tekst; kort = kort ritje
+bool        tocht_regel(int i, char* kop, size_t kn, char* sub, size_t sn, bool* kort);

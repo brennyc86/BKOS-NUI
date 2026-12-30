@@ -34,6 +34,7 @@
 #define SCREEN_HUISNAAM   26 // Naam in huispaneel: kleur/achtergrond/lettertype, via CONFIG → BOOT
 #define SCREEN_HUISPANEEL 24 // Configureerbare HUISPANEEL-knoppen (HAVEN-dashboard), via CONFIG → BOOT
 #define SCREEN_SLOT       27 // Sloten: overzicht per slot + toegang voor anderen (hangslot lang indrukken, CONFIG → BOOT → SLOTEN)
+#define SCREEN_LOGBOEK    28 // Logboek: tochten + automatisch WiFi-logboek (vaste knop tussen APPS en CONFIG, 0.2.261230.1)
 
 // Vaarmodi
 #define MODE_HAVEN   0

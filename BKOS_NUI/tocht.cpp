@@ -26,7 +26,7 @@ bool        io_motor_draait_ergens();
 
 struct TtRec {
     uint32_t id, vertrek, aankomst;
-    uint16_t motor_min; uint8_t vlag; uint8_t rsv;   // vlag bit0 = van open netwerk, bit1 = naar open netwerk
+    uint16_t motor_min; uint8_t vlag; uint8_t rsv;   // vlag bit0 = van open netwerk, bit1 = naar open netwerk, bit2 = kort ritje
     char van_ssid[24], van_plaats[20], naar_ssid[24], naar_plaats[20];
 };
 struct TtEv { uint32_t t; uint8_t soort; char ssid[24]; char plaats[20]; };
@@ -143,18 +143,23 @@ static void _tijd(uint32_t t, char* uit, size_t n, bool met_dag) {
 }
 
 // Tocht vastleggen + bericht (onder lock)
-static void _tocht(const char* naar_ssid, const char* naar_plaats, bool naar_open, uint32_t aankomst) {
+static void _tocht(const char* naar_ssid, const char* naar_plaats, bool naar_open, uint32_t aankomst, bool kort = false) {
     TtRec& r = _d->rec[_d->rec_kop];
     memset(&r, 0, sizeof(r));
     r.id = _d->volgend_id++;
     r.vertrek = _d->weg_sinds; r.aankomst = aankomst;
     r.motor_min = (uint16_t)(_d->motor_s / 60 > 65535 ? 65535 : _d->motor_s / 60);
-    r.vlag = (_d->haven_open ? 1 : 0) | (naar_open ? 2 : 0);
+    r.vlag = (_d->haven_open ? 1 : 0) | (naar_open ? 2 : 0) | (kort ? 4 : 0);
     _kopie(r.van_ssid, _d->haven_ssid, sizeof(r.van_ssid)); _kopie(r.van_plaats, _d->haven_plaats, sizeof(r.van_plaats));
     _kopie(r.naar_ssid, naar_ssid, sizeof(r.naar_ssid));    _kopie(r.naar_plaats, naar_plaats, sizeof(r.naar_plaats));
     _d->rec_kop = (_d->rec_kop + 1) % TT_N;
     if (_d->rec_n < TT_N) _d->rec_n++;
     _laatste_id = r.id;
+    if (kort) {   // kort ritje: wel in het automatische logboek, geen tochtverslag
+        _ev(TT_EV_TERUG, naar_ssid, naar_plaats);
+        logboek_log("tocht: kort ritje (%u motormin) terug in %s", (unsigned)r.motor_min, _naam(naar_plaats, naar_ssid));
+        return;
+    }
     _ev(TT_EV_AANKOMST, naar_ssid, naar_plaats);
 
     char v[24], a[24];
@@ -249,7 +254,7 @@ void tocht_verbonden(const char* ssid, const char* plaats, bool open) {
         if (!_d->in_haven) {   // terug in dezelfde haven
             uint32_t nu = _nu();
             uint32_t weg_s = (nu && _d->weg_sinds) ? nu - _d->weg_sinds : (millis() - _gezien_ms) / 1000;
-            if (_d->motor_s >= TT_MOTOR_MIN_S && weg_s >= 15UL * 60UL) _tocht(ssid, _d->haven_plaats, open, nu);
+            if (_d->motor_s >= TT_MOTOR_MIN_S && weg_s >= 15UL * 60UL) _tocht(ssid, _d->haven_plaats, open, nu, weg_s < TT_RIT_MAX_S);
             else _ev(TT_EV_TERUG, ssid, _d->haven_plaats);
             _haven_zet(ssid, _d->haven_plaats, open);
         } else {
@@ -364,7 +369,9 @@ static void _rec_json(String& s, const TtRec& r) {
     s += F(",\"mm\":"); s += r.motor_min;
     s += F(",\"vs\":\""); _esc(s, r.van_ssid);  s += F("\",\"vp\":\""); _esc(s, r.van_plaats);
     s += F("\",\"ns\":\""); _esc(s, r.naar_ssid); s += F("\",\"np\":\""); _esc(s, r.naar_plaats);
-    s += F("\",\"vo\":"); s += (r.vlag & 1) ? 1 : 0; s += F(",\"no\":"); s += (r.vlag & 2) ? 1 : 0; s += '}';
+    s += F("\",\"vo\":"); s += (r.vlag & 1) ? 1 : 0; s += F(",\"no\":"); s += (r.vlag & 2) ? 1 : 0;
+    if (r.vlag & 4) s += F(",\"k\":1");
+    s += '}';
 }
 
 void tocht_json(String& s) {
@@ -410,6 +417,35 @@ void tocht_laatste_json(String& s) {
 
 const char* tocht_status_tekst() { return _status; }
 
+int tocht_aantal() {
+    int n = 0;
+    if (_lock()) { _laad(); n = _d ? _d->rec_n : 0; _unlock(); }
+    return n;
+}
+
+bool tocht_regel(int i, char* kop, size_t kn, char* sub, size_t sn, bool* kort) {
+    if (!_lock()) return false;
+    _laad();
+    bool ok = _d && i >= 0 && i < _d->rec_n;
+    if (ok) {
+        const TtRec& r = _d->rec[(_d->rec_kop + TT_N - 1 - i) % TT_N];
+        char v[24], a[24];
+        _tijd(r.vertrek, v, sizeof(v), true);
+        bool zelfde_dag = r.vertrek && r.aankomst && r.aankomst - r.vertrek < 20UL * 3600UL;
+        _tijd(r.aankomst, a, sizeof(a), !zelfde_dag);
+        snprintf(kop, kn, "%s  %.20s > %.20s", v, _naam(r.van_plaats, r.van_ssid), _naam(r.naar_plaats, r.naar_ssid));
+        char d[20] = "";
+        if (r.vertrek && r.aankomst > r.vertrek) {
+            uint32_t m = (r.aankomst - r.vertrek) / 60;
+            snprintf(d, sizeof(d), ", %lu u %lu min", (unsigned long)(m / 60), (unsigned long)(m % 60));
+        }
+        snprintf(sub, sn, "%stot %s%s, motor %u min", (r.vlag & 4) ? "kort ritje (telt niet als tocht), " : "", a, d, (unsigned)r.motor_min);
+        if (kort) *kort = (r.vlag & 4) != 0;
+    }
+    _unlock();
+    return ok;
+}
+
 #else   // Pico e.a.: niet ondersteund
 void        tocht_tik(bool, const char*, bool, int) {}
 void        tocht_verbonden(const char*, const char*, bool) {}
@@ -422,4 +458,6 @@ uint32_t    tocht_laatste_id() { return 0; }
 void        tocht_json(String& s) { s = F("{\"t\":\"tochten\"}"); }
 void        tocht_laatste_json(String& s) { s = F("{\"t\":\"tocht_nieuw\"}"); }
 const char* tocht_status_tekst() { return ""; }
+int         tocht_aantal() { return 0; }
+bool        tocht_regel(int, char*, size_t, char*, size_t, bool*) { return false; }
 #endif

@@ -392,6 +392,18 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
 #lbInhoud .lbForm input{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:11px;border-radius:10px;border:1px solid #1d4660;background:#0b2233;color:#e6f1f7;font-size:16px}
 #lbToast{display:none;position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));background:#0f2419;border:1px solid #d8c48e;color:#efe6cf;border-radius:12px;padding:12px;text-align:center;z-index:10001}
 #bkosStart button.lbStart{background:#1c2f22;color:#d8c48e}
+#lbInhoud .lbKaart.kort{opacity:.6}
+#lbInhoud .lbSpoor{width:100%;height:auto;border-radius:10px;border:1px solid #1d4660;display:block;margin:6px 0 4px}
+#lbInhoud .lbSpoorUitleg{display:block;color:#8fb3c7;margin-bottom:10px}
+#lbInhoud .lbPsTekst{white-space:normal;line-height:1.45;color:#c7dbe6}
+#lbInhoud .lbPsReis{margin:14px 0 6px;color:#7fe3ff}
+#lbInhoud .lbPsReis small{color:#8fb3c7}
+#lbInhoud .lbPsReis a{color:#d8c48e;font-size:13px}
+#lbInhoud .lbPsEt{display:flex;gap:8px;align-items:flex-start;background:#0b2233;border:1px solid #1d4660;border-radius:10px;padding:9px;margin:0 0 6px;cursor:pointer}
+#lbInhoud .lbPsEt.aan{border-color:#7fe3ff}
+#lbInhoud .lbPsEt input{margin-top:4px;transform:scale(1.3)}
+#lbInhoud .lbPsEt small{color:#8fb3c7}
+#lbInhoud .fout{color:#ffb27a}
 </style>
 
 <script>
@@ -418,7 +430,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
   // WebSocket-achtig object zodat de bestaande pagina ongewijzigd werkt.
   function BleSocket(dev){
     window.BKOS_VIA_INTERNET=false;
-    var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null;
+    var s=this; s.readyState=0; s.onopen=s.onclose=s.onmessage=s.onerror=null; s.ble=true;   // logboek: telefoonpositie alleen via Bluetooth (= aan boord)
     var rx=null, txc=null, buf=[], schrijfKetting=Promise.resolve(), dec=new TextDecoder('utf-8');
     function sluit(){ if(s.readyState===3) return; s.readyState=3; if(s.onclose) s.onclose({}); }
     s.close=function(){ try{ if(dev.gatt.connected) dev.gatt.disconnect(); }catch(e){} sluit(); };
@@ -892,12 +904,16 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
   var GROOT_WAARSCHUW = 300 * 1024 * 1024, GROOT_MAX = 5 * 1024 * 1024 * 1024, CHUNK = 8 * 1024 * 1024;
   var WACHTRIJ_MAX = 200 * 1024 * 1024;   // grotere bestanden niet in de offline-wachtrij (opslag browser)
   var SOORT = {1:'haven vastgelegd', 2:'vertrokken', 3:'aangekomen (tocht)', 4:'terug zonder tocht', 5:'privé-hotspot',
-               6:'open WiFi gebruikt', 7:'IP-plaats gewijzigd', 8:'nieuw netwerk gezien', 9:'langsgevaren (vervallen)'};
+               6:'open WiFi gebruikt', 7:'IP-plaats gewijzigd', 8:'nieuw netwerk gezien', 9:'langsgevaren (vervallen)',
+               10:'grote verplaatsing'};
+  var BRON = ['', 'IP-locatie', 'telefoon', 'eerder gemeten', 'GPS'];
+  var AUTOLOG_MAX = 1500;   // WiFi-sessies/posities in logboek.json (nieuwste blijven)
   var ROOT = window.BKOS_LB_TEST || null;   // alleen in de headless test (token zonder Google-popup)
   // De app vervangt window.fetch zodra er een boot verbonden is (fetchUit); Drive gebruikt de echte.
   var fetchD = function(u, o){ return ((ROOT && ROOT.fetch) || window.BKOS_FETCH_ECHT || window.fetch)(u, o); };
 
-  var LB = { tochten: {}, gebeurtenissen: {}, gewijzigd: 0 }, vuil = false, bezig = false, uploads = [];
+  var LB = { tochten: {}, gebeurtenissen: {}, autolog: {}, posities: {}, gewijzigd: 0 }, vuil = false, bezig = false, uploads = [];
+  var toonRitjes = false, posTimer = null;
   var huidig = null, tab = 'tochten', socket = null, laatsteBoot = { naam: '', id: '' };
   function $(i){ return document.getElementById(i); }
   function esc(t){ return String(t == null ? '' : t).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -1045,6 +1061,16 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
       u.tochten[k] = t;
     });
     [a.gebeurtenissen || {}, b.gebeurtenissen || {}].forEach(function(g){ Object.keys(g).forEach(function(k){ u.gebeurtenissen[k] = g[k]; }); });
+    // Autolog (0.2.261230.1): WiFi-sessies en posities, per sleutel; bij dezelfde sessie wint de langste duur
+    u.autolog = {}; u.posities = {};
+    [a.autolog || {}, b.autolog || {}].forEach(function(g){ Object.keys(g).forEach(function(k){
+      var o = u.autolog[k]; if (!o || (g[k].d || 0) >= (o.d || 0)) u.autolog[k] = g[k]; }); });
+    [a.posities || {}, b.posities || {}].forEach(function(g){ Object.keys(g).forEach(function(k){ u.posities[k] = g[k]; }); });
+    [['autolog', 'b'], ['posities', 't']].forEach(function(x){
+      var m = u[x[0]], ks = Object.keys(m); if (ks.length <= AUTOLOG_MAX) return;
+      ks.sort(function(p, q){ return (m[q][x[1]] || 0) - (m[p][x[1]] || 0); });
+      ks.slice(AUTOLOG_MAX).forEach(function(k){ delete m[k]; });
+    });
     var gk = Object.keys(u.gebeurtenissen);
     if (gk.length > 600) {   // alleen de nieuwste 600 bewaren
       gk.sort(function(p, q){ return (u.gebeurtenissen[q].t || 0) - (u.gebeurtenissen[p].t || 0); });
@@ -1096,7 +1122,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
   }
   function vanBoot(r, evs, boot){
     return { uid: tochtUid(r, boot.naam), boot: boot.naam || '', bootId: boot.id || '', bron: 'boot', fwId: r.id,
-      vertrek: r.v || 0, aankomst: r.a || 0, motor_min: r.mm || 0,
+      vertrek: r.v || 0, aankomst: r.a || 0, motor_min: r.mm || 0, kort: !!r.k,
       van: { ssid: r.vs || '', plaats: r.vp || '', open: !!r.vo }, naar: { ssid: r.ns || '', plaats: r.np || '', open: !!r.no },
       tussen: tussenstops(evs, r), titel: '', notitie: '', media: [], gewijzigd: nu() };
   }
@@ -1104,8 +1130,8 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
     var nieuw = 0, veranderd = false;
     (d.l || []).forEach(function(r){
       var t = vanBoot(r, d.ev, boot), o = LB.tochten[t.uid];
-      if (!o) { LB.tochten[t.uid] = t; nieuw++; veranderd = true; return; }
-      if (o.bron === 'boot' && !o.aangepast && o.motor_min !== t.motor_min) { o.motor_min = t.motor_min; o.gewijzigd = nu(); veranderd = true; }
+      if (!o) { LB.tochten[t.uid] = t; if (!t.kort) nieuw++; veranderd = true; return; }
+      if (o.bron === 'boot' && !o.aangepast && (o.motor_min !== t.motor_min || !!o.kort !== t.kort)) { o.motor_min = t.motor_min; o.kort = t.kort; o.gewijzigd = nu(); veranderd = true; }
     });
     (d.ev || []).forEach(function(e){
       var k = e.t + '_' + e.s + '_' + e.ssid;
@@ -1115,6 +1141,38 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
     if (nieuw) melding(nieuw === 1 ? '1 nieuwe tocht in het logboek' : nieuw + ' nieuwe tochten in het logboek');
     return nieuw;
   }
+  function ontvangAutolog(d, boot){
+    var veranderd = false;
+    (d.w || []).forEach(function(s){
+      var k = 'w' + (s.b || 0) + '_' + (s.m || '') + '_' + (s.s || '');
+      if (!s.b) return;   // zonder klok geen vaste sleutel: niet in het blijvende logboek
+      var o = LB.autolog[k], n = { b: s.b, d: s.d || 0, ssid: s.s || '', bssid: s.m || '', plaats: s.p || '',
+        lat: (s.la || s.lo) ? s.la / 1e5 : null, lon: (s.la || s.lo) ? s.lo / 1e5 : null, nauwk: s.n || 0, bron: s.q || 0,
+        open: !!(s.v & 1), prive: !!(s.v & 2), boot: boot.naam || '' };
+      if (!o || o.d !== n.d || o.nauwk !== n.nauwk || o.plaats !== n.plaats) { LB.autolog[k] = n; veranderd = true; }
+    });
+    (d.g || []).forEach(function(g){
+      if (!g.t) return;
+      var k = 'p' + g.t + '_' + g.la + '_' + g.lo;
+      if (!LB.posities[k]) { LB.posities[k] = { t: g.t, lat: g.la / 1e5, lon: g.lo / 1e5, nauwk: g.n || 0, bron: g.q || 0, boot: boot.naam || '' }; veranderd = true; }
+    });
+    if (veranderd) { gewijzigd(); teken(); }
+  }
+  // Positie van de telefoon naar de boot, alleen via Bluetooth (dan is de telefoon echt aan boord).
+  // De boot koppelt hem aan de lopende WiFi-sessie (nauwkeurige plek per toegangspunt) en ziet grote verplaatsingen.
+  function posStart(s){
+    posStop();
+    if (!s || !s.ble || !navigator.geolocation) return;
+    var stuur = function(){
+      if (!socket || socket !== s || s.readyState !== 1) { posStop(); return; }
+      navigator.geolocation.getCurrentPosition(function(p){
+        var c = p.coords; if (!c || socket !== s || s.readyState !== 1) return;
+        try { s.send(JSON.stringify({ t: 'lb_pos', la: Math.round(c.latitude * 1e5), lo: Math.round(c.longitude * 1e5), n: Math.max(1, Math.round(c.accuracy || 0)) })); } catch(e){}
+      }, function(){}, { enableHighAccuracy: true, maximumAge: 60000, timeout: 30000 });
+    };
+    stuur(); posTimer = setInterval(stuur, 3 * 60000);
+  }
+  function posStop(){ if (posTimer) { clearInterval(posTimer); posTimer = null; } }
   function bootNu(){
     var nm = '', id = '';
     try { nm = (window.BKOS_BOOT && window.BKOS_BOOT()) || ''; } catch(e){}
@@ -1125,14 +1183,16 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
   function bericht(data, s){
     if (typeof data !== 'string' || data.charAt(0) !== '{') return;
     if (data.indexOf('{"t":"auth_ok"') === 0) {
-      try { var m = JSON.parse(data); if ((m.niveau || 0) >= 4 && s) { socket = s; setTimeout(function(){ vraag(); }, 1500); } } catch(e){}
+      try { var m = JSON.parse(data); if ((m.niveau || 0) >= 4 && s) { socket = s; setTimeout(function(){ vraag(); }, 1500); setTimeout(function(){ posStart(s); }, 4000); } } catch(e){}
     } else if (data.indexOf('{"t":"tochten"') === 0) {
       try { ontvangTochten(JSON.parse(data), bootNu()); } catch(e){}
+    } else if (data.indexOf('{"t":"autolog"') === 0) {
+      try { ontvangAutolog(JSON.parse(data), bootNu()); } catch(e){}
     } else if (data.indexOf('{"t":"tocht_nieuw"') === 0) {
       try { var n = JSON.parse(data); if (n.r) ontvangTochten({ l: [n.r], ev: [] }, bootNu()); vraag(); } catch(e){}
     }
   }
-  function vraag(){ if (socket && socket.readyState === 1) try { socket.send('{"t":"tocht_get"}'); } catch(e){} }
+  function vraag(){ if (socket && socket.readyState === 1) try { socket.send('{"t":"tocht_get"}'); socket.send('{"t":"autolog_get"}'); } catch(e){} }
 
   // ── Media: uploaden (resumable, met voortgang) ────────────────────────────
   // Let op: LB wordt bij elke sync vervangen door een samengevoegde kopie — altijd LB.tochten[uid] opnieuw opzoeken.
@@ -1243,10 +1303,11 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
     if (!t.vertrek || !t.aankomst || t.aankomst < t.vertrek) return '';
     var m = Math.round((t.aankomst - t.vertrek) / 60); return Math.floor(m / 60) + ' u ' + (m % 60) + ' min';
   }
+  function duurS(s){ s = s | 0; return s >= 3600 ? Math.floor(s / 3600) + ' u ' + Math.floor(s / 60 % 60) + ' min' : Math.max(0, Math.floor(s / 60)) + ' min'; }
   var toastT = null;
   function melding(t){ var e = $('lbToast'); if (!e) return; e.textContent = t; e.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(function(){ e.style.display = 'none'; }, 4000); }
-  function lijstTochten(){
-    return Object.keys(LB.tochten).map(function(k){ return LB.tochten[k]; }).filter(function(t){ return !t.verwijderd; })
+  function lijstTochten(metRitjes){
+    return Object.keys(LB.tochten).map(function(k){ return LB.tochten[k]; }).filter(function(t){ return !t.verwijderd && (metRitjes || !t.kort); })
       .sort(function(a, b){ return (b.vertrek || b.aankomst || 0) - (a.vertrek || a.aankomst || 0); });
   }
 
@@ -1256,16 +1317,31 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
     var h = '';
     document.querySelectorAll('#bkosLogboek .lbTab').forEach(function(b){ b.classList.toggle('akt', b.getAttribute('data-tab') === tab); });
     if (tab === 'tochten') {
-      var l = lijstTochten();
-      if (!l.length) h = '<p class="leeg">Nog geen tochten. Ze komen vanzelf binnen als je verbinding maakt met de boot (via internet of Bluetooth), of tik op <b>+ Tocht</b> om er zelf een toe te voegen.</p>';
+      var l = lijstTochten(toonRitjes), nr = lijstTochten(true).length - lijstTochten(false).length;
+      h += '<button class="lbKnop sec" onclick="BKOS_LB.ps()">&#129517; Reis uit Polarsteps importeren</button>';
+      if (nr) h += '<button class="lbTerug" onclick="BKOS_LB.ritjes()">' + (toonRitjes ? 'Korte ritjes verbergen' : nr + (nr === 1 ? ' kort ritje' : ' korte ritjes') + ' (telt niet als tocht) tonen') + '</button>';
+      if (!l.length) h += '<p class="leeg">Nog geen tochten. Ze komen vanzelf binnen als je verbinding maakt met de boot (via internet of Bluetooth), of tik op <b>+ Tocht</b> om er zelf een toe te voegen.</p>';
       l.forEach(function(t){
         var n = (t.media || []).length;
-        h += '<button class="lbKaart" onclick="BKOS_LB.open(\'' + esc(t.uid) + '\')">' +
+        h += '<button class="lbKaart' + (t.kort ? ' kort' : '') + '" onclick="BKOS_LB.open(\'' + esc(t.uid) + '\')">' +
           '<span class="d">' + esc(datum(t.vertrek || t.aankomst)) + (t.boot ? ' &middot; ' + esc(t.boot) : '') + '</span>' +
           '<b>' + esc(t.titel || (haven(t.van) + ' → ' + haven(t.naar))) + '</b>' +
           '<span class="r">' + esc(tijd(t.vertrek)) + ' – ' + esc(tijd(t.aankomst)) + (duur(t) ? ' (' + duur(t) + ')' : '') +
           ' &middot; motor ' + (t.motor_min || 0) + ' min' + ((t.tussen || []).length ? ' &middot; ' + t.tussen.length + ' onderweg' : '') +
-          (n ? ' &middot; &#128247; ' + n : '') + (t.notitie ? ' &middot; &#9998;' : '') + '</span></button>';
+          (n ? ' &middot; &#128247; ' + n : '') + (t.notitie ? ' &middot; &#9998;' : '') + (t.kort ? ' &middot; kort ritje' : '') + '</span></button>';
+      });
+    } else if (tab === 'autolog') {
+      var w = Object.keys(LB.autolog || {}).map(function(k){ return LB.autolog[k]; }).sort(function(a, b){ return (b.b || 0) - (a.b || 0); });
+      var np = Object.keys(LB.posities || {}).length;
+      h += '<p class="leeg">Automatisch bijgehouden: met welk WiFi-netwerk de boot verbonden was, hoe lang, en waar ongeveer. ' +
+           'Nauwkeurig (meters) als deze app via Bluetooth verbonden is: dan geeft je telefoon de plek door' + (np ? ' (' + np + ' posities)' : '') + '. Anders alleen de IP-plaats (± 25 km).</p>';
+      if (!w.length) h += '<p class="leeg">Nog geen WiFi-sessies ontvangen.</p>';
+      w.slice(0, 400).forEach(function(s){
+        var plek = s.lat != null ? (s.plaats ? esc(s.plaats) + ' ' : '') + '<a href="https://www.openstreetmap.org/?mlat=' + s.lat + '&mlon=' + s.lon + '#map=' + (s.nauwk >= 1000 ? 11 : 16) + '/' + s.lat + '/' + s.lon + '" target="_blank" rel="noopener">' +
+                   s.lat.toFixed(s.nauwk >= 1000 ? 2 : 5) + ', ' + s.lon.toFixed(s.nauwk >= 1000 ? 2 : 5) + '</a> ± ' + (s.nauwk >= 1000 ? Math.round(s.nauwk / 1000) + ' km' : s.nauwk + ' m') + ' <small>(' + esc(BRON[s.bron] || '') + ')</small>'
+                 : (s.plaats ? esc(s.plaats) : 'plek onbekend');
+        h += '<div class="lbEv"><span class="d">' + esc(dt(s.b)) + ' &middot; ' + esc(duurS(s.d)) + '</span> <b>' + esc(s.ssid) + '</b>' +
+             (s.open ? ' <small>(open)</small>' : '') + (s.prive ? ' <small>(privé)</small>' : '') + '<br>' + plek + '</div>';
       });
     } else {
       var g = Object.keys(LB.gebeurtenissen).map(function(k){ return LB.gebeurtenissen[k]; }).sort(function(a, b){ return (b.t || 0) - (a.t || 0); });
@@ -1289,9 +1365,17 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
       '<tr><th>Vertrek</th><td>' + esc(dt(t.vertrek)) + '<br><small>' + esc(havenLang(t.van)) + '</small></td></tr>' +
       '<tr><th>Aankomst</th><td>' + esc(dt(t.aankomst)) + '<br><small>' + esc(havenLang(t.naar)) + '</small></td></tr>' +
       (duur(t) ? '<tr><th>Duur</th><td>' + esc(duur(t)) + '</td></tr>' : '') +
-      '<tr><th>Motor</th><td>' + (t.motor_min || 0) + ' min</td></tr>' +
+      (t.bron === 'polarsteps' && !t.motor_min ? '' : '<tr><th>Motor</th><td>' + (t.motor_min || 0) + ' min</td></tr>') +
       ((t.tussen || []).length ? '<tr><th>Onderweg</th><td>' + t.tussen.map(function(x){ return esc(tijd(x.t) + ' ' + (x.plaats || x.ssid)); }).join('<br>') + '</td></tr>' : '') +
-      '<tr><th>Bron</th><td>' + (t.bron === 'boot' ? 'Bootcomputer' + (t.boot ? ' ' + esc(t.boot) : '') + (t.aangepast ? ' (aangepast)' : '') : 'zelf toegevoegd') + '</td></tr></table>';
+      (t.afstand_km ? '<tr><th>Afstand</th><td>' + t.afstand_km + ' km (' + (t.afstand_km / 1.852).toFixed(1) + ' NM) volgens de track</td></tr>' : '') +
+      '<tr><th>Bron</th><td>' + (t.bron === 'boot' ? 'Bootcomputer' + (t.boot ? ' ' + esc(t.boot) : '') : t.bron === 'polarsteps' ? 'Polarsteps' + (t.polarsteps ? ' (' + esc(t.polarsteps.reis) + ')' : '') : 'zelf toegevoegd') +
+      (t.aangepast ? ' (aangepast)' : '') + '</td></tr></table>';
+    if ((t.track || []).length > 1) {
+      h += '<canvas id="lbSpoor" class="lbSpoor" width="600" height="300"></canvas><small class="lbSpoorUitleg">GPS-track: ' + t.track.length + ' punten, bron ' + esc(t.track_bron || '?') +
+           ', nauwkeurigheid ' + (t.track_nauwk ? '± ' + t.track_nauwk + ' m' : 'onbekend (Polarsteps geeft die niet mee)') +
+           ' &middot; <a href="#" onclick="BKOS_LB.gpx();return false;">GPX downloaden</a></small>';
+    }
+    if (t.polarsteps && t.polarsteps.tekst) h += '<h3>Uit Polarsteps</h3><p class="lbPsTekst">' + esc(t.polarsteps.tekst).replace(/\n/g, '<br>') + '</p>';
     h += '<button class="lbKnop sec" onclick="BKOS_LB.bewerk()">Gegevens aanpassen</button>';
     h += '<h3>Verhaal</h3><textarea id="lbNotitie" class="lbNotitie" placeholder="Schrijf hier over de tocht: wind, wie er mee waren, wat er gebeurde…" onchange="BKOS_LB.veld(\'notitie\',this.value)">' + esc(t.notitie || '') + '</textarea>';
     h += '<h3>Foto\'s, filmpjes en bestanden</h3><div class="lbMedia">';
@@ -1309,11 +1393,61 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
     h += '<label class="lbKnop sec">&#128206; Ander bestand toevoegen<input type="file" multiple onchange="BKOS_LB.toevoegen(this.files);this.value=\'\'"></label>';
     h += '<button class="lbKnop gevaar" onclick="BKOS_LB.verwijder()">Tocht verwijderen</button>';
     $('lbInhoud').innerHTML = h;
+    tekenSpoor(t);
     (t.media || []).forEach(function(f){
       if ((f.type || '').indexOf('image/') !== 0) return;
       mediaUrl(f).then(function(u){ var i = document.querySelector('#lbInhoud img[data-media="' + f.id + '"]'); if (i) i.src = u; }).catch(function(){});
     });
     tekenUploads();
+  }
+  // Track als lijn op een leeg vlak (geen kaarttegels: werkt offline en lekt geen locaties naar een kaartdienst)
+  function tekenSpoor(t){
+    var c = $('lbSpoor'); if (!c || !c.getContext) return;
+    var x = c.getContext('2d'), p = t.track, mi = [1e9, 1e9], ma = [-1e9, -1e9];
+    p.forEach(function(q){ mi[0] = Math.min(mi[0], q[0]); mi[1] = Math.min(mi[1], q[1]); ma[0] = Math.max(ma[0], q[0]); ma[1] = Math.max(ma[1], q[1]); });
+    var k = Math.cos((mi[0] + ma[0]) / 2 * Math.PI / 180), w = Math.max((ma[1] - mi[1]) * k, 1e-5), hh = Math.max(ma[0] - mi[0], 1e-5);
+    var sc = Math.min((c.width - 30) / w, (c.height - 30) / hh), ox = (c.width - w * sc) / 2, oy = (c.height - hh * sc) / 2;
+    var px = function(q){ return [ox + (q[1] - mi[1]) * k * sc, c.height - oy - (q[0] - mi[0]) * sc]; };
+    x.fillStyle = '#0b2233'; x.fillRect(0, 0, c.width, c.height);
+    x.strokeStyle = '#7fe3ff'; x.lineWidth = 2; x.beginPath();
+    p.forEach(function(q, i){ var a = px(q); if (i) x.lineTo(a[0], a[1]); else x.moveTo(a[0], a[1]); }); x.stroke();
+    var a = px(p[0]), b = px(p[p.length - 1]);
+    x.fillStyle = '#00dc64'; x.beginPath(); x.arc(a[0], a[1], 5, 0, 7); x.fill();
+    x.fillStyle = '#ff6b6b'; x.beginPath(); x.arc(b[0], b[1], 5, 0, 7); x.fill();
+    x.fillStyle = '#8fb3c7'; x.font = '12px system-ui'; x.fillText(Math.round(w * 111.32) + ' km breed', 8, c.height - 8);
+  }
+
+  // ── Polarsteps importeren (tools/app_polarsteps.js) ────────────────────────
+  var psReizen = null, psKeus = {}, psFout = '', psBezig = false;
+  function psScherm(){
+    var h = '<button class="lbTerug" onclick="BKOS_LB.lijst()">&larr; Terug naar tochten</button><h3>Reis uit Polarsteps importeren</h3>';
+    if (!psReizen) {
+      h += '<p class="leeg">Vraag in de Polarsteps-app je gegevens op (Profiel &rarr; tandwiel &rarr; Account/Privacy &rarr; <b>Je gegevens downloaden</b>). ' +
+           'Je krijgt een e-mail met een link naar <b>user_data.zip</b>. Kies dat bestand hieronder. Alles wordt alleen op dit apparaat gelezen; ' +
+           'foto\'s uit de export worden niet meegenomen (die voeg je zelf toe bij een tocht).</p>' +
+           '<label class="lbKnop">&#128193; user_data.zip kiezen<input type="file" accept=".zip,.json,application/zip,application/json" multiple onchange="BKOS_LB.psBestand(this.files);this.value=\'\'"></label>' +
+           '<small class="leeg">Al uitgepakt? Kies dan trip.json en locations.json uit de map <code>trip/&lt;reis&gt;_&lt;nummer&gt;/</code> (samen).</small>';
+      if (psBezig) h += '<p class="leeg">Bezig met lezen…</p>';
+      if (psFout) h += '<p class="leeg fout">' + esc(psFout) + '</p>';
+      $('lbInhoud').innerHTML = h; return;
+    }
+    var n = 0;
+    psReizen.forEach(function(r){
+      h += '<div class="lbPsReis"><b>' + esc(r.naam) + '</b> <small>' + esc(datum(r.start)) + (r.eind ? ' – ' + esc(datum(r.eind)) : '') + ' &middot; ' + r.stappen + ' stappen &middot; ' + r.punten + ' GPS-punten</small>' +
+           ' <a href="#" onclick="BKOS_LB.psAlles(\'' + esc(r.id) + '\',1);return false;">alles</a> · <a href="#" onclick="BKOS_LB.psAlles(\'' + esc(r.id) + '\',0);return false;">niets</a></div>';
+      if (!r.etappes.length) h += '<p class="leeg">Geen etappes (minder dan twee stappen).</p>';
+      r.etappes.forEach(function(e){
+        var k = r.id + '|' + e.id, aan = !!psKeus[k], bestaat = !!LB.tochten['ps' + r.id + '_' + e.id];
+        if (aan) n++;
+        h += '<label class="lbPsEt' + (aan ? ' aan' : '') + '"><input type="checkbox"' + (aan ? ' checked' : '') + ' onchange="BKOS_LB.psKies(\'' + esc(k) + '\',this.checked)"> ' +
+             '<span><b>' + esc(e.van.naam || e.van.plaats) + ' → ' + esc(e.naar.naam || e.naar.plaats) + '</b>' + (bestaat ? ' <small>(al in het logboek)</small>' : '') +
+             '<br><small>' + esc(dt(e.t0)) + ' – ' + esc(datum(e.t0) === datum(e.t1) ? tijd(e.t1) : dt(e.t1)) + ' &middot; ' + (e.track_km ? e.track_km.toFixed(1) + ' km' : Math.round(e.rechtlijn_km) + ' km hemelsbreed') +
+             (e.vaar ? ' &middot; <i>lijkt gevaren</i>' : '') + '<br>' + esc(e.redenen.join('; ')) + '</small></span></label>';
+      });
+    });
+    h += '<button class="lbKnop" onclick="BKOS_LB.psToevoegen()"' + (n ? '' : ' disabled') + '>' + n + (n === 1 ? ' vaaretappe' : ' vaaretappes') + ' toevoegen aan het logboek</button>' +
+         '<button class="lbKnop sec" onclick="BKOS_LB.psOpnieuw()">Ander bestand kiezen</button>';
+    $('lbInhoud').innerHTML = h;
   }
   function tekenUploads(){
     var e = $('lbUploads'); if (!e) return;
@@ -1346,6 +1480,40 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
     open: function(uid){ huidig = uid; concept = null; tekenDetail(); var b = $('lbInhoud'); if (b) b.scrollTop = 0; },
     lijst: function(){ huidig = null; concept = null; teken(); },
     tab: function(t){ tab = t; huidig = null; teken(); },
+    ritjes: function(){ toonRitjes = !toonRitjes; teken(); },
+    ps: function(){ huidig = null; psScherm(); var b = $('lbInhoud'); if (b) b.scrollTop = 0; },
+    psBestand: function(files){
+      if (!window.BKOS_PS || !files || !files.length) return;
+      psBezig = true; psFout = ''; psScherm();
+      BKOS_PS.leesBestanden(files).then(function(r){
+        psReizen = r; psKeus = {};
+        r.forEach(function(x){ x.etappes.forEach(function(e){ if (e.vaar) psKeus[x.id + '|' + e.id] = 1; }); });
+        psBezig = false; psScherm();
+      }, function(e){ psBezig = false; psFout = (e && e.message) || String(e); psScherm(); });
+    },
+    psKies: function(k, aan){ if (aan) psKeus[k] = 1; else delete psKeus[k]; psScherm(); },
+    psAlles: function(id, aan){ (psReizen || []).forEach(function(r){ if (r.id === id) r.etappes.forEach(function(e){ if (aan) psKeus[r.id + '|' + e.id] = 1; else delete psKeus[r.id + '|' + e.id]; }); }); psScherm(); },
+    psOpnieuw: function(){ psReizen = null; psKeus = {}; psScherm(); },
+    psToevoegen: function(){
+      var n = 0, boot = bootNu().naam;
+      (psReizen || []).forEach(function(r){ r.etappes.forEach(function(e){
+        if (!psKeus[r.id + '|' + e.id]) return;
+        var t = BKOS_PS.naarTocht(r, e, boot), o = LB.tochten[t.uid];
+        if (o && !o.verwijderd) {   // opnieuw geïmporteerd: eigen titel/verhaal/foto's houden, alleen de track bijwerken
+          o.track = t.track; o.afstand_km = t.afstand_km; o.polarsteps = t.polarsteps; o.gewijzigd = nu();
+        } else LB.tochten[t.uid] = t;
+        n++;
+      }); });
+      psReizen = null; psKeus = {};
+      gewijzigd(); tab = 'tochten'; huidig = null; teken();
+      melding(n === 1 ? '1 vaaretappe uit Polarsteps toegevoegd' : n + ' vaaretappes uit Polarsteps toegevoegd');
+    },
+    gpx: function(){
+      var t = LB.tochten[huidig]; if (!t || !window.BKOS_PS) return;
+      var b = new Blob([BKOS_PS.gpx(t)], { type: 'application/gpx+xml' }), a = document.createElement('a');
+      a.href = URL.createObjectURL(b); a.download = 'tocht-' + (t.vertrek ? new Date(t.vertrek * 1000).toISOString().slice(0, 10) : 'onbekend') + '.gpx';
+      document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    },
     toon: function(){
       $('bkosLogboek').style.display = 'flex'; huidig = null; teken(); koppelKnop();
       try { if (location.hash !== '#logboek') history.pushState(null, '', '#logboek'); } catch(e){}
@@ -1416,6 +1584,214 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
   });
 })();
 </script>
+<script>
+window.BKOS_HAVENS=[["IJmuiden",52.46,4.57],["Scheveningen",52.1,4.26],["Maassluis",51.92,4.25],["Vlaardingen",51.9,4.34],["Rotterdam",51.91,4.48],["Stellendam",51.82,4.03],["Hellevoetsluis",51.83,4.13],["Roompot Marina",51.59,3.68],["Colijnsplaat",51.6,3.85],["Zierikzee",51.65,3.92],["Bruinisse",51.66,4.08],["Vlissingen",51.44,3.6],["Terneuzen",51.34,3.83],["Paal",51.36,3.75],["Antwerpen",51.23,4.4],["Zeebrugge",51.33,3.2],["Oostende",51.23,2.92],["Nieuwpoort",51.13,2.72],["Den Helder",52.96,4.76],["Oudeschild",53.04,4.85],["Den Oever",52.94,5.03],["Kornwerderzand",53.07,5.34],["Harlingen",53.18,5.41],["W-Terschelling",53.36,5.22],["Vlieland",53.3,5.08],["Nes (Ameland)",53.44,5.77],["Lauwersoog",53.41,6.21],["Schiermonnikoog",53.47,6.2],["Delfzijl",53.33,6.93],["Noordpolderzijl",53.43,6.55],["Termunterzijl",53.3,7.03],["Borkum",53.57,6.75],["Juist",53.68,7.0],["Norderney",53.7,7.16],["Norddeich",53.61,7.16],["Greetsiel",53.5,7.1],["Baltrum",53.73,7.37],["Langeoog",53.73,7.5],["Bensersiel",53.67,7.57],["Spiekeroog",53.77,7.69],["Neuharlingersiel",53.7,7.7],["Harlesiel",53.71,7.83],["Wangerooge",53.79,7.9],["Hooksiel",53.64,8.02],["Wilhelmshaven",53.51,8.15],["Emden",53.34,7.19],["Bremerhaven",53.54,8.58],["Cuxhaven",53.87,8.72]];
+// Polarsteps-import voor het logboek van BKOS Online connect (Tijdkompas-taak "BKOS - Logboek", fase 4).
+// Leest de officiële data-export van Polarsteps (user_data.zip, of losse trip.json + locations.json) helemaal in
+// de browser: er gaat niets naar een server en we loggen nergens in. Formaat: docs/POLARSTEPS.md.
+// Per reis: etappes = van de ene stap naar de volgende. Slim voorgekozen als VAARETAPPE op snelheid uit de
+// GPS-track (boot: rustig en gelijkmatig, geen auto- of vliegsnelheden), havens in de buurt van begin/eind en
+// woorden in de staptekst. Daarna zelf aan- of uitvinken; de gekozen etappes komen als tocht in het logboek met
+// de GPS-track (bron Polarsteps). Nauwkeurigheid: Polarsteps zet die niet in de export, dus "onbekend".
+(function(){
+  'use strict';
+  var ROOT = (typeof window !== 'undefined') ? window : globalThis;
+
+  // ── Zip lezen (alleen de .json-bestanden; foto's blijven onaangeroerd) ─────────────────────
+  // Centrale directory lezen met File.slice, dus ook een export van een paar GB laadt niet in het geheugen.
+  function u16(d, o){ return d.getUint16(o, true); }
+  function u32(d, o){ return d.getUint32(o, true); }
+  function leesBlok(f, van, tot){ return f.slice(van, tot).arrayBuffer().then(function(b){ return new DataView(b); }); }
+  function zipJsonBestanden(f, filter){
+    var lengte = f.size, staart = Math.min(lengte, 65536 + 22);
+    return leesBlok(f, lengte - staart, lengte).then(function(d){
+      var eocd = -1;
+      for (var i = d.byteLength - 22; i >= 0; i--) if (u32(d, i) === 0x06054b50) { eocd = i; break; }
+      if (eocd < 0) throw new Error('Dit is geen geldig zip-bestand.');
+      var n = u16(d, eocd + 10), cdGrootte = u32(d, eocd + 12), cdStart = u32(d, eocd + 16);
+      if (cdStart === 0xffffffff || n === 0xffff) return zip64(f, d, eocd).then(function(z){ return cd(f, z.start, z.grootte, z.n, filter); });
+      return cd(f, cdStart, cdGrootte, n, filter);
+    });
+  }
+  function zip64(f, d, eocd){   // grote export (> 4 GB): ZIP64-locator vlak voor de EOCD
+    var loc = eocd - 20;
+    if (loc < 0 || u32(d, loc) !== 0x07064b50) throw new Error('Zip64 zonder locator');
+    var off = Number(d.getBigUint64(loc + 8, true));
+    return leesBlok(f, off, off + 56).then(function(e){
+      if (u32(e, 0) !== 0x06064b50) throw new Error('Zip64-kop niet gevonden');
+      return { n: Number(e.getBigUint64(32, true)), grootte: Number(e.getBigUint64(40, true)), start: Number(e.getBigUint64(48, true)) };
+    });
+  }
+  function cd(f, start, grootte, n, filter){
+    return leesBlok(f, start, start + grootte).then(function(d){
+      var lijst = [], o = 0, dec = new TextDecoder('utf-8');
+      for (var i = 0; i < n && o + 46 <= d.byteLength; i++) {
+        if (u32(d, o) !== 0x02014b50) break;
+        var methode = u16(d, o + 10), comp = u32(d, o + 20), ruw = u32(d, o + 24);
+        var nl = u16(d, o + 28), el = u16(d, o + 30), cl = u16(d, o + 32), lokaal = u32(d, o + 42);
+        var naam = dec.decode(new Uint8Array(d.buffer, d.byteOffset + o + 46, nl));
+        if (comp === 0xffffffff || ruw === 0xffffffff || lokaal === 0xffffffff) {   // zip64-extra veld
+          var x = o + 46 + nl, xe = x + el;
+          while (x + 4 <= xe) {
+            var id = u16(d, x), sz = u16(d, x + 2), p = x + 4;
+            if (id === 1) {
+              if (ruw === 0xffffffff) { ruw = Number(d.getBigUint64(p, true)); p += 8; }
+              if (comp === 0xffffffff) { comp = Number(d.getBigUint64(p, true)); p += 8; }
+              if (lokaal === 0xffffffff) { lokaal = Number(d.getBigUint64(p, true)); }
+            }
+            x += 4 + sz;
+          }
+        }
+        if (filter(naam)) lijst.push({ naam: naam, methode: methode, comp: comp, lokaal: lokaal });
+        o += 46 + nl + el + cl;
+      }
+      return lijst;
+    });
+  }
+  function zipLees(f, e){
+    return leesBlok(f, e.lokaal, e.lokaal + 30).then(function(h){
+      var begin = e.lokaal + 30 + u16(h, 26) + u16(h, 28);
+      var blob = f.slice(begin, begin + e.comp);
+      if (e.methode === 0) return blob.text();
+      if (e.methode !== 8) throw new Error('Onbekende zip-compressie in ' + e.naam);
+      if (typeof DecompressionStream === 'undefined') throw new Error('Deze browser kan geen zip uitpakken. Pak de zip zelf uit en kies de trip.json- en locations.json-bestanden.');
+      return new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    });
+  }
+
+  // ── Bestanden → reizen ─────────────────────────────────────────────────────────────────────
+  // Sleutel per reis = de map waar trip.json in staat (trip/<naam>_<id>/).
+  function mapVan(pad){ var i = pad.lastIndexOf('/'); return i < 0 ? '' : pad.slice(0, i); }
+  function leesBestanden(files){
+    var per = {}, taken = [];
+    Array.prototype.forEach.call(files, function(f){
+      var nm = (f.webkitRelativePath || f.name || '').toLowerCase();
+      if (/\.zip$/.test(nm)) {
+        taken.push(zipJsonBestanden(f, function(n){ return /(^|\/)(trip|locations)\.json$/i.test(n); }).then(function(lijst){
+          return Promise.all(lijst.map(function(e){
+            return zipLees(f, e).then(function(t){ var k = mapVan(e.naam), b = e.naam.split('/').pop().toLowerCase(); (per[k] = per[k] || {})[b] = t; });
+          }));
+        }));
+      } else if (/(trip|locations)\.json$/.test(nm)) {
+        // Losse bestanden: map uit webkitRelativePath, anders per paar op volgorde van kiezen
+        var k = f.webkitRelativePath ? mapVan(f.webkitRelativePath) : 'los';
+        taken.push(f.text().then(function(t){ (per[k] = per[k] || {})[/trip\.json$/.test(nm) ? 'trip.json' : 'locations.json'] = t; }));
+      }
+    });
+    return Promise.all(taken).then(function(){
+      var reizen = [];
+      Object.keys(per).forEach(function(k){
+        var p = per[k]; if (!p['trip.json']) return;
+        try {
+          var trip = JSON.parse(p['trip.json']), loc = p['locations.json'] ? JSON.parse(p['locations.json']) : { locations: [] };
+          reizen.push(analyseer(trip, loc.locations || []));
+        } catch(e){ /* kapot bestand: overslaan */ }
+      });
+      if (!reizen.length) throw new Error('Geen Polarsteps-reis gevonden. Kies de user_data.zip uit de export van Polarsteps (of trip.json + locations.json uit een map trip/...).');
+      return reizen.sort(function(a, b){ return (b.start || 0) - (a.start || 0); });
+    });
+  }
+
+  // ── Analyse: etappes en de vaarkans ────────────────────────────────────────────────────────
+  function afstand(a, b){   // meter
+    var r = Math.PI / 180, f1 = a.lat * r, f2 = b.lat * r, dl = (b.lon - a.lon) * r * Math.cos((f1 + f2) / 2);
+    return 6371000 * Math.sqrt(dl * dl + (f2 - f1) * (f2 - f1));
+  }
+  var VAAR_WOORDEN = /(jacht)?haven|marina|zeil|gezeild|vaar|varen|gevaren|boot|sluis|anker|geankerd|kotter|sloep|wad|zee|meer|motor(en|de)|getij|stroming|knopen|mijl|bft|beaufort|harbou?r|sail|boat|anchor|lock|port\b/i;
+  var LAND_WOORDEN = /auto|trein|bus\b|vlieg|vlucht|fiets|gefietst|wandel|gelopen|lopen|hike|drive|train|flight|plane|bike/i;
+  function havenBij(p, havens){
+    var best = null, bd = 1e12;
+    (havens || []).forEach(function(h){ var d = afstand(p, { lat: h[1], lon: h[2] }); if (d < bd) { bd = d; best = h[0]; } });
+    return bd < 3000 ? best : null;   // haven-coördinaten zijn grof (2 decimalen)
+  }
+  function analyseer(trip, punten){
+    var stappen = (trip.all_steps || trip.steps || []).filter(function(s){ return !s.is_deleted && s.location && s.start_time; })
+      .sort(function(a, b){ return a.start_time - b.start_time; });
+    var pts = punten.filter(function(p){ return p && isFinite(p.lat) && isFinite(p.lon) && p.time; })
+      .sort(function(a, b){ return a.time - b.time; });
+    var havens = ROOT.BKOS_HAVENS || [];
+    var etappes = [];
+    for (var i = 0; i + 1 < stappen.length; i++) {
+      var a = stappen[i], b = stappen[i + 1];
+      var t0 = a.end_time || a.start_time, t1 = b.start_time;
+      var seg = pts.filter(function(p){ return p.time >= t0 - 60 && p.time <= t1 + 60; });
+      var la = { lat: a.location.lat, lon: a.location.lon }, lb = { lat: b.location.lat, lon: b.location.lon };
+      var e = { id: String(a.id) + '_' + String(b.id), van: stap(a), naar: stap(b), t0: t0, t1: t1, punten: seg.length,
+                rechtlijn_km: afstand(la, lb) / 1000 };
+      // Snelheden tussen opeenvolgende punten (alleen waar hij echt beweegt)
+      var weg = 0, rijdend = 0, snel = [];
+      for (var j = 1; j < seg.length; j++) {
+        var d = afstand(seg[j - 1], seg[j]), dt = seg[j].time - seg[j - 1].time;
+        weg += d;
+        if (dt > 0 && dt < 3 * 3600 && d > 30) { var v = d / dt * 3.6; snel.push(v); rijdend += dt; }
+      }
+      snel.sort(function(x, y){ return x - y; });
+      e.track_km = weg / 1000;
+      e.mediaan_kmu = snel.length ? snel[Math.floor(snel.length / 2)] : null;
+      e.p90_kmu = snel.length ? snel[Math.floor(snel.length * 0.9)] : null;
+      e.gem_kmu = rijdend > 0 ? (weg / 1000) / (rijdend / 3600) : null;
+      e.haven_van = havenBij(la, havens); e.haven_naar = havenBij(lb, havens);
+      var tekst = [b.display_name, b.name, b.description, a.description].join(' ');
+      e.vaarwoord = (tekst.match(VAAR_WOORDEN) || [null])[0];
+      e.landwoord = (tekst.match(LAND_WOORDEN) || [null])[0];
+      oordeel(e);
+      etappes.push(e);
+    }
+    return { id: String(trip.id || trip.uuid || trip.slug || trip.name), naam: trip.name || trip.slug || 'Reis',
+             start: trip.start_date || (stappen[0] && stappen[0].start_time) || 0, eind: trip.end_date || 0,
+             km: trip.total_km || 0, stappen: stappen.length, punten: pts.length, etappes: etappes, track: pts };
+  }
+  function stap(s){ return { id: s.id, naam: s.display_name || s.name || (s.location && s.location.name) || '', plaats: (s.location && s.location.name) || '',
+                             land: (s.location && (s.location.country_code || s.location.detail)) || '', lat: s.location.lat, lon: s.location.lon,
+                             tijd: s.start_time, tekst: s.description || '' }; }
+  // Score: > 0 = vaaretappe voorkiezen. Elke reden komt in e.redenen (zichtbaar in de lijst).
+  function oordeel(e){
+    var s = 0, r = [];
+    var p90 = e.p90_kmu, med = e.mediaan_kmu;
+    if (p90 != null) {
+      if (p90 > 60) { s -= 4; r.push('snel (' + Math.round(p90) + ' km/u): auto, trein of vliegtuig'); }
+      else if (p90 > 35) { s -= 2; r.push('te snel voor een boot (' + Math.round(p90) + ' km/u)'); }
+      else if (med != null && med >= 3 && p90 <= 30) { s += 2; r.push('bootsnelheid (± ' + Math.round(med) + ' km/u, ' + (med / 1.852).toFixed(1) + ' kn)'); }
+      else if (med != null && med < 3) { s -= 1; r.push('heel langzaam (lopen of stil)'); }
+    } else r.push('geen GPS-punten in deze etappe');
+    if (e.rechtlijn_km < 2) { s -= 2; r.push('nauwelijks verplaatst'); }
+    if (e.haven_van || e.haven_naar) { s += (e.haven_van && e.haven_naar) ? 2 : 1; r.push('haven: ' + [e.haven_van, e.haven_naar].filter(Boolean).join(' → ')); }
+    if (e.vaarwoord) { s += 1; r.push('"' + e.vaarwoord + '" in de tekst'); }
+    if (e.landwoord) { s -= 1; r.push('"' + e.landwoord + '" in de tekst'); }
+    if (e.rechtlijn_km > 250) { s -= 2; r.push('meer dan 250 km in één etappe'); }
+    e.score = s; e.redenen = r; e.vaar = s > 0;
+  }
+
+  // Track van een etappe terugbrengen tot hooguit max punten (gelijk verdeeld, begin en eind blijven)
+  function dun(pts, max){
+    if (pts.length <= max) return pts.slice();
+    var u = [], stap = (pts.length - 1) / (max - 1);
+    for (var i = 0; i < max; i++) u.push(pts[Math.round(i * stap)]);
+    return u;
+  }
+  // Etappe → tocht in het logboek (zelfde vorm als vanBoot in app_logboek.js, bron 'polarsteps')
+  function naarTocht(reis, e, boot){
+    var seg = reis.track.filter(function(p){ return p.time >= e.t0 - 60 && p.time <= e.t1 + 60; });
+    var spoor = dun(seg, 600).map(function(p){ return [Math.round(p.lat * 1e5) / 1e5, Math.round(p.lon * 1e5) / 1e5, Math.round(p.time)]; });
+    var vertrek = seg.length ? Math.round(seg[0].time) : Math.round(e.t0), aankomst = seg.length ? Math.round(seg[seg.length - 1].time) : Math.round(e.t1);
+    return { uid: 'ps' + reis.id + '_' + e.id, boot: boot || '', bron: 'polarsteps', vertrek: vertrek, aankomst: aankomst, motor_min: 0,
+      van: { ssid: '', plaats: e.van.plaats || e.van.naam, lat: e.van.lat, lon: e.van.lon }, naar: { ssid: '', plaats: e.naar.plaats || e.naar.naam, lat: e.naar.lat, lon: e.naar.lon },
+      tussen: [], titel: e.naar.naam && e.naar.naam !== e.naar.plaats ? e.naar.naam : '', notitie: '', media: [],
+      track: spoor, track_bron: 'Polarsteps', track_nauwk: null, afstand_km: Math.round(e.track_km * 10) / 10,
+      polarsteps: { reis: reis.naam, reis_id: reis.id, van_stap: e.van.id, naar_stap: e.naar.id, tekst: e.naar.tekst || '' },
+      gewijzigd: Date.now() };
+  }
+  function gpx(t){   // GPX 1.1 van een tocht met track
+    var x = function(s){ return String(s).replace(/[<>&"]/g, function(c){ return { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]; }); };
+    var h = '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="BKOS logboek" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>' +
+      x(t.titel || ((t.van.plaats || '') + ' - ' + (t.naar.plaats || ''))) + '</name><trkseg>\n';
+    (t.track || []).forEach(function(p){ h += '<trkpt lat="' + p[0] + '" lon="' + p[1] + '">' + (p[2] ? '<time>' + new Date(p[2] * 1000).toISOString() + '</time>' : '') + '</trkpt>\n'; });
+    return h + '</trkseg></trk>\n</gpx>\n';
+  }
+
+  ROOT.BKOS_PS = { leesBestanden: leesBestanden, analyseer: analyseer, naarTocht: naarTocht, gpx: gpx, _afstand: afstand };
+})();
+</script>
 </head>
 <body>
 <div id="bkosBanner"></div>
@@ -1445,7 +1821,7 @@ body.bkos #bkosBanner,body.bkos #botenBalk{display:none!important}  /* BKOS-weer
 
 <div id="bkosLogboek">
   <div class="lbKop"><button onclick="BKOS_LB.sluit()" aria-label="terug">&larr;</button><b>Logboek</b><button onclick="BKOS_LB.nieuw()">+ Tocht</button></div>
-  <div class="lbTabs"><button class="lbTab akt" data-tab="tochten" onclick="BKOS_LB.tab('tochten')">Tochten</button><button class="lbTab" data-tab="gebeurtenissen" onclick="BKOS_LB.tab('gebeurtenissen')">Gebeurtenissen</button></div>
+  <div class="lbTabs"><button class="lbTab akt" data-tab="tochten" onclick="BKOS_LB.tab('tochten')">Tochten</button><button class="lbTab" data-tab="autolog" onclick="BKOS_LB.tab('autolog')">Autolog</button><button class="lbTab" data-tab="gebeurtenissen" onclick="BKOS_LB.tab('gebeurtenissen')">Gebeurtenissen</button></div>
   <div class="lbStatusRij"><span id="lbStatus"></span><button id="lbKoppel" onclick="BKOS_LB.koppel()" style="display:none">Google Drive koppelen</button></div>
   <div id="lbInhoud"></div>
   <div id="lbToast"></div>
@@ -1477,7 +1853,7 @@ var BKS = (function () {
 
   // ── Schermnummers (app_state.h) ────────────────────────────────────────────
   var SC = { MAIN: 0, IO: 1, METEO: 2, CONFIG: 3, WIFI: 4, INFO: 5, APPS: 8, LUA: 9, VICTRON: 11, NETWERK: 12, BRUG: 13,
-             MELDING: 14, PANEEL: 15, BERICHT: 16, HAVEN: 20 };
+             MELDING: 14, PANEEL: 15, BERICHT: 16, HAVEN: 20, LOGBOEK: 28 };
 
   // ── RGB565 ─────────────────────────────────────────────────────────────────
   function RGB(r, g, b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | ((b & 0xF8) >> 3); }
@@ -1986,6 +2362,11 @@ var BKS = (function () {
     fillCircle(cx, cy, 6, c); fillCircle(cx, cy, 3, bg);
     for (var i = 0; i < 6; i++) { var a = i * Math.PI / 3; fillCircle(cx + Math.trunc(9.5 * Math.cos(a)), cy + Math.trunc(9.5 * Math.sin(a)), 3, c); }
   }
+  // Logboek: open boekje (nav_bar.ino _nav_icon_logboek)
+  function navLogboek(cx, cy, c) {
+    drawRect(cx - 8, cy - 7, 8, 14, c); drawRect(cx, cy - 7, 8, 14, c); vl(cx, cy - 8, 16, c);
+    for (var i = 0; i < 3; i++) { hl(cx - 6, cy - 3 + i * 3, 4, c); hl(cx + 2, cy - 3 + i * 3, 4, c); }
+  }
   function navInfo(cx, cy, c) { drawCircle(cx, cy, 12, c); drawCircle(cx, cy, 11, c); fillRect(cx - 1, cy - 6, 3, 3, c); fillRect(cx - 1, cy - 1, 3, 8, c); }
   function navSolar(cx, cy, c) {
     var pw = 20, ph = 12, px0 = cx - 10, py0 = cy - 6 + 3;
@@ -2027,8 +2408,9 @@ var BKS = (function () {
   }
 
   // ── Navigatiebalk ──────────────────────────────────────────────────────────
-  var NB_SQ = NAV_H, NB_MX = 4 * NB_SQ, NB_MW = W - 8 * NB_SQ, NB_AW = 22, NB_KW = 100,
-      NB_R0X = W - 4 * NB_SQ, NB_R1X = W - 3 * NB_SQ, NB_R2X = W - 2 * NB_SQ, NB_R3X = W - NB_SQ;
+  // 0.2.261230.1: smalle vaste LOGBOEK-knop tussen APPS en CONFIG (nav_bar.h NB_LBW/NB_LBX)
+  var NB_SQ = NAV_H, NB_LBW = W >= 800 ? 28 : 24, NB_MX = 4 * NB_SQ, NB_MW = W - 8 * NB_SQ - NB_LBW, NB_AW = 22, NB_KW = W >= 800 ? 96 : 76,
+      NB_R0X = W - 4 * NB_SQ - NB_LBW, NB_R1X = W - 3 * NB_SQ - NB_LBW, NB_LBX = W - 2 * NB_SQ - NB_LBW, NB_R2X = W - 2 * NB_SQ, NB_R3X = W - NB_SQ;
   var navScroll = 0;
   var navMidden = [];   // [{l,s}]
   var zones = [];       // klikzones, gevuld tijdens het tekenen
@@ -2039,6 +2421,7 @@ var BKS = (function () {
     nbFill(0, y, W, NAV_H, C_NAVBAR, 165); hl(0, y, W, C_SURFACE2);
     navMidden = ((S.ui && S.ui.nav) ? S.ui.nav : []).slice();
     // BERICHT (aan de eigenaar) is voor wie niet ingelogd is; ingelogd (pincode of BKOS Brug) niet in de balk
+    navMidden = navMidden.filter(function (it) { return it.s !== SC.LOGBOEK; });   // vaste knop (staand toestel stuurt hem mee)
     if ((S.web || {}).ing) navMidden = navMidden.filter(function (it) { return it.s !== SC.BERICHT; });
     else if (!navMidden.some(function (it) { return it.s === SC.BERICHT; })) navMidden.unshift({ l: 'BERICHT', s: SC.BERICHT });
     function sysKnop(x, act, scherm, uit) {
@@ -2086,6 +2469,11 @@ var BKS = (function () {
     vl(NB_R2X - 1, y + 4, NAV_H - 8, C_SURFACE2); vl(NB_R3X - 1, y + 4, NAV_H - 8, C_SURFACE2);
     a = sysKnop(NB_R0X, actief === SC.NETWERK, SC.NETWERK, true); navNetwerk(NB_R0X + NB_SQ / 2, cy, a ? C_CYAN : C_TEXT_DARK); uitStreep(NB_R0X, NB_SQ);
     a = sysKnop(NB_R1X, actief === SC.APPS, SC.APPS, true); navStore(NB_R1X + NB_SQ / 2, cy, a ? C_CYAN : C_TEXT_DARK); uitStreep(NB_R1X, NB_SQ);
+    a = actief === SC.LOGBOEK;   // LOGBOEK: in de app het volledige logboek (verhalen/foto's), anders het logboekscherm
+    if (a) { nbFillActief(NB_LBX + 1, y + 1, NB_LBW - 2, NAV_H - 2, C_SURFACE2); hl(NB_LBX + 3, y, NB_LBW - 6, C_CYAN); hl(NB_LBX + 3, y + 1, NB_LBW - 6, C_CYAN); }
+    else nbFill(NB_LBX + 1, y + 1, NB_LBW - 2, NAV_H - 2, C_SURFACE);
+    vl(NB_LBX - 1, y + 4, NAV_H - 8, C_SURFACE2); navLogboek(NB_LBX + (NB_LBW >> 1), cy, a ? C_CYAN : C_TEXT_DIM);
+    zone(NB_LBX, y, NB_LBW, NAV_H, function () { return { logboek: true }; });
     a = sysKnop(NB_R2X, actief === SC.CONFIG, SC.CONFIG); navConfig(NB_R2X + NB_SQ / 2, cy, a ? C_CYAN : C_TEXT_DIM, a ? C_SURFACE2 : C_SURFACE);
     a = sysKnop(NB_R3X, actief === SC.INFO, SC.INFO); navInfo(NB_R3X + NB_SQ / 2, cy, a ? C_CYAN : C_TEXT_DIM);
   }
@@ -2649,9 +3037,9 @@ var BKS = (function () {
     a = knop(rx, actief === SC.INFO, SC.INFO); navInfo(rx + (SQ >> 1), cy, a ? C_CYAN : C_TEXT_DIM); vl(rx - 1, y + 2, NAV_H - 4, C_SURFACE2);
     // Midden: METEO, VICTRON, (BERICHT), apps, NETWERK, APPS — volgorde van nav_midden_bouwen() op een staand scherm
     var ing = !!(S.web || {}).ing, mid = [{ s: SC.METEO }, { s: SC.VICTRON }];
-    ((S.ui && S.ui.nav) || []).forEach(function (it) { if (it.s !== SC.BERICHT) mid.push(it); });
+    ((S.ui && S.ui.nav) || []).forEach(function (it) { if (it.s !== SC.BERICHT && it.s !== SC.LOGBOEK) mid.push(it); });
     if (!ing) mid.splice(2, 0, { s: SC.BERICHT });
-    mid.push({ s: SC.NETWERK }); mid.push({ s: SC.APPS });
+    mid.push({ s: SC.NETWERK }); mid.push({ s: SC.APPS }); mid.push({ s: SC.LOGBOEK });   // LOGBOEK tussen APPS en CONFIG
     var n = mid.length;
     if (navScroll > Math.max(0, n - MAXV)) navScroll = Math.max(0, n - MAXV);
     fillRect(MX, y + 1, MW, NAV_H - 2, C_SURFACE); hl(MX, y, MW, C_SURFACE2);
@@ -2670,10 +3058,11 @@ var BKS = (function () {
       else if (it.s === SC.VICTRON) navSolar(icx, cy, k);
       else if (it.s === SC.NETWERK) navNetwerk(icx, cy, k);
       else if (it.s === SC.APPS) navStore(icx, cy, k);
+      else if (it.s === SC.LOGBOEK) navLogboek(icx, cy, k);
       else if (it.s === SC.BERICHT) tekst('BERICHT', icx - 18, cy - 4, 1, k);
       else { var lb = (it.l || '').substr(0, 8); tekst(lb, icx - lb.length * 3, cy - 4, 1, k); }
       if (uit) { drawLine(bx + 8, y + NAV_H - 8, bx + IW - 8, y + 8, C_DARK_GRAY); drawLine(bx + 9, y + NAV_H - 8, bx + IW - 7, y + 8, C_DARK_GRAY); }
-      else zone(bx, y, IW, NAV_H, (function (sc) { return function () { return { gaNaar: sc }; }; })(it.s));
+      else zone(bx, y, IW, NAV_H, (function (sc) { return function () { return sc === SC.LOGBOEK ? { logboek: true } : { gaNaar: sc }; }; })(it.s));
       if (vi < MAXV - 1 && ai + 1 < n) vl(bx + IW - 1, y + 2, NAV_H - 4, C_SURFACE2);
     }
   }
@@ -3786,6 +4175,7 @@ var BKS = (function () {
     <button class="tabbtn" id="tabBtnBoot" data-tab="boot" onclick="setTab('boot')" style="display:none;">BOOT</button>
     <button class="tabbtn" id="tabBtnIo" data-tab="io" onclick="setTab('io')" style="display:none;">IO</button>
     <button class="tabbtn" id="tabBtnFotos" data-tab="fotos" onclick="setTab('fotos')" style="display:none;">FOTOS</button>
+    <button class="tabbtn" id="tabBtnLogboek" data-tab="logboek" onclick="lbOpen()" style="display:none;">LOGBOEK</button>
     <button class="tabbtn" id="tabBtnInstellingen" data-tab="instellingen" onclick="setTab('instellingen')" style="display:none;">INSTELL.</button>
   </div>
 
@@ -4090,6 +4480,14 @@ var BKS = (function () {
     </div>
   </div>
 
+  <div id="tabLogboek" class="tabpane" style="display:none">
+    <section><h2>Logboek</h2>
+      <div class="grid2" style="margin-bottom:8px;"><button class="mbtn" id="lbTabT" onclick="lbTab(0)">TOCHTEN</button><button class="mbtn" id="lbTabW" onclick="lbTab(1)">WIFI</button></div>
+      <div id="lbVolledig" style="display:none;margin-bottom:8px;"><button class="mbtn" onclick="if(window.BKOS_LB)BKOS_LB.toon()">VERHALEN EN FOTO'S</button></div>
+      <p id="lbOnline" style="font-size:.78rem;color:var(--text-dim);margin:0 0 8px;">Verhalen en foto's bij een tocht: in BKOS Online connect (<a href="https://online.bkos.nl/#logboek" target="_blank" rel="noopener" style="color:var(--accent,#7fe3ff)">online.bkos.nl</a>).</p>
+      <div id="lbLijst" style="font-size:.86rem;">Laden&hellip;</div>
+    </section>
+  </div>
   <div id="tabOnbekend" class="tabpane" style="display:none">
     <section><h2 id="bkOnbekendKop">SCHERM</h2>
       <p style="font-size:.9rem;color:var(--text);">Dit scherm is op de boordcomputer geopend, maar nog niet nagebouwd in de app. Zodra het op het scherm van de boordcomputer wisselt, volgt de app dat.</p>
@@ -4284,6 +4682,7 @@ function setLock(on, niv){
   document.getElementById('tabBtnIo').style.display = eigenaar ? '' : 'none';
   document.getElementById('tabBtnFotos').style.display = eigenaar ? '' : 'none';
   document.getElementById('tabBtnInstellingen').style.display = eigenaar ? '' : 'none';
+  document.getElementById('tabBtnLogboek').style.display = eigenaar ? '' : 'none';
   document.getElementById('infoEditBtn').style.display = eigenaar ? '' : 'none';
   var verbergTabs = eigenaar ? [] : magHuisBoot ? ['io','fotos','instellingen'] : ['huis','boot','io','fotos','instellingen'];
   // Net ingelogd (dit is de enige plek waar setLock(true, ...) aangeroepen
@@ -4312,16 +4711,62 @@ function setLock(on, niv){
 
 function setTab(naam){
   actieveTab = naam;
-  var tabs = ['info','huis','boot','io','fotos','instellingen','onbekend'];
+  var tabs = ['info','huis','boot','io','fotos','instellingen','logboek','onbekend'];
   tabs.forEach(function(t){
     var pane = document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1));
     if (pane) pane.style.display = (t === naam) ? '' : 'none';
   });
   if (naam === 'fotos') { fotosInfo(); fotosLijst(); bfInfo(); bfLijst(); }
+  if (naam === 'logboek') lbVraag();
   if (naam === 'instellingen') { instellingenLaden(); gastLaden(); slotToegangLaden(); meldingLaden(); weergaveLaden(); berichtlimietLaden(); blokLaden(); setSubTab(subTab); }
   document.querySelectorAll('.tabbar')[0].querySelectorAll('.tabbtn').forEach(function(btn){
     btn.classList.toggle('active', btn.getAttribute('data-tab') === naam);
   });
+}
+
+// ─── Logboek (0.2.261230.1) ──────────────────────────────────────────────────
+// Vaste knop in de navigatiebalk (tussen APPS en CONFIG) en tabblad LOGBOEK. In BKOS Online connect
+// (window.BKOS_LB) opent de knop het volledige logboek met verhalen en foto's (Google Drive); op de
+// boordcomputer zelf (http, geen Drive) toont dit tabblad de tochten en WiFi-sessies van het toestel.
+var lbData = {t: null, w: null}, lbWelk = 0;
+function lbOpen(){
+  if (window.BKOS_LB) { BKOS_LB.toon(); return; }
+  if (bkosAan && typeof BKS !== 'undefined') bkosGa(28); else setTab('logboek');
+}
+function lbVraag(){ send({t:'tocht_get'}); send({t:'autolog_get'}); }
+function lbTab(i){ lbWelk = i; lbTeken(); }
+function _lbDt(s){ if (!s) return '?'; var d = new Date(s * 1000); return d.toLocaleDateString('nl-NL', {day:'numeric', month:'short'}) + ' ' + d.toLocaleTimeString('nl-NL', {hour:'2-digit', minute:'2-digit'}); }
+function _lbDuur(s){ s = s | 0; return s >= 3600 ? Math.floor(s / 3600) + ' u ' + Math.floor(s / 60 % 60) + ' min' : Math.floor(s / 60) + ' min'; }
+var LB_BRON = ['', 'IP-locatie', 'telefoon', 'eerder gemeten', 'GPS'];
+function lbTeken(){
+  var el = document.getElementById('lbLijst'); if (!el) return;
+  document.getElementById('lbTabT').style.opacity = lbWelk === 0 ? 1 : .55;
+  document.getElementById('lbTabW').style.opacity = lbWelk === 1 ? 1 : .55;
+  document.getElementById('lbVolledig').style.display = window.BKOS_LB ? '' : 'none';
+  document.getElementById('lbOnline').style.display = window.BKOS_LB ? 'none' : '';
+  var h = '';
+  if (lbWelk === 0) {
+    var l = (lbData.t && lbData.t.l) || [];
+    if (!l.length) h = '<p style="color:var(--text-dim)">Nog geen tochten herkend.</p>';
+    l.forEach(function(r){
+      var van = r.vp || r.vs || '?', naar = r.np || r.ns || '?', d = (r.v && r.a > r.v) ? _lbDuur(r.a - r.v) : '';
+      h += '<div style="padding:7px 0;border-bottom:1px solid var(--surface2,#1d4660);' + (r.k ? 'opacity:.55' : '') + '">' +
+        '<b>' + esc(van) + ' &rarr; ' + esc(naar) + '</b><br><small>' + esc(_lbDt(r.v)) + ' &ndash; ' + esc(_lbDt(r.a)) +
+        (d ? ' (' + d + ')' : '') + ', motor ' + (r.mm | 0) + ' min' + (r.k ? ' &middot; kort ritje, telt niet als tocht' : '') + '</small></div>';
+    });
+  } else {
+    var w = (lbData.w && lbData.w.w) || [];
+    if (!w.length) h = '<p style="color:var(--text-dim)">Nog geen WiFi-sessies.</p>';
+    w.forEach(function(s){
+      var plek = (s.la || s.lo) ? ((s.p ? esc(s.p) + ' ' : '') + (s.la / 1e5).toFixed(s.n >= 1000 ? 2 : 5) + ', ' + (s.lo / 1e5).toFixed(s.n >= 1000 ? 2 : 5) +
+        ' &plusmn;' + (s.n >= 1000 ? Math.round(s.n / 1000) + ' km' : s.n + ' m') + ' (' + LB_BRON[s.q | 0] + ')') : (s.p ? esc(s.p) : 'plek onbekend');
+      h += '<div style="padding:7px 0;border-bottom:1px solid var(--surface2,#1d4660)">' +
+        '<b>' + esc(s.s) + '</b>' + ((s.v & 1) ? ' <small>(open)</small>' : '') + ((s.v & 2) ? ' <small>(priv&eacute;)</small>' : '') +
+        (s.nu ? ' <small style="color:var(--accent,#7fe3ff)">nu verbonden</small>' : '') +
+        '<br><small>' + esc(_lbDt(s.b)) + ', ' + _lbDuur(s.d) + ' &middot; ' + plek + '</small></div>';
+    });
+  }
+  el.innerHTML = h;
 }
 
 // ─── Lettertype van de HTML-delen = lettertype van de boordcomputer ──────────────────────────
@@ -4406,6 +4851,12 @@ function handleMsg(msg){
         bkosToon(msg.s);
       }
       break;
+    case 'tochten':
+      lbData.t = msg; lbTeken(); break;
+    case 'autolog':
+      lbData.w = msg; lbTeken(); break;
+    case 'tocht_nieuw':
+      if (actieveTab === 'logboek') lbVraag(); break;
     case 'state':
       stateData = msg; renderState(); break;
     case 'net':
@@ -6060,6 +6511,7 @@ var BK_SCHERMEN = {
   2:  {n:'METEO',     tab:'onbekend',     min:NIVEAU_GAST},
   3:  {n:'CONFIG',    tab:'instellingen', min:NIVEAU_EIGENAAR},
   21: {n:'BESTANDEN', tab:'fotos',        min:NIVEAU_EIGENAAR},
+  28: {n:'LOGBOEK',   tab:'logboek',      min:NIVEAU_EIGENAAR},
   11: {n:'VICTRON',   tab:'onbekend',     min:NIVEAU_GAST},
   5:  {n:'INFO',      tab:'info',         min:NIVEAU_GEEN},
   16: {n:'BERICHT',   tab:'info',         min:NIVEAU_GEEN}
@@ -6131,6 +6583,7 @@ function bkosToon(s){
   if (s === 16) berLaden();
   if (s === 2) { send({t:'meteo_scherm'}); if (BKS.meteoTabNu() === 3 && niveau >= NIVEAU_GAST) send({t:'meteo_stroom', a:'?'}); }
   if (s === 11 && niveau >= NIVEAU_GAST) send({t:'victron_vraag'});
+  if (s === 28 && niveau >= NIVEAU_EIGENAAR) lbVraag();
   // Nog geen (of even geen) verbinding: dat is geen kwestie van toegang — zeg dan "verbinden" (via internet
   // kan een herverbinding even duren, en de inlog komt pas na de begingegevens binnen).
   var dmin = (s === 3 && !BKS.S.cfgSectie && window.BKOS_UI) ? NIVEAU_GAST : d.min;
@@ -6212,6 +6665,7 @@ function bkosActie(a){
   }
   if (a.bericht != null) { berKies(a.bericht); return; }
   if (a.nood != null) { noodKies(a.nood); return; }
+  if (a.logboek) { lbOpen(); return; }
   if (a.gaNaar != null) { bkosGa(a.gaNaar); return; }
   if (a.lampKleur) { lampKleurKies(a.lampKleur.nr, a.lampKleur.naam); return; }
   if (a.stuur) { if (needAuth()) return; send(a.stuur); }

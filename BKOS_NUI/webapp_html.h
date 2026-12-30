@@ -343,6 +343,7 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
     <button class="tabbtn" id="tabBtnBoot" data-tab="boot" onclick="setTab('boot')" style="display:none;">BOOT</button>
     <button class="tabbtn" id="tabBtnIo" data-tab="io" onclick="setTab('io')" style="display:none;">IO</button>
     <button class="tabbtn" id="tabBtnFotos" data-tab="fotos" onclick="setTab('fotos')" style="display:none;">FOTOS</button>
+    <button class="tabbtn" id="tabBtnLogboek" data-tab="logboek" onclick="lbOpen()" style="display:none;">LOGBOEK</button>
     <button class="tabbtn" id="tabBtnInstellingen" data-tab="instellingen" onclick="setTab('instellingen')" style="display:none;">INSTELL.</button>
   </div>
 
@@ -647,6 +648,14 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
     </div>
   </div>
 
+  <div id="tabLogboek" class="tabpane" style="display:none">
+    <section><h2>Logboek</h2>
+      <div class="grid2" style="margin-bottom:8px;"><button class="mbtn" id="lbTabT" onclick="lbTab(0)">TOCHTEN</button><button class="mbtn" id="lbTabW" onclick="lbTab(1)">WIFI</button></div>
+      <div id="lbVolledig" style="display:none;margin-bottom:8px;"><button class="mbtn" onclick="if(window.BKOS_LB)BKOS_LB.toon()">VERHALEN EN FOTO'S</button></div>
+      <p id="lbOnline" style="font-size:.78rem;color:var(--text-dim);margin:0 0 8px;">Verhalen en foto's bij een tocht: in BKOS Online connect (<a href="https://online.bkos.nl/#logboek" target="_blank" rel="noopener" style="color:var(--accent,#7fe3ff)">online.bkos.nl</a>).</p>
+      <div id="lbLijst" style="font-size:.86rem;">Laden&hellip;</div>
+    </section>
+  </div>
   <div id="tabOnbekend" class="tabpane" style="display:none">
     <section><h2 id="bkOnbekendKop">SCHERM</h2>
       <p style="font-size:.9rem;color:var(--text);">Dit scherm is op de boordcomputer geopend, maar nog niet nagebouwd in de app. Zodra het op het scherm van de boordcomputer wisselt, volgt de app dat.</p>
@@ -838,6 +847,7 @@ function setLock(on, niv){
   document.getElementById('tabBtnIo').style.display = eigenaar ? '' : 'none';
   document.getElementById('tabBtnFotos').style.display = eigenaar ? '' : 'none';
   document.getElementById('tabBtnInstellingen').style.display = eigenaar ? '' : 'none';
+  document.getElementById('tabBtnLogboek').style.display = eigenaar ? '' : 'none';
   document.getElementById('infoEditBtn').style.display = eigenaar ? '' : 'none';
   var verbergTabs = eigenaar ? [] : magHuisBoot ? ['io','fotos','instellingen'] : ['huis','boot','io','fotos','instellingen'];
   // Net ingelogd (dit is de enige plek waar setLock(true, ...) aangeroepen
@@ -866,16 +876,62 @@ function setLock(on, niv){
 
 function setTab(naam){
   actieveTab = naam;
-  var tabs = ['info','huis','boot','io','fotos','instellingen','onbekend'];
+  var tabs = ['info','huis','boot','io','fotos','instellingen','logboek','onbekend'];
   tabs.forEach(function(t){
     var pane = document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1));
     if (pane) pane.style.display = (t === naam) ? '' : 'none';
   });
   if (naam === 'fotos') { fotosInfo(); fotosLijst(); bfInfo(); bfLijst(); }
+  if (naam === 'logboek') lbVraag();
   if (naam === 'instellingen') { instellingenLaden(); gastLaden(); slotToegangLaden(); meldingLaden(); weergaveLaden(); berichtlimietLaden(); blokLaden(); setSubTab(subTab); }
   document.querySelectorAll('.tabbar')[0].querySelectorAll('.tabbtn').forEach(function(btn){
     btn.classList.toggle('active', btn.getAttribute('data-tab') === naam);
   });
+}
+
+// ─── Logboek (0.2.261230.1) ──────────────────────────────────────────────────
+// Vaste knop in de navigatiebalk (tussen APPS en CONFIG) en tabblad LOGBOEK. In BKOS Online connect
+// (window.BKOS_LB) opent de knop het volledige logboek met verhalen en foto's (Google Drive); op de
+// boordcomputer zelf (http, geen Drive) toont dit tabblad de tochten en WiFi-sessies van het toestel.
+var lbData = {t: null, w: null}, lbWelk = 0;
+function lbOpen(){
+  if (window.BKOS_LB) { BKOS_LB.toon(); return; }
+  if (bkosAan && typeof BKS !== 'undefined') bkosGa(28); else setTab('logboek');
+}
+function lbVraag(){ send({t:'tocht_get'}); send({t:'autolog_get'}); }
+function lbTab(i){ lbWelk = i; lbTeken(); }
+function _lbDt(s){ if (!s) return '?'; var d = new Date(s * 1000); return d.toLocaleDateString('nl-NL', {day:'numeric', month:'short'}) + ' ' + d.toLocaleTimeString('nl-NL', {hour:'2-digit', minute:'2-digit'}); }
+function _lbDuur(s){ s = s | 0; return s >= 3600 ? Math.floor(s / 3600) + ' u ' + Math.floor(s / 60 % 60) + ' min' : Math.floor(s / 60) + ' min'; }
+var LB_BRON = ['', 'IP-locatie', 'telefoon', 'eerder gemeten', 'GPS'];
+function lbTeken(){
+  var el = document.getElementById('lbLijst'); if (!el) return;
+  document.getElementById('lbTabT').style.opacity = lbWelk === 0 ? 1 : .55;
+  document.getElementById('lbTabW').style.opacity = lbWelk === 1 ? 1 : .55;
+  document.getElementById('lbVolledig').style.display = window.BKOS_LB ? '' : 'none';
+  document.getElementById('lbOnline').style.display = window.BKOS_LB ? 'none' : '';
+  var h = '';
+  if (lbWelk === 0) {
+    var l = (lbData.t && lbData.t.l) || [];
+    if (!l.length) h = '<p style="color:var(--text-dim)">Nog geen tochten herkend.</p>';
+    l.forEach(function(r){
+      var van = r.vp || r.vs || '?', naar = r.np || r.ns || '?', d = (r.v && r.a > r.v) ? _lbDuur(r.a - r.v) : '';
+      h += '<div style="padding:7px 0;border-bottom:1px solid var(--surface2,#1d4660);' + (r.k ? 'opacity:.55' : '') + '">' +
+        '<b>' + esc(van) + ' &rarr; ' + esc(naar) + '</b><br><small>' + esc(_lbDt(r.v)) + ' &ndash; ' + esc(_lbDt(r.a)) +
+        (d ? ' (' + d + ')' : '') + ', motor ' + (r.mm | 0) + ' min' + (r.k ? ' &middot; kort ritje, telt niet als tocht' : '') + '</small></div>';
+    });
+  } else {
+    var w = (lbData.w && lbData.w.w) || [];
+    if (!w.length) h = '<p style="color:var(--text-dim)">Nog geen WiFi-sessies.</p>';
+    w.forEach(function(s){
+      var plek = (s.la || s.lo) ? ((s.p ? esc(s.p) + ' ' : '') + (s.la / 1e5).toFixed(s.n >= 1000 ? 2 : 5) + ', ' + (s.lo / 1e5).toFixed(s.n >= 1000 ? 2 : 5) +
+        ' &plusmn;' + (s.n >= 1000 ? Math.round(s.n / 1000) + ' km' : s.n + ' m') + ' (' + LB_BRON[s.q | 0] + ')') : (s.p ? esc(s.p) : 'plek onbekend');
+      h += '<div style="padding:7px 0;border-bottom:1px solid var(--surface2,#1d4660)">' +
+        '<b>' + esc(s.s) + '</b>' + ((s.v & 1) ? ' <small>(open)</small>' : '') + ((s.v & 2) ? ' <small>(priv&eacute;)</small>' : '') +
+        (s.nu ? ' <small style="color:var(--accent,#7fe3ff)">nu verbonden</small>' : '') +
+        '<br><small>' + esc(_lbDt(s.b)) + ', ' + _lbDuur(s.d) + ' &middot; ' + plek + '</small></div>';
+    });
+  }
+  el.innerHTML = h;
 }
 
 // ─── Lettertype van de HTML-delen = lettertype van de boordcomputer ──────────────────────────
@@ -960,6 +1016,12 @@ function handleMsg(msg){
         bkosToon(msg.s);
       }
       break;
+    case 'tochten':
+      lbData.t = msg; lbTeken(); break;
+    case 'autolog':
+      lbData.w = msg; lbTeken(); break;
+    case 'tocht_nieuw':
+      if (actieveTab === 'logboek') lbVraag(); break;
     case 'state':
       stateData = msg; renderState(); break;
     case 'net':
@@ -2614,6 +2676,7 @@ var BK_SCHERMEN = {
   2:  {n:'METEO',     tab:'onbekend',     min:NIVEAU_GAST},
   3:  {n:'CONFIG',    tab:'instellingen', min:NIVEAU_EIGENAAR},
   21: {n:'BESTANDEN', tab:'fotos',        min:NIVEAU_EIGENAAR},
+  28: {n:'LOGBOEK',   tab:'logboek',      min:NIVEAU_EIGENAAR},
   11: {n:'VICTRON',   tab:'onbekend',     min:NIVEAU_GAST},
   5:  {n:'INFO',      tab:'info',         min:NIVEAU_GEEN},
   16: {n:'BERICHT',   tab:'info',         min:NIVEAU_GEEN}
@@ -2685,6 +2748,7 @@ function bkosToon(s){
   if (s === 16) berLaden();
   if (s === 2) { send({t:'meteo_scherm'}); if (BKS.meteoTabNu() === 3 && niveau >= NIVEAU_GAST) send({t:'meteo_stroom', a:'?'}); }
   if (s === 11 && niveau >= NIVEAU_GAST) send({t:'victron_vraag'});
+  if (s === 28 && niveau >= NIVEAU_EIGENAAR) lbVraag();
   // Nog geen (of even geen) verbinding: dat is geen kwestie van toegang — zeg dan "verbinden" (via internet
   // kan een herverbinding even duren, en de inlog komt pas na de begingegevens binnen).
   var dmin = (s === 3 && !BKS.S.cfgSectie && window.BKOS_UI) ? NIVEAU_GAST : d.min;
@@ -2766,6 +2830,7 @@ function bkosActie(a){
   }
   if (a.bericht != null) { berKies(a.bericht); return; }
   if (a.nood != null) { noodKies(a.nood); return; }
+  if (a.logboek) { lbOpen(); return; }
   if (a.gaNaar != null) { bkosGa(a.gaNaar); return; }
   if (a.lampKleur) { lampKleurKies(a.lampKleur.nr, a.lampKleur.naam); return; }
   if (a.stuur) { if (needAuth()) return; send(a.stuur); }

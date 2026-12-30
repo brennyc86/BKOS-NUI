@@ -33,6 +33,7 @@
 // [[project_arduino_prototype_hoisting]].
 #include "screen_bestanden.h"
 #include "screen_slot.h"   // sloten: overzicht + toegang, hangslot in de statusbalk
+#include "screen_logboek.h"   // logboek: tochten + WiFi-sessies (0.2.261230.1)
 #include "slot.h"
 #include "gast.h"  // GastPin vroeg zichtbaar (prototype-hoisting, zie project-geheugen)
 #include "pin_bewaking.h"  // vertraging + zwarte lijst bij foute pincodes

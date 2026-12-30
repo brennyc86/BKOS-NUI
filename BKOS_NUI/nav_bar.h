@@ -28,17 +28,21 @@
 
 // ─── Navigatiebalk midden-sectie (800px landscape) ───────────────────────────
 // Vaste vierkante knoppen links: PANEEL, IO, METEO, VICTRON (elk NB_SQ breed)
-// Vaste vierkante knoppen rechts: NETWERK, APPSTORE, CONFIG, INFO (elk NB_SQ breed)
+// Vaste knoppen rechts: NETWERK, APPSTORE, [LOGBOEK smal], CONFIG, INFO
 // Midden: scrollbare app-knoppen (NB_KW breed, naam uitgeschreven)
+// 0.2.261230.1: smalle vaste LOGBOEK-knop (NB_LBW) tussen APPSTORE en CONFIG; de app-knoppen zijn daarvoor
+// iets smaller (S3: nog steeds 4 zichtbaar, CYD40H: 1, zoals voorheen).
 #define NB_SQ    NAV_H
+#define NB_LBW   (TFT_W >= 800 ? 28 : 24)
 #define NB_MX    (4 * NB_SQ)
-#define NB_MW    (TFT_W - 8 * NB_SQ)
-#define NB_R0X   (TFT_W - 4 * NB_SQ)
-#define NB_R1X   (TFT_W - 3 * NB_SQ)
+#define NB_MW    (TFT_W - 8 * NB_SQ - NB_LBW)
+#define NB_R0X   (TFT_W - 4 * NB_SQ - NB_LBW)
+#define NB_R1X   (TFT_W - 3 * NB_SQ - NB_LBW)
+#define NB_LBX   (TFT_W - 2 * NB_SQ - NB_LBW)
 #define NB_R2X   (TFT_W - 2 * NB_SQ)
 #define NB_R3X   (TFT_W -     NB_SQ)
 #define NB_AW    22
-#define NB_KW    100
+#define NB_KW    (TFT_W >= 800 ? 96 : 76)
 #define NB_MAX_V ((NB_MW - 2 * NB_AW) / NB_KW)
 
 #define NAV_MIDDEN_MAX 16

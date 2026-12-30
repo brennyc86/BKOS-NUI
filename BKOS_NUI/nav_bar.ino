@@ -113,10 +113,12 @@ void nav_midden_bouwen() {
   #if TFT_W == 240
     _voeg("NETWERK", SCREEN_NETWERK);
     _voeg("APPS",    SCREEN_APPS);
+    _voeg("LOGBOEK", SCREEN_LOGBOEK);   // tussen APPS en CONFIG (0.2.261230.1)
     _voeg("CONFIG",  SCREEN_CONFIG);
   #else
     _voeg("NETWERK", SCREEN_NETWERK);
     _voeg("APPS",    SCREEN_APPS);
+    _voeg("LOGBOEK", SCREEN_LOGBOEK);   // direct links van de vaste CONFIG-knop (0.2.261230.1)
   #endif
 #endif
 
@@ -610,6 +612,17 @@ static void _nav_icon_config(int cx, int cy, uint16_t c, uint16_t bg = C_NAVBAR)
     }
 }
 
+// Logboek: open boekje (twee bladzijden met regels), past in een smalle knop (±16 px)
+static void _nav_icon_logboek(int cx, int cy, uint16_t c) {
+    tft.drawRect(cx - 8, cy - 7, 8, 14, c);
+    tft.drawRect(cx, cy - 7, 8, 14, c);
+    tft.drawFastVLine(cx, cy - 8, 16, c);
+    for (int i = 0; i < 3; i++) {
+        tft.drawFastHLine(cx - 6, cy - 3 + i * 3, 4, c);
+        tft.drawFastHLine(cx + 2, cy - 3 + i * 3, 4, c);
+    }
+}
+
 static void _nav_icon_info(int cx, int cy, uint16_t c) {
     tft.drawCircle(cx, cy, 12, c);
     tft.drawCircle(cx, cy, 11, c);
@@ -733,6 +746,7 @@ static void _pnb_item_render(int ai, int cx, int cy, uint16_t kleur, uint16_t bg
             case SCREEN_BRUG:    _nav_icon_brug(cx, cy, kleur);       break;
             case SCREEN_APPS:    _nav_icon_store(cx, cy, kleur);      break;
             case SCREEN_CONFIG:  _nav_icon_config(cx, cy, kleur, bg); break;
+            case SCREEN_LOGBOEK: _nav_icon_logboek(cx, cy, kleur);    break;
             case SCREEN_MELDING: {
                 tft.setTextSize(1); tft.setTextColor(kleur);
                 tft.setCursor(cx - 12, cy - 4); tft.print("MELD");
@@ -985,6 +999,14 @@ void nav_bar_teken() {
         bool act = _sys_knop(NB_R1X, actief_scherm == SCREEN_APPS);
         _nav_icon_store(NB_R1X + NB_SQ / 2, cy, act ? C_CYAN : C_TEXT_DIM);
     }
+    {   // LOGBOEK: smalle vaste knop tussen APPSTORE en CONFIG
+        bool act = actief_scherm == SCREEN_LOGBOEK;
+        if (act) nb_fill_actief(NB_LBX + 1, y + 1, NB_LBW - 2, NAV_H - 2, C_SURFACE2);
+        else     nb_fill(NB_LBX + 1, y + 1, NB_LBW - 2, NAV_H - 2, C_SURFACE);
+        if (act) { tft.drawFastHLine(NB_LBX + 3, y, NB_LBW - 6, C_CYAN); tft.drawFastHLine(NB_LBX + 3, y + 1, NB_LBW - 6, C_CYAN); }
+        tft.drawFastVLine(NB_LBX - 1, y + 4, NAV_H - 8, C_SURFACE2);
+        _nav_icon_logboek(NB_LBX + NB_LBW / 2, cy, act ? C_CYAN : C_TEXT_DIM);
+    }
     {
         bool act = _sys_knop(NB_R2X, actief_scherm == SCREEN_CONFIG);
         _nav_icon_config(NB_R2X + NB_SQ / 2, cy, act ? C_CYAN : C_TEXT_DIM);
@@ -1048,6 +1070,7 @@ int nav_bar_klik(int x, int y) {
     // ── Rechts ──────────────────────────────────────────────────────────────
     if (x >= NB_R3X)    return SCREEN_INFO;
     if (x >= NB_R2X)    return SCREEN_CONFIG;
+    if (x >= NB_LBX)    return SCREEN_LOGBOEK;
     if (x >= NB_R1X)    return SCREEN_APPS;
     if (x >= NB_R0X)    return SCREEN_NETWERK;
 

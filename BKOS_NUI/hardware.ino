@@ -203,6 +203,7 @@ static void _gui_taak(void*) {
                     case SCREEN_TIJD:       screen_tijd_teken();        break;
                     case SCREEN_POST:       screen_post_teken();        break;
                     case SCREEN_SLOT:       screen_slot_teken();        break;
+                    case SCREEN_LOGBOEK:    screen_logboek_teken();     break;
                     case SCREEN_LUA_APP:
                         lua_forceer_app = -1;
                         actief_scherm   = SCREEN_APPS;
@@ -382,6 +383,7 @@ static void _gui_taak(void*) {
                             case SCREEN_TIJD:       screen_tijd_run(ts_x, ts_y, true);      break;
                             case SCREEN_POST:       screen_post_run(ts_x, ts_y, true);      break;
                             case SCREEN_SLOT:       screen_slot_run(ts_x, ts_y, true);      break;
+                            case SCREEN_LOGBOEK:    screen_logboek_run(ts_x, ts_y, true);   break;
                         }
                     }
                     }
@@ -417,6 +419,7 @@ static void _gui_taak(void*) {
                     case SCREEN_BESTANDEN:  screen_bestanden_run(0, 0, false);  break;
                     case SCREEN_APPSTORE:   screen_appstore_run(0, 0, false);   break;
                     case SCREEN_SLOT:       screen_slot_run(0, 0, false);       break;
+                    case SCREEN_LOGBOEK:    screen_logboek_run(0, 0, false);    break;
                     default: break;
                 }
             }
@@ -959,6 +962,7 @@ void hw_loop() {
                 case SCREEN_TIJD:       screen_tijd_teken();        break;
                 case SCREEN_POST:       screen_post_teken();        break;
                 case SCREEN_SLOT:       screen_slot_teken();        break;
+                case SCREEN_LOGBOEK:    screen_logboek_teken();     break;
                 case SCREEN_LUA_APP:
                     lua_forceer_app = -1;
                     actief_scherm   = SCREEN_APPS;
@@ -1117,6 +1121,7 @@ void hw_loop() {
                         case SCREEN_TIJD:       screen_tijd_run(ts_x, ts_y, true);      break;
                         case SCREEN_POST:       screen_post_run(ts_x, ts_y, true);      break;
                         case SCREEN_SLOT:       screen_slot_run(ts_x, ts_y, true);      break;
+                        case SCREEN_LOGBOEK:    screen_logboek_run(ts_x, ts_y, true);   break;
                     }
                 }
                 }
@@ -1143,6 +1148,7 @@ void hw_loop() {
                 case SCREEN_BRUG:       screen_brug_run(0, 0, false);       break;
                 case SCREEN_APPSTORE:   screen_appstore_run(0, 0, false);   break;
                 case SCREEN_SLOT:       screen_slot_run(0, 0, false);       break;
+                case SCREEN_LOGBOEK:    screen_logboek_run(0, 0, false);    break;
                 default: break;
             }
         }

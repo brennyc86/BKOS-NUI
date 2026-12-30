@@ -15,6 +15,7 @@
 #include "webapp.h"         // webapp_setup/stop()
 #include "mac_record.h"     // mac_record_opschonen() — dagelijkse opruiming
 #include "wifi_locatie.h"   // plaatsmelding via open WiFi + IP-locatie (0.2.261209.1)
+#include "autolog.h"      // WiFi-sessies voor het logboek (0.2.261230.1)
 #include "tocht.h"          // havens/tochten + logboek netwerkgebeurtenissen (0.2.261209.3)
 #if PLATFORM_ESP32
 #include <esp_wifi.h>       // esp_wifi_set_storage/get_config: open-WiFi-poging alleen in RAM
@@ -929,6 +930,9 @@ static void netwerk_taak(void* param) {
         bool sta_ok = (WiFi.status() == WL_CONNECTED);
         _tocht_aanmelding(sta_ok);
         tocht_tik(sta_ok, sta_ok ? WiFi.SSID().c_str() : "", wifi_hotspot_actief(), wifi_zoek_min);
+#if PLATFORM_ESP32
+        autolog_wifi(sta_ok, sta_ok ? WiFi.SSID().c_str() : "", sta_ok ? WiFi.BSSID() : nullptr, false);   // 0.2.261230.1: WiFi-sessies
+#endif
         static unsigned long zoek_ms = 0;
         bool zoek_nodig = !sta_ok && wifi_locatie_mag() && wifi_hotspot_actief() && !test_sta_uit && !_wifi_handm() &&
                           (!zoek_ms || nu - zoek_ms >= (unsigned long)(wifi_zoek_min ? wifi_zoek_min : 5) * 60000UL);

@@ -109,7 +109,7 @@ void nav_midden_bouwen();
 #define SB_ALERT_W      14          // breedte alert-icoon
 #define SB_MOTOR_W      14          // motor draait (schroef)
 #define SB_WAL_W        16          // walstroom aangesloten (stekker)
-#define SB_SLOT_W       16          // hangslot (sloten, 0.2.261229.2): tik = alles open/dicht, lang = overzicht
+#define SB_SLOT_W       16          // hangslot (sloten, 0.2.261229.2): tik = uitklappaneel (knoppen OPEN/DICHT, .6)
 #define SB_TITEL_GAP    18          // extra ruimte tussen laatste icoon en schermtitel
 
 // WIFI en HOTSPOT staan altijd op een vaste plek (SB_ICON_X0/SB_HOTSPOT_X).
@@ -123,7 +123,14 @@ extern int sb_iconen_eind_x;
 extern int sb_slot_x;
 // Hangslot tekenen: x = linkerrand, cy = midden, s = schaal (1 = 16 px breed). Ook voor het SLOTEN-scherm.
 void slot_icoon(int x, int cy, bool dicht, uint16_t kleur, int s);
-uint16_t slot_icoon_kleur();   // groen = alles dicht, amber = iets open, rood = voeler bevestigt niet
+uint16_t slot_icoon_kleur();   // kleur van het hangslot voor de hele boot (zie slot_staat_kleur)
+// Kleurcode sloten (Brendan, 0.2.261230.6): groen = open, rood = dicht, geel = deels open/deels dicht,
+// paars = voeler bevestigt een dicht slot niet (LET OP). staat = slot_staat_alle()/slot_staat_zones().
+#define C_SLOT_OPEN   C_GREEN
+#define C_SLOT_DICHT  C_RED_BRIGHT
+#define C_SLOT_DEELS  RGB565(255, 225, 0)
+#define C_SLOT_LETOP  C_PURPLE
+uint16_t slot_staat_kleur(int staat, bool waarschuwing);
 
 // ─── Uitklap-paneel (grotere, beter klikbare versie van de statusbalk-iconen) ─
 // Opent vanuit de linkerbovenhoek zodra op de iconenstrook getikt wordt; op

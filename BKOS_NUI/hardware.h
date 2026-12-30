@@ -20,6 +20,7 @@
 #include "screen_melding.h"
 #include "paneel.h"
 #include "huispaneel.h"
+#include "kamerpaneel.h"
 #include "screen_paneel.h"
 #include "screen_huispaneel.h"
 #include "bericht.h"
@@ -32,6 +33,7 @@
 // vóór de struct-definitie ("BfThumb does not name a type"), zie
 // [[project_arduino_prototype_hoisting]].
 #include "screen_bestanden.h"
+#include "screen_kamerpaneel.h"   // kamerpaneel instellen (0.2.261230.6)
 #include "screen_slot.h"   // sloten: overzicht + toegang, hangslot in de statusbalk
 #include "screen_logboek.h"   // logboek: tochten + WiFi-sessies (0.2.261230.1)
 #include "slot.h"

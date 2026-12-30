@@ -50,6 +50,7 @@
 #define NET_MSG_DEEL_CRASH  0x6A  // slave → master: crashsamenvatting [comp, 0, req, tekst] (slave zonder internet, .17)
 #define NET_MSG_KANAAL      0x6B  // master → slave (tijdens kanaal-zoeken op een ander kanaal): [0xC7, kanaal van de master]
 #define NET_MSG_DEEL_SLOT   0x6C  // sloten (slot.cpp): master → slaves stand [1,comp,req,start-ID,versie,bitmap], slave → master wens [2,comp,req,nr,dicht,bron]
+#define NET_MSG_DEEL_KAMER  0x6D  // kamerpaneel (kamerpaneel.cpp): computer → master → rest [comp, vlaggen, n, 0, lampen 13 B, n x naam]
 #define NET_MSG_DEEL_WENS   0x66  // slave → master: knop op paneel aan/uit [soort, aan, req, naam]
 
 // Speciale staat-waarde voor toggle (gebruik samen met NET_MSG_IO_TOGGLE / NET_MSG_IO_NAAM)

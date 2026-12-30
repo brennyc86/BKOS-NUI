@@ -203,6 +203,7 @@ static void _gui_taak(void*) {
                     case SCREEN_TIJD:       screen_tijd_teken();        break;
                     case SCREEN_POST:       screen_post_teken();        break;
                     case SCREEN_SLOT:       screen_slot_teken();        break;
+                    case SCREEN_KAMERPANEEL: screen_kamerpaneel_teken(); break;
                     case SCREEN_LOGBOEK:    screen_logboek_teken();     break;
                     case SCREEN_LUA_APP:
                         lua_forceer_app = -1;
@@ -225,15 +226,11 @@ static void _gui_taak(void*) {
         if (!aanraking_vast) lang_druk_verwerkt = false;
         // Uitgestelde tik op een lampgroep (lamp_menu.h): pas bij loslaten schakelen
         if (!aanraking_vast && vorige_touch) lamp_tik_los(ts_x - touch_start_x, ts_y - touch_start_y);
-        if (!aanraking_vast && vorige_touch) slot_sb_los(ts_x - touch_start_x, ts_y - touch_start_y);   // hangslot: kort = alles open/dicht
 
         // Lang indrukken detectie (vóór debounce verwerking)
         if (aanraking_vast && !lang_druk_verwerkt &&
             millis() - touch_start_ms >= LANG_DRUK_MS) {
-            if (slot_sb_lang()) {   // hangslot in de statusbalk lang ingedrukt → overzicht per slot
-                lang_druk_verwerkt = true;
-                touch_verwerkt     = true;
-            } else if (actief_scherm == SCREEN_HAVEN) {
+            if (actief_scherm == SCREEN_HAVEN) {
                 lang_druk_verwerkt = true;
                 touch_verwerkt     = true;
                 lamp_lang_indruk();   // lampgroep-tegel: kleur voor alleen die groep
@@ -333,9 +330,6 @@ static void _gui_taak(void*) {
                         sb_paneel_open = false;
                         if (nav >= 0) { actief_scherm = nav; scherm_bouwen = true; }
                         else scherm_bouwen = true;
-                    } else if (sb_slot_x >= 0 && ts_y < SB_H && ts_x >= sb_slot_x - 8 && ts_x < sb_slot_x + SB_SLOT_W + 10) {
-                        // Hangslot: pas bij loslaten (kort = alles open/dicht) of na 700 ms (lang = overzicht)
-                        slot_sb_druk();
                     } else if (ts_y < SB_H && ts_x >= SB_ICON_X0 - 4 && ts_x < sb_iconen_eind_x + 4) {
                         // Tik op de statusbalk-iconen (wifi/hotspot/update/alert) -> paneel openen
                         sb_paneel_open = true;
@@ -383,6 +377,7 @@ static void _gui_taak(void*) {
                             case SCREEN_TIJD:       screen_tijd_run(ts_x, ts_y, true);      break;
                             case SCREEN_POST:       screen_post_run(ts_x, ts_y, true);      break;
                             case SCREEN_SLOT:       screen_slot_run(ts_x, ts_y, true);      break;
+                            case SCREEN_KAMERPANEEL: screen_kamerpaneel_run(ts_x, ts_y, true); break;
                             case SCREEN_LOGBOEK:    screen_logboek_run(ts_x, ts_y, true);   break;
                         }
                     }
@@ -677,6 +672,7 @@ void hw_setup() {
     // het paneel meteen zonder foto tonen dan wachten op het laden ervan.
     paneel_laden();      // laad configureerbare VAARPANEEL-knoppen (default = oorspronkelijke 5) — vaardashboard toont deze
     huispaneel_laden();  // laad configureerbare HUISPANEEL-knoppen — HAVEN-dashboard toont deze
+    kamer_laden();       // kamerpaneel van dit scherm (kamerpaneel.h, 0.2.261230.6)
     lamp_laden();        // laad genummerde IL-lampgroepen (naam + opstartstand) — idem
     // Eenmalige migratie van de oude, handmatig-getypte PANEEL-lijst naar de
     // nieuwe per-kanaal huispaneel/vaarpaneel-vinkjes — moet ná io_boot()
@@ -962,6 +958,7 @@ void hw_loop() {
                 case SCREEN_TIJD:       screen_tijd_teken();        break;
                 case SCREEN_POST:       screen_post_teken();        break;
                 case SCREEN_SLOT:       screen_slot_teken();        break;
+                case SCREEN_KAMERPANEEL: screen_kamerpaneel_teken(); break;
                 case SCREEN_LOGBOEK:    screen_logboek_teken();     break;
                 case SCREEN_LUA_APP:
                     lua_forceer_app = -1;
@@ -982,14 +979,10 @@ void hw_loop() {
     }
     if (!aanraking_vast) lang_druk_verwerkt = false;
     if (!aanraking_vast && vorige_touch) lamp_tik_los(ts_x - touch_start_x, ts_y - touch_start_y);
-    if (!aanraking_vast && vorige_touch) slot_sb_los(ts_x - touch_start_x, ts_y - touch_start_y);
 
     if (aanraking_vast && !lang_druk_verwerkt &&
         millis() - touch_start_ms >= LANG_DRUK_MS) {
-        if (slot_sb_lang()) {
-            lang_druk_verwerkt = true;
-            touch_verwerkt     = true;
-        } else if (actief_scherm == SCREEN_HAVEN) {
+        if (actief_scherm == SCREEN_HAVEN) {
             lang_druk_verwerkt = true;
             touch_verwerkt     = true;
             lamp_lang_indruk();
@@ -1077,8 +1070,6 @@ void hw_loop() {
                     sb_paneel_open = false;
                     if (nav >= 0) { actief_scherm = nav; scherm_bouwen = true; }
                     else scherm_bouwen = true;
-                } else if (sb_slot_x >= 0 && ts_y < SB_H && ts_x >= sb_slot_x - 8 && ts_x < sb_slot_x + SB_SLOT_W + 10) {
-                    slot_sb_druk();
                 } else if (ts_y < SB_H && ts_x >= SB_ICON_X0 - 4 && ts_x < sb_iconen_eind_x + 4) {
                     sb_paneel_open = true;
                     sb_paneel_teken();
@@ -1121,6 +1112,7 @@ void hw_loop() {
                         case SCREEN_TIJD:       screen_tijd_run(ts_x, ts_y, true);      break;
                         case SCREEN_POST:       screen_post_run(ts_x, ts_y, true);      break;
                         case SCREEN_SLOT:       screen_slot_run(ts_x, ts_y, true);      break;
+                        case SCREEN_KAMERPANEEL: screen_kamerpaneel_run(ts_x, ts_y, true); break;
                         case SCREEN_LOGBOEK:    screen_logboek_run(ts_x, ts_y, true);   break;
                     }
                 }

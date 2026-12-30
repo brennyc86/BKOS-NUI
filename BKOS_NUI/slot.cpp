@@ -689,6 +689,52 @@ int slot_alle_wissel(const char* bron, int* overg) {
     return slot_scherm_zet(0, s != 3, "", bron, overg, nullptr, nullptr);   // iets open → alles dicht; alles dicht → open wat mag
 }
 
+// Kamerpaneel (kamerpaneel.h): sloten van één kamer = de deuren in de zones van die computer (zone 0 niet).
+static uint32_t _zones_masker(uint32_t zones) {
+    uint32_t a = _aanw_masker(), m = 0;
+    for (int i = 0; i < SLOT_DEUR_MAX; i++) if (((a >> i) & 1) && ((zones >> slot_deur[i].zone) & 1)) m |= 1ul << i;
+    return m;
+}
+int slot_staat_zones(uint32_t zones) {
+    uint32_t m = _zones_masker(zones);
+    if (!m) return 0;
+    int d = 0, t = 0;
+    for (int i = 0; i < SLOT_DEUR_MAX; i++) if ((m >> i) & 1) { t++; if (slot_deur[i].dicht) d++; }
+    return d == 0 ? 1 : (d == t ? 3 : 2);
+}
+bool slot_waarschuwing_zones(uint32_t zones) {
+    uint32_t m = _zones_masker(zones);
+    for (int i = 0; i < SLOT_DEUR_MAX; i++) if (((m >> i) & 1) && _w_actief[i]) return true;
+    return false;
+}
+int slot_zones_zet(uint32_t zones, int dicht, const char* bron, int* overg) {
+    // dicht: 1 = alles dicht, 0 = open wat zonder code mag, -1 = wissel (iets open → alles dicht; alles dicht → open)
+    if (overg) *overg = 0;
+    int s = slot_staat_zones(zones);
+    if (s == 0) return SLOT_U_NIET;
+    if (dicht < 0) dicht = (s != 3) ? 1 : 0;
+    uint32_t m = _zones_masker(zones);
+    if (m == _aanw_masker()) return slot_scherm_zet(0, dicht != 0, "", bron, overg, nullptr, nullptr);   // alles: één wens
+    int uit = SLOT_U_OK;
+    for (int i = 0; i < SLOT_DEUR_MAX; i++) {
+        if (!((m >> i) & 1)) continue;
+        int o = 0;
+        int u = slot_scherm_zet(i + 1, dicht != 0, "", bron, &o, nullptr, nullptr);
+        if (overg) *overg += o;
+        if (u == SLOT_U_PIN || (u != SLOT_U_OK && uit == SLOT_U_OK)) uit = u;
+    }
+    return uit;
+}
+void slot_zones_zet_eigenaar(uint32_t zones, int dicht, const char* bron) {   // eigenaar: zonder zone-/codecontrole
+    int s = slot_staat_zones(zones);
+    if (s == 0) return;
+    if (dicht < 0) dicht = (s != 3) ? 1 : 0;
+    uint32_t m = _zones_masker(zones);
+    if (m == _aanw_masker()) { slot_zet(0, dicht != 0, bron); return; }
+    for (int i = 0; i < SLOT_DEUR_MAX; i++) if ((m >> i) & 1) slot_zet(i + 1, dicht != 0, bron);
+}
+int slot_eigen_comp() { return _eig(); }
+
 bool slot_antwoord(int* uitk, int* reden, uint32_t* wacht, int* overg) {
     if (!_antw.nieuw) return false;
     _antw.nieuw = false;

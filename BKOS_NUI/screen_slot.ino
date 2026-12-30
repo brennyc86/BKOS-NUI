@@ -124,16 +124,12 @@ static void _sl_deur_actie(int id, bool dicht, const char* pin) {
     scherm_bouwen = true;
 }
 
-// ─── Hangslot in de statusbalk ───────────────────────────────────────────────
-static bool sl_sb_vast = false;
-void slot_sb_druk() { sl_sb_vast = true; }
-void slot_sb_los(int dx, int dy) {
-    if (!sl_sb_vast) return;
-    sl_sb_vast = false;
-    if (abs(dx) > 25 || abs(dy) > 25) return;   // geveegd: niets doen
+// ─── Slotknoppen (uitklappaneel statusbalk, slottegel op het huis-/kamerpaneel) ───────────
+// zones: SLOT_ZONES_ALLE = hele boot, anders de sloten van een kamer. dicht: 1 dicht, 0 open, -1 wissel.
+void slot_knop_actie(uint32_t zones, int dicht) {
     char b[40]; _sl_bron(b, sizeof(b));
     int overg = 0;
-    int u = slot_alle_wissel(b, &overg);
+    int u = slot_zones_zet(zones, dicht, b, &overg);
     if (u == SLOT_U_PIN || overg > 0) {   // niet alles mocht open: naar het overzicht met uitleg
         screen_slot_open(false);
         char t[72]; snprintf(t, sizeof(t), "%d %s niet geopend: geen toegang zonder code%s", overg, overg == 1 ? "deur" : "deuren",
@@ -141,12 +137,6 @@ void slot_sb_los(int dx, int dy) {
         _sl_flits(t, true);
     }
     scherm_bouwen = true;
-}
-bool slot_sb_lang() {
-    if (!sl_sb_vast) return false;
-    sl_sb_vast = false;
-    screen_slot_open(false);
-    return true;
 }
 
 // ─── Tekenen ─────────────────────────────────────────────────────────────────
@@ -219,7 +209,7 @@ static void _sl_overzicht_teken() {
         int v = slot_voeler(id);
         tft.fillRoundRect(8, ry, TFT_W - 16, SL_RIJ_H - 6, 6, (i % 2) ? C_BG : C_SURFACE);
         if (w) tft.drawRoundRect(8, ry, TFT_W - 16, SL_RIJ_H - 6, 6, C_RED_BRIGHT);
-        slot_icoon(16, ry + (SL_RIJ_H - 6) / 2 + 2, d, w ? C_RED_BRIGHT : (d ? C_GREEN : C_AMBER), 2);
+        slot_icoon(16, ry + (SL_RIJ_H - 6) / 2 + 2, d, slot_staat_kleur(d ? 3 : 1, w), 2);
         char lbl[SLOT_NAAM_LEN + 8]; slot_label(id, lbl, sizeof(lbl));
         tft.setTextSize(2); tft.setTextColor(C_TEXT);
         tft.setCursor(60, ry + 6); tft.print(lbl);

@@ -85,9 +85,25 @@ Prioriteiten (Brendan, 30-12-2026), in deze volgorde gebouwd:
 - Modus wisselen vraagt de eigenaar (pincode op het toestel, of ingelogd als eigenaar in de webapp/BKOS Online).
 
 ## Bediening
-- **Hangslot in de statusbalk**: kort tikken = alles dicht (als er iets open is) of alles open wat deze computer
-  mag (als alles dicht is). Deuren waar de computer geen toegang toe heeft, worden **overgeslagen**: het overzicht
-  opent dan met de melding hoeveel er zijn overgeslagen. Lang indrukken = overzicht.
+- **Kleuren (vanaf 0.2.261230.6, overal gelijk: statusbalk, overzicht, huispaneel, webapp)**: groen = open,
+  rood = dicht, geel = deels open/deels dicht, paars = LET OP (moet dicht, voeler bevestigt het niet).
+- **Hangslot in de statusbalk** (vanaf .6): tikken opent het uitklappaneel, net als bij updates en wifi. Daar staat
+  de rij SLOTEN (hele boot) met twee grote knoppen **OPEN** en **DICHT**, en als dit scherm een eigen kamer met
+  sloten heeft ook SLOTEN KAMER. Elders op de rij tikken = overzicht. OPEN opent wat deze computer zonder code mag;
+  mag een deur niet, dan opent het overzicht met de melding hoeveel er zijn overgeslagen (daar kan de code in).
+- **Slottegel op het huis-/kamerpaneel (HAVEN)**: eerste tegel bij APPARATEN, groot hangslot in de slotkleur.
+  Tik = wissel (iets open → alles dicht; alles dicht → open wat mag). HUIS = alle sloten, KAMER = de sloten van
+  de kamer.
+- **Kamerpaneel en huispaneel**: HAVEN heeft een wisselknop KAMER | HUIS in de statusbalk. HUIS = alles in de
+  boot en op alle schermen gelijk. KAMER = de ruimte van dit scherm, per scherm in te stellen (tegel
+  "+ KAMER INSTELLEN", pincode zoals CONFIG): welke lampgroepen en apparaten. De **sloten van een kamer** zijn de
+  deuren in de zones die de eigenaar aan die computer gaf (zone 0 niet). Dat is bewust geen eigen lijstje: zo
+  kan de kamer nooit meer of minder deuren tonen dan hij zonder code mag openen, en blijft "nooit opgesloten"
+  op één plek geregeld. Een computer zonder zones heeft geen kamerslot (de sloten staan dan op HUIS).
+- **Webapp (BKOS Offline) en app (BKOS Online)**, tab HUIS: dezelfde wisselknop, plus een keuzelijst met alle
+  kamers (computers). Sloten volgen de rechten van de login: eigenaar alles; met een slotcode alleen de deuren
+  van die code, en OPEN staat grijs (niet te gebruiken) als de code dat slot niet mag openen. DICHT staat er
+  alleen als de code dat ook mag. Zonder code: knop CODE INVOEREN.
 - **Overzicht (SLOTEN)**: per deur OPEN/DICHT. Mag deze computer een deur niet openen, dan staat er **CODE**: tik
   erop en typ een code of de pincode van de eigenaar. ALLES OPEN opent wat mag; daarna vraagt hij een code voor de rest.
 - **ZONES** (7-inch): modus kiezen, zones een naam geven, per boordcomputer aanvinken welke zones hij zonder code

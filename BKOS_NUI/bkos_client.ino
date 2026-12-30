@@ -16,6 +16,7 @@
 #include "screen_config.h"  // pin_lezen_pub()
 #include "paneel.h"
 #include "huispaneel.h"
+#include "kamerpaneel.h"   // KAMER | HUIS (0.2.261230.6)
 #include "screen_main.h"     // paneel_naam_is_exterieur() — licht/apparaat-indeling huispaneel
 #include "lamp.h"            // genummerde lampgroepen — Huis-tab in de webapp
 #include "slot.h"            // elektrische sloten: bediening met eigen 6-cijferige codes
@@ -563,6 +564,10 @@ static String _ui_json() {
     s += F(",\"mo\":"); s += io_motor_draait_ergens() ? 1 : 0;
     s += F(",\"wal\":"); s += io_walstroom_ergens() ? 1 : 0;
     s += F(",\"al\":"); s += (sb_waarschuwing_actief || io_deel_ergens_alert()) ? 1 : 0;
+    // Sloten + kamerpaneel (0.2.261230.6): kleur hangslot (staat 0-3, LET OP), wat dit scherm nu toont
+    s += F(",\"sl\":"); s += slot_staat_alle(); s += F(",\"slw\":"); s += slot_ergens_waarschuwing() ? 1 : 0;
+    s += F(",\"slk\":"); s += slot_staat_zones(kamer_slot_zones(-1));
+    s += F(",\"km\":"); s += kamer_modus ? 1 : 0;
     s += F(",\"vm\":"); s += vaar_modus;
     s += F(",\"df\":"); s += licht_dagfase();
     s += F(",\"hn\":["); s += huisnaam_aan ? 1 : 0; s += ','; s += huisnaam_kleur; s += ',';
@@ -1073,6 +1078,21 @@ static void _verwerk_cmd(uint8_t num, const String& t) {
                 if (_ws_niveau[num] >= io_min_niveau_voor_naam(naam)) net_io_apparaat_toggle(naam);
                 else { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); }
             }
+        }
+
+    } else if (t.indexOf(F("\"kamer_toggle\"")) >= 0) {   // {"t":"kamer_toggle","c":1,"i":0}: apparaat van een kamerpaneel
+        int c = (int)_getal_uit(t, "c"), i = (int)_getal_uit(t, "i");
+        if (!kamer_web_toggle(c, i, _ws_niveau[num])) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); }
+
+    } else if (t.indexOf(F("\"kamer_modus\"")) >= 0) {   // BKOS-weergave: wisselknop KAMER | HUIS op het HAVEN-scherm
+        kamer_modus_zet(_getal_uit(t, "k") == 1);
+        scherm_bouwen = true;
+
+    } else if (t.indexOf(F("\"slot_wissel\"")) >= 0) {   // BKOS-weergave: slottegel (k=1: sloten van de kamer), alleen eigenaar
+        if (_ws_niveau[num] < NIVEAU_EIGENAAR) { String r = F("{\"t\":\"geen_recht\"}"); _tx(num, r); }
+        else {
+            slot_zones_zet_eigenaar(_getal_uit(t, "k") == 1 ? kamer_slot_zones(-1) : SLOT_ZONES_ALLE, -1, "eigenaar (webapp)");
+            scherm_bouwen = true;
         }
 
     } else if (t.indexOf(F("\"huispaneel_toggle\"")) >= 0) {
@@ -1658,6 +1678,7 @@ void bkos_ble_verbonden() {
     String m7 = _huispaneel_json(); _tx(BKOS_BLE_NUM, m7);
     String m8 = _scherm_json();     _tx(BKOS_BLE_NUM, m8);
     String m9 = _ui_json();         _tx(BKOS_BLE_NUM, m9);
+    String m10; kamer_json(m10);    _tx(BKOS_BLE_NUM, m10);
 }
 void bkos_ble_los() {
     _ws_klanten[BKOS_BLE_NUM] = false;
@@ -1757,6 +1778,7 @@ static void _ws_init_sturen() {
         bkos_spoor("ws:init huis");   { String m = _huispaneel_json(); _tx(num, m); }
         bkos_spoor("ws:init scherm"); { String m = _scherm_json();     _tx(num, m); }
         bkos_spoor("ws:init ui");     { String m = _ui_json();         _tx(num, m); }
+        bkos_spoor("ws:init kamers"); { String m; kamer_json(m);       _tx(num, m); }
         if (num >= BKOS_ONLINE_NUM0 && _ws_niveau[num] > NIVEAU_GEEN) {   // internet: niveau komt van het Google-account
             String m = F("{\"t\":\"auth_ok\",\"niveau\":"); m += _ws_niveau[num]; m += '}'; _tx(num, m);
         }
@@ -1864,6 +1886,10 @@ void bkos_client_loop() {
             bkos_spoor("ws:ui");
             String u = _ui_json();
             if (u != _ui_prev) { bkos_spoor("ws:ui stuur"); _bc(u); _ui_prev = u; }
+            static uint32_t km_som = 0;   // kamerpanelen: alleen bij een wijziging (stand, indeling, zones)
+            String k; kamer_json(k);
+            uint32_t h = 5381; for (unsigned i = 0; i < k.length(); i++) h = h * 33 + (uint8_t)k[i];
+            if (h != km_som) { km_som = h; _bc(k); }
         }
     }
 

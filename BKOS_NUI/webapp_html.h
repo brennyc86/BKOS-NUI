@@ -57,15 +57,26 @@ header button.lock{
   border-radius:8px;padding:8px 12px;font-size:1.1rem;line-height:1;flex:none;
 }
 header button.lock.open{color:var(--green);border-color:var(--green);}
-header button.lock.sdicht{color:var(--green);border-color:var(--green);}
-header button.lock.sopen{color:#ffb400;border-color:#ffb400;}
-header button.lock.swaarsch{color:var(--red);border-color:var(--red);}
+header button.lock.sdicht{color:var(--red);border-color:var(--red);}
+header button.lock.sopen{color:var(--green);border-color:var(--green);}
+header button.lock.smix{color:#ffe100;border-color:#ffe100;}
+header button.lock.swaarsch{color:#a050ff;border-color:#a050ff;}
+.kpwissel{display:flex;border:1px solid var(--cyan);border-radius:12px;overflow:hidden;margin:0 0 8px;}
+.kpwissel button{flex:1;background:var(--surface2);color:var(--text-dim);border:0;padding:12px 6px;font-weight:700;font-size:1rem;letter-spacing:1px;}
+.kpwissel button.act{background:var(--cyan);color:#000;}
+#kamerKeuze{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:.95rem;padding:10px;margin:0 0 4px;}
+.slotgroot{width:100%;padding:16px;border-radius:14px;font-size:1.15rem;font-weight:700;border:2px solid var(--border);background:var(--surface2);color:var(--text);display:flex;align-items:center;justify-content:center;gap:12px;margin:0 0 10px;}
+.slotgroot .ic{font-size:1.6rem;}.slotgroot small{display:block;font-weight:400;font-size:.75rem;opacity:.85;}
+.slotgroot.o{color:var(--green);border-color:var(--green);}.slotgroot.d{color:var(--red);border-color:var(--red);}
+.slotgroot.m{color:#ffe100;border-color:#ffe100;}.slotgroot.w{color:#a050ff;border-color:#a050ff;}
+.slotgroot:disabled{opacity:.5;}
+.slrij button:disabled{opacity:.35;}
 #slotOverlay{display:none;position:fixed;inset:0;z-index:310;background:rgba(6,19,31,.95);align-items:flex-start;justify-content:center;padding:16px;overflow:auto;}
 #slotOverlay .kaart{width:100%;max-width:460px;}
 #slotOverlay h2{margin:0 0 6px;color:var(--cyan);}
 .slrij{display:flex;align-items:center;gap:10px;background:var(--surface2);border-radius:12px;padding:12px;margin:0 0 10px;}
 .slrij b{flex:1;min-width:0;}.slrij small{display:block;font-weight:400;font-size:.72rem;color:var(--text-dim);}
-.slrij .st{font-weight:700;font-size:.8rem;}.st.d{color:var(--green);}.st.o{color:#ffb400;}.st.w{color:var(--red);}
+.slrij .st{font-weight:700;font-size:.8rem;}.st.d{color:var(--red);}.st.o{color:var(--green);}.st.w{color:#a050ff;}
 .slrij button{flex:none;min-width:84px;}
 #slotPin{width:100%;font-size:1.6rem;letter-spacing:.4em;text-align:center;padding:10px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;color:var(--text);margin-bottom:8px;box-sizing:border-box;}
 .slin{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:.9rem;padding:10px;margin-bottom:8px;box-sizing:border-box;}
@@ -401,6 +412,15 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
 
   <div>
     <div id="tabHuis" class="tabpane" style="display:none">
+      <section id="kpWisselSectie">
+        <div class="kpwissel"><button id="kwKamer" onclick="kamerKies(1)">KAMER</button><button id="kwHuis" onclick="kamerKies(0)">HUIS</button></div>
+        <select id="kamerKeuze" style="display:none" onchange="kamerSel = +this.value; kamerKies(1)"></select>
+        <div id="kamerUitleg" style="font-size:.75rem;color:var(--text-dim);"></div>
+      </section>
+      <section id="huisSlotSectie" style="display:none">
+        <h2>Sloten</h2>
+        <div id="huisSloten"></div>
+      </section>
       <section>
         <h2>Interieurverlichting</h2>
         <div class="grid3" id="huisAlgemeen"></div>
@@ -1039,6 +1059,8 @@ function handleMsg(msg){
       huispaneelData = msg.items || []; renderHuispaneel(); break;
     case 'lampen':
       lampData = msg; renderHuis(); break;
+    case 'kamers':
+      kamerData = msg; renderKamerWissel(); renderHuis(); renderHuispaneel(); renderHuisSloten(); break;
     case 'instellingen':
       instellingenData = msg; renderInstellingen(); break;
     case 'gastlijst':
@@ -1095,15 +1117,87 @@ function handleMsg(msg){
 // Eigenaar: alles zonder code. Anderen: eigen slotcode van 6 cijfers (alleen in sessionStorage van dit tabblad).
 var slotData = null, slotOpenNu = false, slotTimer = null, slotToegangData = null, slotBewerkIdx = -1;
 function slotEig(){ return unlocked && niveau >= NIVEAU_EIGENAAR; }
+// ── KAMER | HUIS (0.2.261230.6): kamerpaneel van een gekozen kamer (computer) of het huispaneel ──
+var kamerData = null, kamerAan = localStorage.getItem('bkos_kp') === '1', kamerSel = +(localStorage.getItem('bkos_kpc') || -1), slotAantal = 0;
+function kamerNu(){
+  if (!kamerAan || !kamerData || !kamerData.k) return null;
+  var k = null; kamerData.k.forEach(function(x){ if (x.c === kamerSel) k = x; });
+  if (!k) kamerData.k.forEach(function(x){ if (x.c === kamerData.eigen) k = x; });
+  return k || kamerData.k[0] || null;
+}
+function kamerKies(aan){
+  kamerAan = !!aan; localStorage.setItem('bkos_kp', kamerAan ? '1' : '0'); localStorage.setItem('bkos_kpc', String(kamerSel));
+  renderKamerWissel(); renderHuis(); renderHuispaneel(); renderHuisSloten();
+}
+function renderKamerWissel(){
+  var k = kamerNu(), sel = document.getElementById('kamerKeuze'); if (!sel) return;
+  document.getElementById('kwKamer').className = kamerAan ? 'act' : '';
+  document.getElementById('kwHuis').className = kamerAan ? '' : 'act';
+  var lijst = (kamerData && kamerData.k) || [];
+  sel.style.display = (kamerAan && lijst.length > 1) ? '' : 'none';
+  sel.innerHTML = lijst.map(function(x){ return '<option value="' + x.c + '"' + (k && x.c === k.c ? ' selected' : '') + '>' + esc(x.naam) + '</option>'; }).join('');
+  var u = document.getElementById('kamerUitleg');
+  u.textContent = !kamerAan ? 'Alles in de boot.' : (!k ? 'Nog geen kamers bekend.' : (k.ing ? 'Lampen, apparaten en sloten van deze kamer.' : 'Deze kamer is nog niet ingesteld (op dat scherm: HAVEN → KAMER → + KAMER INSTELLEN). Alleen de sloten van de kamer.'));
+}
+function kamerToggle(c, i){ if (needAuth()) return; send({t:'kamer_toggle', c:c, i:i}); }
+function kamerLampAlles(aan){
+  if (needAuth()) return; var k = kamerNu(); if (!k) return;
+  (lampData.items || []).forEach(function(l){ if (k.l.indexOf(l.nr) >= 0 && !!l.aan !== aan) send({t:'lamp_toggle', nr:l.nr}); });
+  if (k.ov && lampData.hoofdAanwezig && !!lampData.hoofdAan !== aan) send({t:'interieur_toggle'});
+}
+// Sloten op het huis-/kamerpaneel: één grote knop (groen open, rood dicht, geel deels) + per slot OPEN/DICHT.
+// Zonder recht (code of zone) om te openen staat OPEN uit; afsluiten mag alleen als de code dat ook toestaat.
+function huisSlotDeuren(){
+  var k = kamerNu(), z = kamerAan ? (k ? k.z : 0) : -1;
+  if (!slotData || !slotData.s) return null;
+  return slotData.s.filter(function(x){ return z === -1 || ((z >>> x.z) & 1); });
+}
+function renderHuisSloten(){
+  var sec = document.getElementById('huisSlotSectie'), box = document.getElementById('huisSloten'); if (!sec) return;
+  var k = kamerNu();
+  if (!slotAantal && !(slotData && slotData.s && slotData.s.length)) { sec.style.display = 'none'; return; }
+  if (kamerAan && (!k || !k.z)) { sec.style.display = 'none'; return; }
+  sec.style.display = '';
+  var d = huisSlotDeuren();
+  if (!d) {
+    box.innerHTML = '<p style="font-size:.8rem;color:var(--text-dim);margin:0 0 8px;">Sloten bedienen kan met de eigenaarscode of een slotcode.</p><button class="slotgroot" onclick="slotOpen()"><span class="ic">&#128274;</span><span>CODE INVOEREN</span></button>';
+    return;
+  }
+  if (!d.length) { box.innerHTML = '<p style="font-size:.8rem;color:var(--text-dim);">Geen sloten van deze kamer met jouw code.</p>'; return; }
+  var dicht = d.filter(function(x){ return x.d; }).length, w = d.some(function(x){ return x.w; });
+  var st = dicht === d.length ? 'd' : (dicht === 0 ? 'o' : 'm'), cls = w ? 'w' : st;
+  var naarDicht = st !== 'd', mag = d.some(function(x){ return naarDicht ? (!x.d && x.dm) : (x.d && x.om); });
+  var titel = w ? 'LET OP' : (st === 'd' ? 'DICHT' : (st === 'o' ? 'OPEN' : 'DEELS DICHT'));
+  var sub = d.length > 1 ? (dicht + ' van ' + d.length + ' dicht – tik: ' + (naarDicht ? 'alles dicht' : 'alles open')) : ('tik: ' + (naarDicht ? 'dicht' : 'open'));
+  if (!mag) sub = naarDicht ? 'geen recht om af te sluiten' : 'geen recht om te openen';
+  var h = '<button class="slotgroot ' + cls + '" ' + (mag ? '' : 'disabled ') + 'onclick="huisSlotWissel()"><span class="ic">' + (st === 'o' ? '&#128275;' : '&#128274;') + '</span><span>' + titel + '<small>' + esc(sub) + '</small></span></button>';
+  d.forEach(function(x){
+    var stt = x.w ? '<span class="st w">LET OP</span>' : (x.d ? '<span class="st d">DICHT</span>' : '<span class="st o">OPEN</span>');
+    var knop = x.d ? '<button class="mbtn" ' + (x.om ? '' : 'disabled title="Geen recht om dit slot te openen" ') + 'onclick="slotZet(' + x.nr + ',0)">OPEN</button>'
+                   : '<button class="mbtn" ' + (x.dm ? '' : 'disabled title="Geen recht" ') + 'onclick="slotZet(' + x.nr + ',1)">DICHT</button>';
+    h += '<div class="slrij"><b>' + esc(x.naam) + (x.zn ? '<small>' + esc(x.zn) + '</small>' : '') + '</b>' + stt + knop + '</div>';
+  });
+  box.innerHTML = h;
+}
+function huisSlotWissel(){
+  var d = huisSlotDeuren(); if (!d || !d.length) return;
+  var naarDicht = d.some(function(x){ return !x.d; });
+  d.forEach(function(x){ if (naarDicht ? (!x.d && x.dm) : (x.d && x.om)) slotZet(x.nr, naarDicht ? 1 : 0); });
+}
+setInterval(function(){   // HUIS-tab open: slotstand bijhouden (zelfde verzoek als het slotvenster)
+  var t = document.getElementById('tabHuis');
+  if (t && t.style.display !== 'none' && !slotOpenNu && (slotAantal || slotData) && (slotEig() || slotPinNu())) slotVraag();
+}, 4000);
 function slotPinNu(){ return sessionStorage.getItem('bkos_slotpin') || ''; }
 function slotKnop(staat, w){
   var b = document.getElementById('slotBtn'); if (!b) return;
   b.style.display = '';
-  b.className = 'lock ' + (w ? 'swaarsch' : (staat === 3 ? 'sdicht' : (staat > 0 ? 'sopen' : '')));
+  b.className = 'lock ' + (w ? 'swaarsch' : (staat === 3 ? 'sdicht' : (staat === 2 ? 'smix' : (staat > 0 ? 'sopen' : ''))));
   b.innerHTML = (staat === 3 ? '&#128274;' : '&#128275;');
 }
 function slotInfo(m){
   var b = document.getElementById('slotBtn'); if (!b) return;
+  slotAantal = m.n | 0; renderHuisSloten();
   if (!m.n) { b.style.display = 'none'; return; }
   if (!slotData) { b.style.display = ''; b.className = 'lock'; b.innerHTML = '&#128274;'; }
   if (slotOpenNu && !slotEig()) slotVraag();
@@ -1148,7 +1242,8 @@ function slotAlle(z){ return z == null || z === SLOT_ALLE || z < 0; }
 function slotRender(m){
   slotData = m;
   var alle = m.s || [], w = false; alle.forEach(function(x){ if (x.w) w = true; });
-  if (m.eig) slotKnop(m.alle, w); else if (alle.length) slotKnop(alle.every(function(x){ return x.d; }) ? 3 : 1, w);
+  if (m.eig) slotKnop(m.alle, w); else if (alle.length) slotKnop(alle.every(function(x){ return x.d; }) ? 3 : (alle.some(function(x){ return x.d; }) ? 2 : 1), w);
+  renderHuisSloten();
   if (!slotOpenNu) return;
   document.getElementById('slotCodeVak').style.display = 'none';
   if (!m.eig) slotMeld((m.wie ? m.wie + ': ' : '') + (m.oms || ''), false);
@@ -1359,25 +1454,26 @@ function renderState(){
 }
 
 function renderHuis(){
-  var alg = [];
-  if (lampData.hoofdAanwezig) {
+  var alg = [], km = kamerNu(), items = (lampData.items || []).filter(function(l){ return !km || km.l.indexOf(l.nr) >= 0; });
+  var LA = km ? 'kamerLampAlles' : 'lampAlles';
+  if (lampData.hoofdAanwezig && (!km || km.ov)) {
     alg.push('<button class="pbtn hoofd ' + (lampData.hoofdAan?'aan':'') + '" onclick="hoofdToggle()">' +
               (lampData.hoofdAan ? 'VERLICHTING: AAN' : 'VERLICHTING: UIT') + '</button>');
   }
   alg.push('<button class="pbtn ' + (lampData.overrule===0?'aan':'') + '" onclick="kleurKiezen(false)">WIT</button>');
   alg.push('<button class="pbtn ' + (lampData.overrule===1?'aan':'') + '" onclick="kleurKiezen(true)">ROOD</button>');
-  if (lampData.items.length){
-    alg.push('<button class="pbtn" onclick="lampAlles(true)">ALLES AAN</button>');
-    alg.push('<button class="pbtn" onclick="lampAlles(false)">ALLES UIT</button>');
+  if (items.length){
+    alg.push('<button class="pbtn" onclick="' + LA + '(true)">ALLES AAN</button>');
+    alg.push('<button class="pbtn" onclick="' + LA + '(false)">ALLES UIT</button>');
   }
   document.getElementById('huisAlgemeen').innerHTML = alg.join('');
 
   var box = document.getElementById('huisLampen');
-  if (!lampData.items.length){
-    box.innerHTML = '<div style="color:var(--text-dim);font-size:.85rem;padding:8px 2px;">Geen genummerde lampgroepen gevonden.</div>';
+  if (!items.length){
+    box.innerHTML = '<div style="color:var(--text-dim);font-size:.85rem;padding:8px 2px;">' + (km ? 'Geen lampgroepen in deze kamer.' : 'Geen genummerde lampgroepen gevonden.') + '</div>';
     return;
   }
-  box.innerHTML = lampData.items.map(function(l){
+  box.innerHTML = items.map(function(l){
     var minNiveau = l.minNiveau || NIVEAU_GAST;
     if (niveau < minNiveau) {
       return '<div class="iorow"><div class="naam">&#128274; ' + esc(l.naam) + '</div>' +
@@ -1463,10 +1559,10 @@ function renderHuispaneel(){
     var inner = ic
       ? '<span class="ticon">' + ic + '</span><span class="tlabel">' + esc(p.naam) + '</span>'
       : '<span class="tlabelGroot">' + esc(p.naam) + '</span>';
-    return '<button class="pbtn ' + cls + '" onclick="toggleHuispaneel(' + i + ')">' + inner + '</button>';
+    return '<button class="pbtn ' + cls + '" onclick="' + (km ? 'kamerToggle(' + km.c + ',' + i + ')' : 'toggleHuispaneel(' + i + ')') + '">' + inner + '</button>';
   }
-  var buiten = [], apparaten = [];
-  huispaneelData.forEach(function(p, i){ (p.licht ? buiten : apparaten).push(knop(p, i)); });
+  var buiten = [], apparaten = [], km = kamerNu();
+  (km ? km.a : huispaneelData).forEach(function(p, i){ (p.licht ? buiten : apparaten).push(knop(p, i)); });
   document.getElementById('huisBuitenSection').style.display = buiten.length ? '' : 'none';
   document.getElementById('huisBuiten').innerHTML = buiten.join('');
   document.getElementById('huisApparatenSection').style.display = apparaten.length ? '' : 'none';

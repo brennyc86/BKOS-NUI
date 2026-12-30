@@ -6,6 +6,7 @@
 #include "slot.h"     // sloten: stand + wensen via ESP-NOW
 #include "paneel.h"
 #include "huispaneel.h"
+#include "kamerpaneel.h"
 #include "nav_bar.h"   // sb_waarschuwing_* — gedeelde meldingen
 #include "post.h"      // post_ongelezen_aantal() — gedeelde meldingen
 #include "logboek.h"
@@ -914,6 +915,10 @@ void io_deel_ontvang(const uint8_t* mac, int peer_idx, uint8_t type, const uint8
         slot_deel_ontvang(peer_idx, data, len);
         break;
 
+    case NET_MSG_DEEL_KAMER:  // kamerpanelen (kamerpaneel.cpp)
+        kamer_deel_ontvang(peer_idx, data, len);
+        break;
+
     case NET_MSG_DEEL_LAMP: {
         if (len < DEEL_LAMP_LEN_OUD) break;
         uint16_t ver = (uint16_t)(data[18] | (data[19] << 8));
@@ -1051,10 +1056,12 @@ void io_deel_loop() {
         _pn_herstel();
         _lamp_van_master = false;
         for (int c = 0; c < IO_DEEL_MAX_COMP; c++) _meld[c].geldig = false;
+        kamer_deel_wis();
         return;
     }
 
     slot_deel_loop(master, slave_ok);   // sloten: stand van de master naar de slaves
+    kamer_deel_loop(master);            // kamerpanelen rondsturen (webapp: kamer kiezen)
 
     // Eigen kanaaltelling veranderd (herscan, cfg) → indeling opnieuw
     if (io_ext_begrensd && _lokaal_ruw() != io_ext_basis) _herbouw_nodig = true;

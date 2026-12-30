@@ -102,6 +102,13 @@ static int zones_test() {
     // Afsluiten van een eigen deur: ook meteen zelf
     CHECK(zet(2, true) == SLOT_U_OK && slot_drijf(0) == 1);
     CHECK(zet(2, false) == SLOT_U_OK && slot_drijf(0) == 0);
+    // Kamerpaneel (.6): slotknop van de kamer = deuren in de zones van deze computer (zone 1), niet zone 0/3
+    CHECK(slot_staat_zones(1ul << 1) == 1 && slot_staat_zones(SLOT_ZONES_ALLE) == slot_staat_alle());
+    { int o = 0;
+      CHECK(slot_zones_zet(1ul << 1, -1, "kamer", &o) == SLOT_U_OK && slot_drijf(0) == 1 && slot_is_dicht(2) && slot_staat_zones(1ul << 1) == 3);
+      CHECK(slot_zones_zet(1ul << 1, -1, "kamer", &o) == SLOT_U_OK && o == 0 && slot_drijf(0) == 0);
+      CHECK(slot_zones_zet(1ul << 3, 0, "kamer", &o) == SLOT_U_PIN && o == 1);   // zone 3 hoort niet bij deze kamer
+      CHECK(slot_staat_zones(1ul << 5) == 0 && slot_zones_zet(1ul << 5, 1, "kamer", &o) == SLOT_U_NIET); }
     // Code op het kleine scherm: gaat naar de master
     CHECK(zet(3, false, "583920") == SLOT_U_BEZIG && !strcmp((char*)&naar_master.back()[22], "583920"));
     CHECK(zet(3, false, "1234") == SLOT_U_OK && (naar_master.back()[4] & 2));   // pincode eigenaar, hier gecontroleerd

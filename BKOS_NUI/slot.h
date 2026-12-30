@@ -86,6 +86,12 @@ void slot_zet(int id, bool dicht, const char* bron);
 // overgeslagen (mag null): deuren die zonder code niet open mochten. Geeft SLOT_U_* terug.
 int  slot_scherm_zet(int id, bool dicht, const char* pin, const char* bron, int* overgeslagen, int* reden, uint32_t* wacht);
 int  slot_alle_wissel(const char* bron, int* overgeslagen);   // kort tikken op het hangslot
+int  slot_staat_zones(uint32_t zones);   // als slot_staat_alle, alleen deuren in deze zones (bit z = zone z)
+bool slot_waarschuwing_zones(uint32_t zones);
+int  slot_zones_zet(uint32_t zones, int dicht, const char* bron, int* overgeslagen);   // 1 dicht, 0 open, -1 wissel (slotknoppen)
+void slot_zones_zet_eigenaar(uint32_t zones, int dicht, const char* bron);   // idem, eigenaar (webapp): geen zone-/codecontrole
+#define SLOT_ZONES_ALLE 0xFFFFFFFFul   // alle zones = hele boot
+int  slot_eigen_comp();               // computernummer zoals het slot het gebruikt (ook als de koppeling even weg is)
 bool slot_scherm_mag_open(int id);   // mag deze computer deze deur nu zonder code openen?
 // Antwoord van de master op een vraag van dit (slave-)scherm. true = nieuw antwoord (eenmalig).
 bool slot_antwoord(int* uitkomst, int* reden, uint32_t* wacht, int* overgeslagen);

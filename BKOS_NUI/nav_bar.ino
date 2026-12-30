@@ -9,6 +9,8 @@
 #include "screen_main.h"        // teken_icoon (vaarmodus), I_*
 #include "io.h"                 // motor/walstroom/dagfase
 #include "slot.h"               // hangslot in de statusbalk
+#include "kamerpaneel.h"        // sloten van de eigen kamer in het uitklappaneel
+#include "screen_slot.h"        // slot_knop_actie()
 #include <math.h>
 
 // ─── Getinte achtergrond i.p.v. vlakke kleur op het HAVEN-dashboard ─────────
@@ -276,10 +278,11 @@ void slot_icoon(int x, int cy, bool dicht, uint16_t k, int s) {
     tft.fillRoundRect(x, by, bw, bh, 2 * s, k);
     tft.fillRect(x + bw / 2 - s, by + 3 * s, 2 * s, 4 * s, C_BLACK);         // sleutelgat
 }
-uint16_t slot_icoon_kleur() {
-    if (slot_ergens_waarschuwing()) return C_RED_BRIGHT;
-    return slot_staat_alle() == 3 ? C_GREEN : C_AMBER;
+uint16_t slot_staat_kleur(int staat, bool w) {
+    if (w) return C_SLOT_LETOP;
+    return staat == 3 ? C_SLOT_DICHT : (staat == 2 ? C_SLOT_DEELS : (staat == 1 ? C_SLOT_OPEN : C_TEXT_DIM));
 }
+uint16_t slot_icoon_kleur() { return slot_staat_kleur(slot_staat_alle(), slot_ergens_waarschuwing()); }
 bool sb_paneel_open   = false;
 
 // ─── Motor, walstroom, vaarmodus en dagfase (0.2.261129.19) ────────────────
@@ -436,12 +439,61 @@ void sb_app_teken(const char* app_naam) {
 // kunnen lopen (zie WiFi-terugknop-les eerder deze sessie).
 // Eerst alles van deze computer, daarna per andere computer (op nummer) zijn waarschuwing/post.
 // Rijtype >= 100: andere computer, (type-100)/2 = computernummer, oneven = post, even = waarschuwing.
-#define SB_PANEEL_MAX_RIJEN 14
+#define SB_PANEEL_MAX_RIJEN 16
+// Slotrij (6 = hele boot, 7 = deze kamer): rechts twee grote knoppen OPEN en DICHT (Brendan: makkelijk raak te tikken)
+#define SB_SL_KNOP_W  ((SB_PANEEL_W >= 360) ? 74 : 50)
+#define SB_SL_KNOP_H  34
+#define SB_SL_DICHT_X (SB_PANEEL_X + SB_PANEEL_W - 8 - SB_SL_KNOP_W)
+#define SB_SL_OPEN_X  (SB_SL_DICHT_X - 8 - SB_SL_KNOP_W)
+static bool _sb_kamer_anders(uint32_t kz) {   // kamer heeft niet precies dezelfde sloten als de hele boot
+    for (int i = 0; i < slot_aantal(); i++) {
+        int id = slot_id_op(i);
+        if (id && !((kz >> slot_zone(id)) & 1)) return true;
+    }
+    return false;
+}
+static void _sb_slot_rij_teken(int y, bool kamer) {
+    uint32_t z = kamer ? kamer_slot_zones(-1) : SLOT_ZONES_ALLE;
+    int st = slot_staat_zones(z);
+    bool w = slot_waarschuwing_zones(z);
+    uint16_t k = slot_staat_kleur(st, w);
+    int cy = y + SB_PANEEL_RIJ_H / 2;
+    slot_icoon(SB_PANEEL_X + 4, cy + 2, st == 3, k, 2);
+    int tot = 0, dicht = 0;
+    for (int i = 0; i < slot_aantal(); i++) {
+        int id = slot_id_op(i);
+        if (!id || !((z >> slot_zone(id)) & 1)) continue;
+        tot++; if (slot_is_dicht(id)) dicht++;
+    }
+    char sub[40];
+    if (w) snprintf(sub, sizeof(sub), "LET OP: voeler");
+    else if (st == 3) snprintf(sub, sizeof(sub), tot > 1 ? "alle %d dicht" : "dicht", tot);
+    else if (st == 1) snprintf(sub, sizeof(sub), tot > 1 ? "alle %d open" : "open", tot);
+    else snprintf(sub, sizeof(sub), "%d dicht, %d open", dicht, tot - dicht);
+    tft.setTextSize(1); tft.setTextColor(k);
+    tft.setCursor(SB_PANEEL_X + 54, y + 11); tft.print(kamer ? "SLOTEN KAMER" : "SLOTEN");
+    tft.setTextColor(C_TEXT_DIM);
+    tft.setCursor(SB_PANEEL_X + 54, y + 27); tft.print(sub);
+    int ky = y + (SB_PANEEL_RIJ_H - SB_SL_KNOP_H) / 2;
+    ui_rrect_gevuld_rand(SB_SL_OPEN_X,  ky, SB_SL_KNOP_W, SB_SL_KNOP_H, st == 1 ? C_SLOT_OPEN : C_SURFACE2, C_SLOT_OPEN, 2);
+    ui_rrect_gevuld_rand(SB_SL_DICHT_X, ky, SB_SL_KNOP_W, SB_SL_KNOP_H, st == 3 ? C_SLOT_DICHT : C_SURFACE2, C_SLOT_DICHT, 2);
+    int ts = SB_SL_KNOP_W >= 70 ? 2 : 1;
+    tft.setTextSize(ts);
+    tft.setTextColor(st == 1 ? C_BLACK : C_TEXT);
+    tft.setCursor(SB_SL_OPEN_X + (SB_SL_KNOP_W - 4 * 6 * ts) / 2, ky + (SB_SL_KNOP_H - 8 * ts) / 2); tft.print("OPEN");
+    tft.setTextColor(st == 3 ? C_BLACK : C_TEXT);
+    tft.setCursor(SB_SL_DICHT_X + (SB_SL_KNOP_W - 5 * 6 * ts) / 2, ky + (SB_SL_KNOP_H - 8 * ts) / 2); tft.print("DICHT");
+}
 static int _sb_paneel_rijen(int* types) {
     int n = 0;
     types[n++] = 0;   // wifi
     types[n++] = 1;   // hotspot
     if (net_gezondheid(nullptr, 0) > 0) types[n++] = 5;   // netwerk aan boord
+    if (slot_staat_alle() > 0) {   // sloten: hele boot, en de eigen kamer als die andere sloten heeft (kamerpaneel.h)
+        types[n++] = 6;
+        uint32_t kz = kamer_slot_zones(-1);
+        if (kz && slot_staat_zones(kz) > 0 && _sb_kamer_anders(kz)) types[n++] = 7;
+    }
     if (post_ongelezen_aantal() > 0) types[n++] = 4;   // post (belletje)
     if (ota_nieuwer_beschikbaar) types[n++] = 2;   // update
     if (sb_waarschuwing_actief)  types[n++] = 3;   // alert
@@ -484,6 +536,7 @@ static void _sb_paneel_rij_teken(int y, int type) {
         tft.setCursor(SB_PANEEL_X + 54, y + 27); tft.print(tekst);
         return;
     }
+    if (type == 6 || type == 7) { _sb_slot_rij_teken(y, type == 7); return; }
     switch (type) {
         case 5: {
             char t[80]; int g = net_gezondheid(t, sizeof(t));
@@ -555,6 +608,16 @@ int sb_paneel_klik(int x, int y) {
         return -1;   // buiten het paneel -> alleen sluiten
     int rij = (y - SB_PANEEL_Y0 - SB_PANEEL_PAD) / SB_PANEEL_RIJ_H;
     if (rij < 0 || rij >= n) return -1;
+    if (types[rij] == 6 || types[rij] == 7) {
+        // Knoppen OPEN/DICHT; elders op de rij: overzicht per slot. Mag een slot niet zonder code open → overzicht
+        // (daar kan de code worden ingevuld).
+        if (x >= SB_SL_OPEN_X - 4) {
+            slot_knop_actie(types[rij] == 7 ? kamer_slot_zones(-1) : SLOT_ZONES_ALLE, x >= SB_SL_DICHT_X - 4 ? 1 : 0);
+            return -1;
+        }
+        screen_slot_open(false);   // overzicht per slot
+        return -1;
+    }
     switch (types[rij]) {
         case 0: return SCREEN_WIFI;
         case 1: return SCREEN_BESTANDEN;

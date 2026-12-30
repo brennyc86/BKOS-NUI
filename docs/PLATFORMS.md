@@ -26,6 +26,9 @@ Je kunt dus overal de grote hangen, of op een plek waar weinig ruimte is een kle
 | Updaten via OTA | ja | ja | nee (USB/installer) |
 | Netwerk met meer boordcomputers (ESP-NOW) | ja | ja | nee |
 
+| Sloten: uitklappaneel OPEN/DICHT, slottegel, kleuren | ja | ja (CYD40H/S3 met hangslot in de statusbalk; staande kleine schermen via de slottegel en het overzicht) | ja (zonder netwerk) |
+| Kamerpaneel (KAMER \| HUIS) | ja | ja | ja (zonder rondsturen) |
+
 Technisch: de vlaggen staan in `BKOS_NUI/platform.h` (`BKOS_LOGBOEK`, `BKOS_VICTRON`, `BKOS_STROMING`),
 `slot.h` (`SLOT_ZONES` = alle ESP32, `SLOT_CODES` = alleen de S3) en `lettertype.h` (`BKOS_LETTERTYPEN`).
 Moet er later nog iets van de kleine borden af, dan eerst de rest van meteo (WEER/GETIJ) of andere minder

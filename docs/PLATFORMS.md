@@ -34,17 +34,18 @@ Technisch: de vlaggen staan in `BKOS_NUI/platform.h` (`BKOS_LOGBOEK`, `BKOS_VICT
 Moet er later nog iets van de kleine borden af, dan eerst de rest van meteo (WEER/GETIJ) of andere minder
 belangrijke delen, nooit het slot.
 
-## Flash per bord (CI-run #627, 0.2.261230.6)
-| Bord | Firmware | Maximum | Vrij | Was (0.2.261230.4) |
+## Flash per bord (0.2.261230.9)
+| Bord | Firmware | Maximum | Vrij | Was (0.2.261230.6) |
 |---|---|---|---|---|
-| 7-inch S3 | 3.241.729 | 3.342.336 (96%) | 100.607 | 3.228.821 |
-| WROOM | 1.894.245 | 1.966.080 (96%) | 71.835 | 1.881.421 |
-| CYD 2,8" | 1.910.833 | 1.966.080 (97%) | 55.247 | 1.898.173 |
-| CYD 4" liggend (40H) | 1.943.433 | 1.966.080 (98%) | 22.647 | 1.930.601 (35.479 vrij) |
-| CYD 4" staand (40V) | 1.911.609 | 1.966.080 (97%) | 54.471 | 1.898.929 |
-| Pico | 1.131.724 | 2.027.520 (55%) | 895.796 | 1.124.364 |
+| 7-inch S3 | 3.254.977 | 3.342.336 (97%) | 87.359 | 3.241.729 |
+| WROOM | 1.901.997 | 1.966.080 (96%) | 64.083 | 1.894.245 |
+| CYD 2,8" | 1.923.933 | 1.966.080 (97%) | 42.147 | 1.910.833 |
+| CYD 4" liggend (40H) | 1.956.761 | 1.966.080 (99%) | 9.319 | 1.943.433 (22.647 vrij) |
+| CYD 4" staand (40V) | 1.924.829 | 1.966.080 (97%) | 41.251 | 1.911.609 |
+| Pico | 1.134.660 | 2.027.520 (55%) | 892.860 | 1.131.724 |
 
-Slot in het uitklappaneel, slottegel en kamerpaneel kostten ±13 KB per bord (vooral de webapp-pagina, die op
-alle ESP32-borden meegaat). CYD40H heeft nog ±22 KB: bij de volgende grote toevoeging eerst daar meten.
+Herstart zonder schakelen (.7/.8) en het nieuwe slotvak + pincodescherm + overzicht (.9) kostten samen ±13 KB op
+de CYD40H. **CYD40H heeft nog maar ±9 KB**: vóór de volgende toevoeging eerst ruimte maken (kandidaten: webapp-pagina
+kleiner, of een S3-only onderdeel achter een vlag zoals `BKOS_LOGBOEK`/`BKOS_VICTRON`). Sloten gaan voor.
 
 De zones op de kleine borden kostten ±4 KB; het VICTRON-scherm eraf gaf ±8 KB terug, de STROMING-tab ±30 KB.

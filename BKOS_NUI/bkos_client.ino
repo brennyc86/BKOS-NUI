@@ -371,6 +371,7 @@ static void _slot_cmd(uint8_t num, const String& t) {
         char bron[40]; snprintf(bron, sizeof(bron), "eigenaar (%s)", via);
         if (t.indexOf(F("\"t\":\"slot_naam\"")) >= 0) {
             slot_deur_naam_zet((int)_getal_uit(t, "nr"), _veld_uit(t, "naam").c_str());
+#if SLOT_CODES
         } else if (t.indexOf(F("\"t\":\"slot_zone_naam\"")) >= 0) {
             slot_zone_naam_zet((int)_getal_uit(t, "z"), _veld_uit(t, "naam").c_str());
         } else if (t.indexOf(F("\"t\":\"slot_comp\"")) >= 0) {
@@ -399,6 +400,7 @@ static void _slot_cmd(uint8_t num, const String& t) {
             _tx(num, a);
         } else if (t.indexOf(F("\"t\":\"slot_toegang_wis\"")) >= 0) {
             slot_toegang_wis((int)_getal_uit(t, "i"));
+#endif
         }
         String r; slot_toegang_json(r); _tx(num, r);
         return;

@@ -198,10 +198,12 @@ int smarthome_opdracht(const char* c, const char* bron, char* uit, size_t n) {
                 char lbl[SLOT_NAAM_LEN + 8]; slot_label(k, lbl, sizeof(lbl));
                 if (shz_naam_gelijk(z.rest, lbl)) nr = k;
             }
+#if SLOT_CODES
             for (int zz = 0; zz <= SLOT_ZONE_MAX && !nr && zone < 0; zz++) {
                 char zl[SLOT_NAAM_LEN]; slot_zone_label(zz, zl, sizeof(zl));
                 if (((slot_zones_in_gebruik() >> zz) & 1) && shz_naam_gelijk(z.rest, zl)) zone = zz;
             }
+#endif
             if (!nr && zone < 0) { snprintf(uit, n, "Ik ken geen slot dat %s heet.", z.rest); return 404; }
             if (zone >= 0) {
                 char bron2[32]; snprintf(bron2, sizeof(bron2), "spraak (%s)", bron ? bron : "?");

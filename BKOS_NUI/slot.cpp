@@ -919,13 +919,16 @@ void slot_json(String& s, int idx) {
         char oms[80]; slot_toegang_omschrijving(idx, oms, sizeof(oms));
         s += F(",\"wie\":"); _js_tekst(s, t->naam);
         s += F(",\"oms\":"); _js_tekst(s, oms);
-    } else {
+    }
+#if SLOT_CODES
+    else {
         s += F(",\"modus\":"); s += slot_modus;
         char pn[SLOT_PERSOON_LEN + 4]; slot_profiel_naam(pn, sizeof(pn));
         s += F(",\"prof\":"); s += slot_profiel;
         s += F(",\"profn\":"); _js_tekst(s, pn);
-        s += F(",\"zones\":"); s += SLOT_CODES ? 1 : 0;
+        s += F(",\"zones\":1");
     }
+#endif
     s += '}';
 }
 

@@ -38,14 +38,12 @@ def vervang(oud, nieuw, tel=1):
     html = html.replace(oud, nieuw)
 sdata = (root / "BKOS_NUI" / "webapp_scherm_data.js").read_text(encoding="utf-8")
 sjs   = (root / "BKOS_NUI" / "webapp_scherm.js").read_text(encoding="utf-8")
-oudf = "if (S.ui && S.ui.hf) laadFoto(S.ui.hf, function () {"
-if sjs.count(oudf) != 1: sys.exit("webapp_scherm.js: laadFoto-aanroep niet gevonden")
-sjs = sjs.replace(oudf, "var _hf = window.BKOS_FOTO ? window.BKOS_FOTO() : (S.ui && S.ui.hf); if (_hf) laadFoto(_hf, function () {")
+oudf = "var url = (STAAND ? S.fotoStaand : S.fotoLiggend) || (S.ui && S.ui.hf);"
+if sjs.count(oudf) != 1: sys.exit("webapp_scherm.js: keuze van de huispaneelfoto niet gevonden")
+sjs = sjs.replace(oudf, "var url = window.BKOS_FOTO ? window.BKOS_FOTO() : ((STAAND ? S.fotoStaand : S.fotoLiggend) || (S.ui && S.ui.hf));")
 vervang('<script src="/bkos_scherm.js"></script>', "<script>\n" + sdata + "\n" + sjs + "\n</script>")
 vervang("fetch('/bkos_font.bin?f=' + nr + '&t=' + Date.now(), {cache: 'no-store'})", "fetch('fonts/' + nr + '.bin')")
-n = html.count("_bkLs('bkos_weergave','klassiek')")
-if n < 1: sys.exit("bkos_weergave-standaard niet gevonden")
-html = html.replace("_bkLs('bkos_weergave','klassiek')", "_bkLs('bkos_weergave','bkos')")
+# (sinds 0.2.261231.2 kent de pagina geen klassieke weergave meer; niets om om te zetten)
 
 # Iconen (tools/maak_app_iconen.py): Brendans BK-logo, donkergroene ovaal met beige letters
 ICONEN = ["favicon.svg", "favicon-16.png", "favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png",
@@ -463,10 +461,13 @@ js = r"""
       var f=inp.files&&inp.files[0]; if(!f) return;
       var img=new Image(), url=URL.createObjectURL(f);
       img.onload=function(){
-        var c=document.createElement('canvas'); c.width=800; c.height=480; var x=c.getContext('2d');
-        var sc=Math.max(800/img.width,480/img.height), w=img.width*sc, h=img.height*sc;
-        x.drawImage(img,(800-w)/2,(480-h)/2,w,h); URL.revokeObjectURL(url);
-        try{ localStorage.setItem(FOTO_LS,c.toDataURL('image/jpeg',0.82)); }catch(e){ alert('Foto te groot om te bewaren.'); return; }
+        // Hele foto bewaren (langste zijde max 1600 px, niet bijgesneden): de canvas snijdt zelf bij per richting
+        // (liggend 5:3, staand smal) — zo blijft hij op een telefoon scherp, ook rechtop.
+        var sc=Math.min(1,1600/Math.max(img.width,img.height)), w=Math.round(img.width*sc), h=Math.round(img.height*sc);
+        var c=document.createElement('canvas'); c.width=w; c.height=h; var x=c.getContext('2d');
+        x.drawImage(img,0,0,w,h); URL.revokeObjectURL(url);
+        var ok=false; [0.85,0.75,0.6].some(function(q){ try{ localStorage.setItem(FOTO_LS,c.toDataURL('image/jpeg',q)); ok=true; }catch(e){} return ok; });
+        if(!ok){ alert('Foto te groot om te bewaren.'); return; }
         if(window.bkosTeken) try{ bkosTeken(); }catch(e){}
       };
       img.src=url;

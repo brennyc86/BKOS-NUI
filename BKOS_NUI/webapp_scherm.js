@@ -13,7 +13,9 @@ var BKS = (function () {
   var KNOP_R = 8;
   // Staand (0.2.261201.3): 320x480 zoals BKOS op een staand scherm (CYD40V, SCREEN_SMALL). wensStaand = venster is hoger
   // dan breed; STAAND = de canvas staat nu staand (alleen voor schermen die een staande versie hebben).
-  var STAAND = false, wensStaand = false;
+  // 0.2.261231.2: staand is 320 breed en zo hoog als het venster toelaat (480..720), zodat een telefoon
+  // rechtop geen zwarte banden boven en onder het scherm houdt; alle staande schermen rekenen met H/NAV_Y.
+  var STAAND = false, wensStaand = false, wensH = 480;
 
   // ── Schermnummers (app_state.h) ────────────────────────────────────────────
   var SC = { MAIN: 0, IO: 1, METEO: 2, CONFIG: 3, WIFI: 4, INFO: 5, APPS: 8, LUA: 9, VICTRON: 11, NETWERK: 12, BRUG: 13,
@@ -47,7 +49,11 @@ var BKS = (function () {
 
   // ── Software-framebuffer + Arduino_GFX-primitieven ─────────────────────────
   var fb = new Uint32Array(W * H);
-  function px(x, y, c) { if (x >= 0 && y >= 0 && x < W && y < H) fb[y * W + x] = LUT[c & 0xFFFF]; }
+  // c > 0xFFFF: "tint over de foto" (fotolaag, zie meng()): kleur c & 0xFFFF met dekking (c >>> 16) - 1 (0..255).
+  // De foto zelf ligt dan als losse laag in volle resolutie onder de canvas (presenteer()).
+  function px(x, y, c) {
+    if (x >= 0 && y >= 0 && x < W && y < H) fb[y * W + x] = c > 0xFFFF ? ((LUT[c & 0xFFFF] & 0xFFFFFF) | (((c >>> 16) - 1) << 24)) >>> 0 : LUT[c & 0xFFFF];
+  }
   function hl(x, y, w, c) {
     if (w < 0) { x += w + 1; w = -w; }
     if (y < 0 || y >= H || w <= 0) return;
@@ -959,13 +965,19 @@ var BKS = (function () {
   // ── HAVEN-dashboard (screen_haven.ino + haven_achtergrond.ino) ─────────────
   // De achtergrondfoto staat op het apparaat als RGB565-framebuffer; hier is dat een offscreen
   // canvas van 800x480 dat naar RGB565 wordt teruggebracht (zelfde afronding als de JPEG-decoder).
-  var foto565 = null;
-  function fotoPx(x, y) {
-    if (!foto565) return C_BG;
+  // foto565 = de foto als RGB565 op precies het formaat van de canvas (W x H): liggend 800x480, staand 320x480
+  // (zonder eigen staande foto het middelste stuk, zoals de letterbox op het toestel). Die kopie is alleen nog
+  // nodig voor busyheid() en voor de test zonder browser; in de browser ligt de foto zelf in volle resolutie
+  // onder de canvas (fotoLaag) en geven de balken/tegels alleen hun tint met dekking door.
+  var foto565 = null, fotoLaag = false, FOTO_DOOR = 0x10000;
+  function fotoEcht(x, y) {
+    if (!foto565 || foto565.length !== W * H) return C_BG;
     if (x < 0) x = 0; else if (x >= W) x = W - 1; if (y < 0) y = 0; else if (y >= H) y = H - 1;
-    return foto565[y * 800 + x + (STAAND ? 240 : 0)];   // foto is 800x480; staand: het middelste stuk (zoals de letterbox op het toestel)
+    return foto565[y * W + x];
   }
+  function fotoPx(x, y) { return fotoLaag ? FOTO_DOOR : fotoEcht(x, y); }
   function meng(foto, r5d, g6d, b5d, sterkte) {
+    if (fotoLaag) return (sterkte + 1) * 0x10000 + ((r5d << 11) | (g6d << 5) | b5d);   // tint met dekking (zie px)
     var fr = (foto >> 11) & 31, fg = (foto >> 5) & 63, fb_ = foto & 31;
     var r = fr + Math.trunc((r5d - fr) * sterkte / 255), g = fg + Math.trunc((g6d - fg) * sterkte / 255), b = fb_ + Math.trunc((b5d - fb_) * sterkte / 255);
     return ((r << 11) | (g << 5) | b) & 0xFFFF;
@@ -985,7 +997,7 @@ var BKS = (function () {
     for (var gy = 0; gy < 4; gy++) {
       var sy = y + Math.trunc(gy * h / 4) + Math.trunc(h / 8);
       for (var gx = 0; gx < 6; gx++) {
-        var sx = x + Math.trunc(gx * w / 6) + Math.trunc(w / 12), p = fotoPx(sx, sy);
+        var sx = x + Math.trunc(gx * w / 6) + Math.trunc(w / 12), p = fotoEcht(sx, sy);
         var r5 = (p >> 11) & 31, g6 = (p >> 5) & 63, b5 = p & 31, hd = Math.trunc((r5 * 8 + g6 * 4 + b5 * 8) / 3);
         if (vorige >= 0) { som += Math.abs(hd - vorige); n++; }
         vorige = hd;
@@ -1256,14 +1268,19 @@ var BKS = (function () {
       fillRoundRect(x + 5, ty, UI_SB_W - 10, th, 4, C_CYAN);
     }
   }
+  // Welke foto: de eigen webapp-foto voor deze richting (S.fotoStaand / S.fotoLiggend, gezet door de pagina) of
+  // anders de HAVEN-foto van de boordcomputer. fotoLaag = de foto in volle resolutie onder de canvas.
   function havenFotoLaden() {
-      if (S.ui && S.ui.hf) laadFoto(S.ui.hf, function () { if (opties.opnieuw) opties.opnieuw(); });
+      var url = (STAAND ? S.fotoStaand : S.fotoLiggend) || (S.ui && S.ui.hf);
+      if (url) laadFoto(url, function () { if (opties.opnieuw) opties.opnieuw(); });
+      foto565Klaar();
+      fotoLaag = !!(hoogRes && fotoNu && fotoNu.img);
   }
   function schermHaven() {
     havenFotoLaden();
     fillRect(0, 0, W, H, C_BG);
     // achtergrondfoto over het hele scherm (de balken tinten er straks overheen)
-    for (var i = 0; i < W * H; i++) fb[i] = LUT[foto565 ? foto565[i] : C_BG];
+    for (var i = 0; i < W * H; i++) fb[i] = fotoLaag ? 0 : LUT[fotoEcht(i % W, (i / W) | 0)];
     tintFn = tintHaven;
     var ui = S.ui || {}, km = null;
     if (ui.km && S.kamers && S.kamers.k) S.kamers.k.forEach(function (k) { if (k.c === S.kamers.eigen) km = k; });
@@ -1483,7 +1500,7 @@ var BKS = (function () {
   // ── Huispaneel staand (screen_haven.ino, SCREEN_SMALL): één kolom die scrolt ──
   function schermHavenStaand() {
     havenFotoLaden();
-    for (var yy = 0; yy < H; yy++) for (var xx = 0; xx < W; xx++) fb[yy * W + xx] = LUT[fotoPx(xx, yy)];
+    for (var yy = 0; yy < H; yy++) for (var xx = 0; xx < W; xx++) fb[yy * W + xx] = fotoLaag ? 0 : LUT[fotoEcht(xx, yy)];
     tintFn = tintHaven;
     var X0 = 6, CW = W - UI_SB_W - 12, TH = SCY(44), BOT = NAV_Y - 8, y0 = CONTENT_Y - hvScroll;
     function zoneIn(x, y, w, h, fn, lang) {   // alleen het zichtbare deel is aanraakbaar (niet onder de balken)
@@ -1549,15 +1566,18 @@ var BKS = (function () {
     navStaand(SC.HAVEN);
     tintFn = null;
   }
-  // Schermen met een eigen staande versie; andere canvas-schermen blijven liggend (passend in de breedte)
-  function staandVersie(s) { return s === SC.MAIN || s === SC.HAVEN || s === SC.CONFIG || !volledig(s); }
-  function zetFormaat(st) {
-    if (st === STAAND) return false;
+  // Elk scherm heeft een staande versie (0.2.261231.2: ook IO, METEO, VICTRON, INFO en BERICHT)
+  function staandVersie(s) { return true; }
+  function zetFormaat(st, h) {
+    if (st === STAAND && h === H) return false;
     STAAND = st;
-    W = st ? 320 : 800; H = 480; SB_H = st ? 24 : 42; NAV_H = st ? 36 : 42; NAV_Y = H - NAV_H; CONTENT_Y = SB_H; CONTENT_H = H - SB_H - NAV_H;
+    W = st ? 320 : 800; H = h; SB_H = st ? 24 : 42; NAV_H = st ? 36 : 42; NAV_Y = H - NAV_H; CONTENT_Y = SB_H; CONTENT_H = H - SB_H - NAV_H;
     fb = new Uint32Array(W * H);
-    if (cv) { cv.width = W; cv.height = H; imgData = ctx.createImageData(W, H); u32 = new Uint32Array(imgData.data.buffer); }
+    if (cv) bufferMaken();
     hvScroll = 0; navScroll = 0; sbPaneelOpen = false;
+    // maten die van de breedte afhangen (METEO-tabbladen, STROOM-rasters)
+    M_TAB_H = st ? 28 : 38; M_TAB_W = W / 4; M_PANEL_Y = CONTENT_Y + M_TAB_H + 2; M_PANEL_H = H - NAV_H - M_PANEL_Y;
+    STR_TBL_W = W - 8 - UI_SB_W; HG_COLS = st ? 2 : 4; UUR_COLS = st ? 2 : 4;
     return true;
   }
 
@@ -1594,13 +1614,6 @@ var BKS = (function () {
   function schermInfo() {
     fillRect(0, 0, W, H, C_BG);
     sbSchermTeken('BOOT & EIGENAAR', C_CYAN);
-    // Op de plek van de BEWERK-knop: BKOS-weergave uitzetten (terug naar de klassieke webapp)
-    var kx = WEB_ZWART_X - 120, ky = (SB_H - 26) >> 1;
-    // Schuifknop "BKOS" (aan, groen) — tikken = terug naar de klassieke webapp; zelfde knop als in de klassieke kop
-    tekst('BKOS', kx + 6, ky + 5, 2, C_GREEN);
-    fillRoundRect(kx + 60, ky + 1, 46, 24, 12, C_GREEN);
-    fillCircle(kx + 60 + 46 - 12, ky + 13, 9, C_WHITE);
-    zone(kx, 0, 112 + 8, SB_H, function () { return { weergave: true }; });
     var labels = ['BOOT', 'EIGENAAR', 'SYSTEEM'];
     for (var i = 0; i < 3; i++) {
       var act = infoTab === i, x = i * INFO_TAB_W;
@@ -1907,9 +1920,9 @@ var BKS = (function () {
       return;
     }
     if (st.f === 1) {
-      sTop('NAAR...', true);
+      sTop(STAAND ? 'NAAR' : 'NAAR...', true);
       var sy = PY + STR_TOP_H;
-      sSub(sy, 'Vanaf ' + st.van + '  -  bij ' + st.stw + ' kn (dichtstbij eerst)');
+      sSub(sy, ('Vanaf ' + st.van + '  -  bij ' + st.stw + ' kn (dichtstbij eerst)').substr(0, Math.trunc((W - 12) / 6)));
       var gy = sy + STR_SUB_H;
       if (!st.hw) { sOphalen(gy, 'Getijdata nodig voor ijkstation'); return; }
       sGrid(gy, h.length, STR_CELL1_H, HG_COLS, function (k, x, y, w, ch) { var e = h[k]; sCel(x, y, w, ch, e[1], e[2], '', e[3], e[4], 1, st.vl !== 0 || e[2] !== 0); },
@@ -1918,13 +1931,13 @@ var BKS = (function () {
     }
     if (st.f === 2) {
       sTop('ROUTE', true);
-      var sy2 = PY + STR_TOP_H; sSub(sy2, st.van + ' > ' + st.naar + '  -  kies route');
+      var sy2 = PY + STR_TOP_H; sSub(sy2, (st.van + ' > ' + st.naar + '  -  kies route').substr(0, Math.trunc((W - 12) / 6)));
       var gy2 = sy2 + STR_SUB_H + 2, rh = 46, rr = st.r || [];
       for (var k = 0; k < rr.length; k++) {
         var y = gy2 + k * (rh + 4), r = rr[k], sel = k === st.sel;
         fillRoundRect(4, y, W - 8, rh, 6, sel ? C_SURFACE3 : C_SURFACE2);
         if (sel) drawRoundRect(4, y, W - 8, rh, 6, C_CYAN);
-        tekst(r[0], 12, y + 6, 1, sel ? C_CYAN : C_TEXT);
+        tekstPas(r[0], 12, y + 10, W - 28, 1, sel ? C_CYAN : C_TEXT);
         tekst(r[1] + ' NM   ' + sHm(r[2]) + '-' + sHm(r[3]) + (r[4] ? '   +sluis' : '') + (r[5] ? '   indicatief' : ''), 12, y + rh - 12, 1, r[5] ? C_AMBER : C_TEXT_DIM);
         zone(4, y, W - 8, rh, sAct('r', k));
       }
@@ -1934,17 +1947,17 @@ var BKS = (function () {
     var topy = PY + 2, toph = STR_TOP_H - 4, tx3 = sTop('', true);
     var intl = st.vl !== 0 || st.nl !== 0;
     if (intl) { sVlag(tx3, topy + 2, st.vl); tx3 += 21; }
-    tekst(st.van + ' > ' + st.naar, tx3, topy + ((toph - 16) >> 1), 2, C_TEXT);
+    tekstPas(st.van + ' > ' + st.naar, tx3, topy + (toph >> 1), W - 4 - 30 - 56 - 30 - 4 - tx3, 2, C_TEXT);
     var sy3 = PY + STR_TOP_H;
     fillRect(0, sy3, W, STR_SUB_H, STR_SUBBG);
     knopKlein(4, sy3 + 1, 80, STR_SUB_H - 2, 'OMKEER', C_SURFACE2, C_TEXT); zone(4, sy3 + 1, 80, STR_SUB_H - 2, sAct('o'));
-    tekst(st.nm != null ? st.nm + ' NM  ' + st.via + (st.ind ? '  indic.' : '') : '-', 92, sy3 + ((STR_SUB_H - 8) >> 1), 1, st.ind ? C_AMBER : C_TEXT_DIM);
+    tekstPas(st.nm != null ? st.nm + ' NM  ' + st.via + (st.ind ? '  indic.' : '') : '-', 92, sy3 + (STR_SUB_H >> 1), W - 96, 1, st.ind ? C_AMBER : C_TEXT_DIM);
     var dy = sy3 + STR_SUB_H;
     fillRect(0, dy, W, STR_SUB_H, C_BG);
     knopKlein(4, dy + 1, 34, STR_SUB_H - 2, '<', C_SURFACE2, C_CYAN); zone(4, dy + 1, 34, STR_SUB_H - 2, sAct('d', -1));
     tekstMidden(38, dy, 150, st.dag, C_TEXT, 2);
     knopKlein(188, dy + 1, 34, STR_SUB_H - 2, '>', C_SURFACE2, C_CYAN); zone(188, dy + 1, 34, STR_SUB_H - 2, sAct('d', 1));
-    if (st.ud < 0) tekst('tik uur voor detail', 230, dy + ((STR_SUB_H - 8) >> 1), 1, C_TEXT_DIM);
+    if (st.ud < 0 && W - 230 >= 114) tekst('tik uur voor detail', 230, dy + ((STR_SUB_H - 8) >> 1), 1, C_TEXT_DIM);
     var cy = dy + STR_SUB_H;
     if (!st.hw) { sOphalen(cy, 'Getijdata nodig'); return; }
     if (st.ud < 0) {
@@ -1964,10 +1977,11 @@ var BKS = (function () {
     fillRect(0, cy, W, nbh, C_SURFACE);
     knopKlein(4, cy + 1, 70, nbh - 2, '< uur', C_SURFACE2, C_CYAN); zone(4, cy + 1, 70, nbh - 2, sAct('h', -1));
     knopKlein(W - 74, cy + 1, 70, nbh - 2, 'uur >', C_SURFACE2, C_CYAN); zone(W - 74, cy + 1, 70, nbh - 2, sAct('h', 1));
-    tekstMidden(76, cy + ((nbh - 16) >> 1), W - 150, ('0' + H).slice(-2) + ':00 - ' + ('0' + (H + 1)).slice(-2) + ':00', C_TEXT, 2);
+    tekstMidden(76, cy + ((nbh - 16) >> 1), W - 150, ('0' + H).slice(-2) + ':00' + (STAAND ? '-' : ' - ') + ('0' + (H + 1)).slice(-2) + ':00', C_TEXT, 2);
     var chy = cy + nbh;
     fillRect(0, chy, W, STR_HDR_H, C_SURFACE2);
-    tekst('Vertrek', 8, chy + 4, 1, C_TEXT_DIM); tekst('Vaartijd', Math.trunc(STR_TBL_W * 45 / 100), chy + 4, 1, C_TEXT_DIM); tekst('Aankomst', Math.trunc(STR_TBL_W * 75 / 100), chy + 4, 1, C_TEXT_DIM);
+    var KV = Math.trunc(STR_TBL_W * (STAAND ? 34 : 45) / 100), KA = Math.trunc(STR_TBL_W * (STAAND ? 58 : 75) / 100), TS = STAAND ? 1 : 2;
+    tekst('Vertrek', 8, chy + 4, 1, C_TEXT_DIM); tekst('Vaartijd', KV, chy + 4, 1, C_TEXT_DIM); tekst('Aankomst', KA, chy + 4, 1, C_TEXT_DIM);
     var ry = chy + STR_HDR_H, d = st.d || [], best = 1e9, bestM = -1;
     for (var j = 0; j < d.length; j++) if (!d[j][3] && d[j][1] >= 0 && d[j][1] < best) { best = d[j][1]; bestM = d[j][0]; }
     for (var q = 0; q < d.length; q++) {
@@ -1975,11 +1989,11 @@ var BKS = (function () {
       var ideaal = e2[0] === bestM, bg2 = ideaal ? RGB(0, 60, 40) : (q % 2 ? C_SURFACE : C_SURFACE2), verl = !!e2[3];
       fillRect(2, ey, STR_TBL_W - 2, STR_ROW_H - 1, bg2);
       if (ideaal) drawRect(2, ey, STR_TBL_W - 2, STR_ROW_H - 1, C_GREEN);
-      var fg = verl ? C_TEXT_DIM : (ideaal ? C_GREEN : C_TEXT), ty = ey + ((STR_ROW_H - 16) >> 1);
-      tekst(('0' + H).slice(-2) + ':' + ('0' + e2[0]).slice(-2), 8, ty, 2, fg);
+      var fg = verl ? C_TEXT_DIM : (ideaal ? C_GREEN : C_TEXT), ty = ey + ((STR_ROW_H - 8 * TS) >> 1);
+      tekst(('0' + H).slice(-2) + ':' + ('0' + e2[0]).slice(-2), 8, ty, TS, fg);
       if (e2[1] < 0) continue;
-      tekst(sHm(e2[1]), Math.trunc(STR_TBL_W * 45 / 100), ty, 2, fg);
-      tekst(('0' + Math.floor(e2[2] / 60)).slice(-2) + ':' + ('0' + (e2[2] % 60)).slice(-2), Math.trunc(STR_TBL_W * 75 / 100), ty, 2, verl ? C_TEXT_DIM : (ideaal ? C_GREEN : C_TEXT_DIM));
+      tekst(sHm(e2[1]), KV, ty, TS, fg);
+      tekst(('0' + Math.floor(e2[2] / 60)).slice(-2) + ':' + ('0' + (e2[2] % 60)).slice(-2), KA, ty, TS, verl ? C_TEXT_DIM : (ideaal ? C_GREEN : C_TEXT_DIM));
       sCluster(STR_TBL_W - 2, ey + (STR_ROW_H >> 1), e2[4], e2[5], e2[6], bg2);
     }
   }
@@ -2106,12 +2120,13 @@ var BKS = (function () {
   function getijKiesTeken() {
     var PY = M_PANEL_Y;
     fillRect(0, PY, W, NAV_Y - PY, C_BG);
-    tekst('KIES GETIJSTATION', 12, PY + 10, 2, C_CYAN);
-    knopKlein(W - 130, PY + 4, 118, 30, 'SLUITEN', C_SURFACE2, C_TEXT);
-    zone(W - 130, PY, 118, 38, function () { return { getijKies: false }; });
+    var KB = STAAND ? 96 : 118;
+    tekstPas(STAAND ? 'KIES STATION' : 'KIES GETIJSTATION', 12, PY + 19, W - KB - 30, 2, C_CYAN);
+    knopKlein(W - KB - 12, PY + 4, KB, 30, 'SLUITEN', C_SURFACE2, C_TEXT);
+    zone(W - KB - 12, PY, KB, 38, function () { return { getijKies: false }; });
     var st = S.getijSt;
     if (!st || !st.l) { tekstMidden(0, PY + 120, W, 'Stations laden...', C_TEXT_DIM, 2); return; }
-    var cols = 4, gw = (W - 24 - (cols - 1) * 6) / cols, gh = 46, y0 = PY + 46;
+    var cols = STAAND ? 2 : 4, gw = Math.trunc((W - 24 - (cols - 1) * 6) / cols), gh = STAAND ? 40 : 46, y0 = PY + 46;
     for (var k = 0; k < st.l.length; k++) {
       var e = st.l[k], c = k % cols, rr = Math.floor(k / cols);
       var bx = 12 + c * (gw + 6), by = y0 + rr * (gh + 6);
@@ -2119,13 +2134,14 @@ var BKS = (function () {
       var sel = e.i === st.sel;
       fillRoundRect(bx, by, gw, gh, 6, sel ? C_SURFACE3 : C_SURFACE);
       if (sel) drawRoundRect(bx, by, gw, gh, 6, C_CYAN);
-      tekst(e.n, bx + 8, by + 8, 1, sel ? C_CYAN : C_TEXT);
-      tekst(e.km + ' km', bx + 8, by + 26, 1, C_TEXT_DIM);
+      tekstPas(e.n, bx + 8, by + 12, gw - 12, 1, sel ? C_CYAN : C_TEXT);
+      tekst(e.km + ' km', bx + 8, by + gh - 16, 1, C_TEXT_DIM);
       (function (idx) { zone(bx, by, gw, gh, function () { return { getijZet: idx }; }); })(e.i);
     }
   }
   function getijTeken() {
     if (getijKies) { getijKiesTeken(); return; }
+    if (STAAND) { getijStaand(); return; }
     var PY = M_PANEL_Y, PH = M_PANEL_H, g = S.getij;
     fillRect(0, PY, W, PH, C_BG);
     var tabelY = PY + GTJ_HDR_H + GTJ_NOW_H + 4, colW = Math.trunc((W - 20) / GTJ_COLS), rowsN = Math.trunc((PH - GTJ_HDR_H - GTJ_NOW_H - 4) / GTJ_ROW_H);
@@ -2300,26 +2316,478 @@ var BKS = (function () {
     navBar(SC.BERICHT);
   }
 
-  // Foto laden uit een URL en terugbrengen naar RGB565 (r>>3, g>>2, b>>3 zoals de JPEG-decoder in de firmware)
-  var fotoUrl = null;
+  // ── STAAND: IO, METEO, VICTRON, INFO, BERICHT (0.2.261231.2) ───────────────
+  // Zoals BKOS op een staand scherm (CYD40V 320x480, SCREEN_SMALL: screen_info.ino pico_info_*,
+  // screen_io.ino pico_io_*, screen_meteo.ino GTJ_COLS_VIS 1): één kolom, statusbalk 24 + navigatie 36.
+  // Tekst in de maat die past; anders een maat kleiner of afgekapt — nooit buiten het scherm.
+  function tekstPas(t, x, ym, maxw, size, kleur) {
+    t = String(t == null ? '' : t);
+    while (size > 1 && t.length * 6 * size > maxw) size--;
+    if (t.length * 6 * size > maxw) { var n = Math.max(1, Math.trunc(maxw / (6 * size))); if (n < t.length) t = t.substr(0, Math.max(1, n - 1)) + '.'; }
+    tekst(t, x, ym - 4 * size, size, kleur);
+    return size;
+  }
+  function tekstMiddenPas(x, ym, w, t, size, kleur) {
+    t = String(t == null ? '' : t);
+    while (size > 1 && t.length * 6 * size > w - 8) size--;
+    if (t.length * 6 * size > w - 4) t = t.substr(0, Math.max(1, Math.trunc((w - 4) / (6 * size)) - 1)) + '.';
+    tekst(t, x + ((w - t.length * 6 * size) >> 1), ym - 4 * size, size, kleur);
+  }
+  function regelsKnip(t, max) {   // tekst in regels van max tekens, op spaties
+    var w = String(t || '').split(' '), uit = [], r = '';
+    w.forEach(function (x) { if (r && (r + ' ' + x).length > max) { uit.push(r); r = x; } else r = r ? r + ' ' + x : x; });
+    if (r) uit.push(r);
+    return uit;
+  }
+  function tabsStaand(y, h, labels, act, actie) {
+    var n = labels.length, tw = Math.trunc(W / n);
+    for (var i = 0; i < n; i++) {
+      var x = i * tw, w = i === n - 1 ? W - x : tw, a = i === act;
+      fillRect(x, y, w, h, a ? C_SURFACE2 : C_SURFACE);
+      if (a) { hl(x + 4, y, w - 8, C_CYAN); hl(x + 4, y + 1, w - 8, C_CYAN); }
+      if (i < n - 1) vl(x + w - 1, y + 4, h - 8, C_SURFACE3);
+      tekstMiddenPas(x, y + (h >> 1), w, labels[i], 2, a ? C_CYAN : C_TEXT_DIM);
+      zone(x, y, w, h, actie(i));
+    }
+    hl(0, y + h, W, C_SURFACE3);
+  }
+  function knopS(x, y, w, h, t, bg, fg) { fillRoundRect(x, y, w, h, KNOP_R, bg); tekstMiddenPas(x, y + (h >> 1), w, t, 2, fg); }
+
+  // INFO (pico_info_*): tabbladen + één kolom velden (label boven, waarde eronder)
+  function schermInfoStaand() {
+    fillRect(0, 0, W, H, C_BG);
+    sbStaand('BOOT & EIGENAAR', C_CYAN);
+    var TH = 30, RH = 44;
+    tabsStaand(CONTENT_Y, TH, ['BOOT', 'EIGENAAR', 'SYSTEEM'], infoTab, function (t) { return function () { return { infoTab: t }; }; });
+    var d = S.info, y = CONTENT_Y + TH + 4;
+    if (!d) { tekst('Gegevens worden geladen...', 10, y + 12, 1, C_TEXT_DIM); navStaand(SC.INFO); return; }
+    function rij(k, label, waarde, num, verb) {
+      fillRect(4, y, W - 8, RH - 2, k % 2 === 0 ? C_SURFACE : C_BG);
+      tekst(label, 10, y + 6, 1, C_TEXT_DIM);
+      if (verb) tekst('(alleen voor de eigenaar)', 10, y + 24, 1, C_DARK_GRAY);
+      else if (num && waarde) { var t = waarde + ' m'; tekst(t, 10, y + 18, 2, C_TEXT); tekst(meterNaarFt(waarde), 10 + t.length * 12 + 8, y + 24, 1, C_TEXT_DIM); }
+      else tekstPas(waarde || '(niet ingevuld)', 10, y + 26, W - 24, 2, waarde ? C_TEXT : C_DARK_GRAY);
+      y += RH;
+    }
+    if (infoTab === 0) (d.boot || []).forEach(function (v, k) { rij(k, v[0], v[1], !!v[2], false); });
+    else if (infoTab === 1) (d.eig || []).forEach(function (v, k) { rij(k, v[0], v[1] || '', false, v[1] === null); });
+    else if (!d.sys) {
+      fillRoundRect(6, y, W - 12, 96, 8, C_SURFACE);
+      tekstMiddenPas(6, y + 24, W - 12, 'Alleen voor de eigenaar', 2, C_TEXT_DIM);
+      var bw = 150, bx = (W - bw) >> 1, by = y + 48;
+      fillRoundRect(bx, by, bw, 34, KNOP_R, C_CYAN); tekst('INLOGGEN', bx + ((bw - 96) >> 1), by + 9, 2, C_TEXT_DARK);
+      zone(bx, by, bw, 34, function () { return { slot: true }; });
+    } else {
+      var sy = d.sys, nm = sy.naam && sy.naam !== 'BKOS-NUI' ? sy.naam : '';
+      fillRect(4, y, W - 8, RH - 2, C_SURFACE2);
+      tekst('Apparaatnaam', 10, y + 6, 1, C_TEXT_DIM);
+      tekstPas(nm || '(niet ingesteld)', 10, y + 26, W - 24, 2, nm ? C_CYAN : C_DARK_GRAY);
+      y += RH + 2;
+      var rijen = (sy.l || []).concat(sy.r || []), R = 22;
+      for (var i = 0; i < rijen.length && y + R <= NAV_Y - 2; i++) {
+        var r = rijen[i].slice(); r[1] = String(r[1] || '').replace(/\u00B0/g, DEG);
+        fillRect(4, y, W - 8, R, i % 2 === 0 ? C_SURFACE : C_BG);
+        var lx = 10;
+        if (r[0]) { tekst(r[0], 10, y + 7, 1, C_TEXT_DIM); lx = 10 + Math.max(r[0].length * 6 + 8, 72); }
+        tekstPas(r[1], lx, y + 11, W - 14 - lx, 1, SYS_KLEUR(r[2]));
+        y += R + 1;
+      }
+    }
+    navStaand(SC.INFO);
+  }
+
+  // IO OVERZICHT (pico_io_*): rijen met label, naam, stand en AAN/UIT; bladeren onderaan
+  function schermIOStaand() {
+    fillRect(0, 0, W, H, C_BG);
+    sbStaand('IO OVERZICHT', C_CYAN);
+    var PH = 40, PY = NAV_Y - PH, RN = Math.max(8, Math.trunc((PY - CONTENT_Y) / 31)), RH = Math.trunc((PY - CONTENT_Y) / RN);
+    var d = S.io, n = d ? (d.n || []).length : 0, nPag = Math.max(1, Math.ceil(n / RN));
+    if (ioPagina > nPag - 1) ioPagina = nPag - 1;
+    if (!d) tekst('IO wordt geladen...', 10, CONTENT_Y + 16, 1, C_TEXT_DIM);
+    else {
+      var kleuren = [C_LIGHT_OFF, C_LIGHT_COOLING, C_LIGHT_PENDING, C_GREEN], txt = ['UIT', 'KOELT', 'WACHT', 'AAN'];
+      var SX = 160, SW = 46, TX = 212, TW = 70;
+      for (var r = 0; r < RN; r++) {
+        var k = ioPagina * RN + r, y = CONTENT_Y + r * RH, cy = y + (RH >> 1);
+        fillRect(0, y, W, RH, (k % 2 === 0) ? C_SURFACE : C_BG); hl(0, y + RH - 1, W, C_SURFACE2);
+        if (k >= n) continue;
+        var isIn = d.r[k] === 1, st = ioStaat(k);
+        tekst((d.lbl || [])[k] || String(k), 4, cy - 4, 1, C_TEXT_DIM);
+        tekstPas(d.n[k] || '', 30, cy, SX - 34, 2, C_TEXT);
+        fillRoundRect(SX, y + 6, SW, RH - 12, 4, kleuren[st]);
+        tekst(txt[st], SX + ((SW - txt[st].length * 6) >> 1), cy - 4, 1, st === 3 ? C_TEXT_DARK : C_TEXT_DIM);
+        if (isIn) { fillRoundRect(TX, y + 6, TW, RH - 12, 4, C_BLUE); tekst('INGANG', TX + ((TW - 36) >> 1), cy - 4, 1, C_WHITE); }
+        else {
+          var aan = d.o[k] === 1 || d.o[k] === 3, sl = aan ? 'AAN' : 'UIT';
+          fillRoundRect(TX, y + 3, TW, RH - 6, 6, aan ? RGB(0, 140, 60) : C_SURFACE2);
+          tekst(sl, TX + ((TW - sl.length * 12) >> 1), cy - 8, 2, aan ? C_WHITE : C_TEXT_DIM);
+          zone(TX, y, TW, RH, (function (kk) { return function () { return { stuur: { t: 'io_toggle', i: kk } }; }; })(k));
+        }
+        fillCircle(W - 14, cy, 5, d.i[k] ? C_GREEN : C_DARK_GRAY);
+      }
+    }
+    fillRect(0, PY, W, PH, C_SURFACE); hl(0, PY, W, C_SURFACE2);
+    var voor = ioPagina > 0, achter = ioPagina < nPag - 1, BW = 104;
+    knopS(4, PY + 5, BW, PH - 10, '< VORIG', voor ? C_SURFACE2 : C_SURFACE, voor ? C_TEXT : C_TEXT_DIM);
+    knopS(W - 4 - BW, PY + 5, BW, PH - 10, 'VOLG >', achter ? C_SURFACE2 : C_SURFACE, achter ? C_TEXT : C_TEXT_DIM);
+    tekstMiddenPas(BW + 8, PY + (PH >> 1), W - 2 * BW - 16, (ioPagina + 1) + '/' + nPag, 2, C_TEXT_DIM);
+    if (voor) zone(0, PY, BW + 8, PH, function () { return { ioPagina: -1 }; });
+    if (achter) zone(W - BW - 8, PY, BW + 8, PH, function () { return { ioPagina: 1 }; });
+    navStaand(SC.IO);
+  }
+
+  // METEO: tabbladen over de hele breedte; WEER als blokken onder elkaar, GETIJ één kolom (GTJ_COLS_VIS 1)
+  function schermMeteoStaand() {
+    fillRect(0, 0, W, H, C_BG);
+    var m = S.meteo, wx = sbStaand('METEO', C_CYAN);
+    var info = m ? (m.geladen ? m.station + (m.upd ? ' ' + m.upd : '') : (m.wifi ? 'Ophalen...' : 'Geen WiFi')) : '';
+    if (info) tekstPas(info, 56, SB_H >> 1, wx - 60, 1, C_TEXT_DIM);
+    var tabs = ['WEER', 'GETIJ', 'LOCATIE', 'STROOM'];
+    tabsStaand(CONTENT_Y, M_TAB_H, tabs, meteoTab, function (t) { return function () { return { meteoTab: t }; }; });
+    var PY = M_PANEL_Y;
+    if (meteoTab === 0 && meteoDetail >= 0) meteoDetailStaand(meteoDetail);
+    else if (meteoTab === 1) getijTeken();
+    else if (meteoTab === 3) stroomTeken();
+    else if (meteoTab !== 0) {
+      fillRoundRect(6, PY + 6, W - 12, 90, 8, C_SURFACE);
+      tekstMidden(6, PY + 22, W - 12, tabs[meteoTab], C_CYAN, 2);
+      regelsKnip('Dit tabblad is (nog) alleen op de boordcomputer zelf te zien', 46).forEach(function (r, i) { tekstMidden(6, PY + 52 + i * 12, W - 12, r, C_TEXT_DIM, 1); });
+    } else if (!m || !m.geladen) {
+      fillRoundRect(6, PY + 6, W - 12, 90, 8, C_SURFACE);
+      tekstPas(m ? m.stad : '', 16, PY + 22, W - 32, 2, C_CYAN);
+      regelsKnip(!m ? 'Weerdata laden...' : m.wifi ? 'Weerdata ophalen...' : 'Geen WiFi - kan geen weerdata laden', 24).forEach(function (r, i) { tekstMidden(6, PY + 44 + i * 18, W - 12, r, C_TEXT_DIM, 2); });
+    } else weerStaand(m, PY);
+    navStaand(SC.METEO);
+  }
+  function weerStaand(m, PY) {
+    var extra = Math.max(0, H - 480), x = 6, w = W - 12, y = PY + 4, h = 118 + Math.min(24, extra >> 3);
+    fillRoundRect(x, y, w, h, 8, C_SURFACE);
+    weerIcoon(m.code, x + 40, y + 50, 48, !!m.dag);
+    var TX = x + 84, TW = w - 84 - 78;
+    tekstPas(m.stad, TX, y + 13, TW, 2, C_CYAN);
+    tekst(m.temp, TX, y + 26, 3, C_TEXT); tekst(' ' + DEG + 'C', TX + String(m.temp).length * 18, y + 30, 1, C_TEXT_DIM);
+    var d0 = (m.dagen || [])[0] || [0, 0, 0, '', 0];
+    tekstPas('max ' + Number(d0[1]).toFixed(1) + DEG + ' min ' + Number(d0[2]).toFixed(1) + DEG, TX, y + 58, TW, 1, C_TEXT_DIM);
+    tekstPas(m.oms, TX, y + 76, TW, 2, C_TEXT);
+    windKompas(x + w - 40, y + 48, 28, m.wdir, m.bft);
+    tekstPas('Wind: ' + m.wr + ' B' + m.bft + ' (' + m.ms + ' m/s)  stoten: B' + m.bftmax, x + 10, y + h - 12, w - 20, 1, C_TEXT_DIM);
+    var y2 = y + h + 6, h2 = 74 + Math.min(36, extra >> 2);
+    fillRoundRect(x, y2, w, h2, 8, C_SURFACE);
+    tekst('DAGLICHT', x + 10, y2 + 7, 1, C_CYAN);
+    if (m.zop) {
+      var cx = x + (w >> 1), cy = y2 + h2 - 18;
+      hl(x + 10, cy, w - 20, C_SURFACE2);
+      zonBoog(cx, cy, Math.min(70, h2 - 32), m.frac, !!m.dag);
+      tekst(m.zop, x + 10, cy + 5, 1, RGB(255, 200, 80)); tekst(m.zon, x + w - m.zon.length * 6 - 10, cy + 5, 1, RGB(255, 200, 80));
+      tekstMidden(x, cy + 5, w, m.duur, C_TEXT_DIM, 1);
+    } else tekstMidden(x, y2 + (h2 >> 1) - 4, w, 'Geen zondata', C_TEXT_DIM, 1);
+    var navY = y2 + h2 + 6, navH = 24, dy = navY + navH + 4, dh = Math.min(230, NAV_Y - 4 - dy), dw = Math.trunc((W - 12) / 4) - 4;
+    fillRect(6, navY, W - 12, navH, C_SURFACE);
+    var kl = meteoDag > 0, kr = meteoDag + 4 < 7;
+    knopKlein(6, navY, 40, navH, '<', kl ? C_SURFACE2 : C_SURFACE, kl ? C_TEXT : C_TEXT_DIM);
+    knopKlein(W - 46, navY, 40, navH, '>', kr ? C_SURFACE2 : C_SURFACE, kr ? C_TEXT : C_TEXT_DIM);
+    if (kl) zone(0, navY, 50, navH, function () { return { meteoDag: -1 }; });
+    if (kr) zone(W - 50, navY, 50, navH, function () { return { meteoDag: 1 }; });
+    tekstMidden(46, navY + 8, W - 92, 'Dag ' + (meteoDag + 1) + '-' + Math.min(meteoDag + 4, 7) + ' van 7', C_TEXT_DIM, 1);
+    var afk = ['Zo', 'Ma', 'Di', 'Wo', 'Do', 'Vr', 'Za'];
+    for (var j = 0; j < 4; j++) {
+      var di = meteoDag + j; if (di >= 7) break;
+      var dd = (m.dagen || [])[di]; if (!dd) continue;
+      var bx = 6 + j * (dw + 4), vndg = di === 0;
+      fillRoundRect(bx, dy, dw, dh, 6, vndg ? C_SURFACE2 : C_SURFACE);
+      var nm = di === 0 ? 'Vndg' : di === 1 ? 'Mrgn' : afk[(m.wday + di) % 7];
+      tekstMidden(bx, dy + 8, dw, nm, vndg ? C_CYAN : C_TEXT_DIM, 1);
+      weerIcoon(dd[0], bx + (dw >> 1), dy + (dh >> 1) - 10, 30, true);
+      tekstMiddenPas(bx, dy + dh - 30, dw, Math.round(dd[1]) + '/' + Math.round(dd[2]) + DEG, 2, C_TEXT);
+      tekstMidden(bx, dy + dh - 14, dw, dd[3] + ' B' + dd[4], C_TEXT_DIM, 1);
+      drawRoundRect(bx, dy, dw, dh, 6, vndg ? C_CYAN : C_SURFACE3);
+      zone(bx, dy, dw, dh, (function (dag) { return function () { return { meteoDetail: dag }; }; })(di));
+    }
+  }
+  function meteoDetailStaand(di) {
+    var PY = M_PANEL_Y, m = S.meteoDag;
+    fillRect(0, PY, W, NAV_Y - PY, C_BG);
+    var nbY = PY + 2, nbH = 28;
+    fillRect(0, nbY, W, nbH, C_SURFACE);
+    fillRoundRect(4, nbY + 2, 62, nbH - 4, KNOP_R, C_SURFACE2); tekst('< TERUG', 4 + ((62 - 42) >> 1), nbY + ((nbH - 8) >> 1), 1, C_CYAN);
+    zone(0, nbY, 70, nbH, function () { return { meteoDetail: -1 }; });
+    var vg = di > 0, vl2 = di < 6;
+    knopKlein(W - 84, nbY + 2, 38, nbH - 4, '<', vg ? C_SURFACE2 : C_SURFACE, vg ? C_TEXT : C_TEXT_DIM);
+    knopKlein(W - 42, nbY + 2, 38, nbH - 4, '>', vl2 ? C_SURFACE2 : C_SURFACE, vl2 ? C_TEXT : C_TEXT_DIM);
+    if (vg) zone(W - 86, nbY, 42, nbH, function () { return { meteoDetail: di - 1 }; });
+    if (vl2) zone(W - 44, nbY, 44, nbH, function () { return { meteoDetail: di + 1 }; });
+    if (!m || m.d !== di) { tekstMidden(0, PY + 120, W, 'Laden...', C_TEXT_DIM, 2); return; }
+    tekstMiddenPas(70, nbY + (nbH >> 1), W - 70 - 88, m.label, 2, C_TEXT);
+    var hY = nbY + nbH + 2, hH = 52;
+    fillRect(0, hY, W, hH, C_SURFACE);
+    weerIcoon(m.code, 26, hY + (hH >> 1), 30, true);
+    tekstPas(m.oms, 52, hY + 12, W - 58, 2, C_TEXT);
+    tekst('Max ' + m.tmax + DEG + 'C  Min ' + m.tmin + DEG + 'C  ' + m.wr + ' B' + m.bft, 52, hY + 26, 1, C_TEXT_DIM);
+    if (m.zop) tekst(String.fromCharCode(30) + m.zop + '  ' + String.fromCharCode(31) + m.zon, 52, hY + 38, 1, RGB(255, 200, 80));
+    var gY = hY + hH + 2, gH = 92 + Math.min(60, Math.max(0, H - 480) >> 2), u = m.uur, cw = Math.trunc(W / 24), x0 = (W - 24 * cw) >> 1;
+    if (!u) { fillRect(0, gY, W, gH, C_SURFACE); tekstMidden(0, gY + (gH >> 1) - 4, W, 'Uurdata nog niet geladen', C_TEXT_DIM, 1); }
+    else {
+      var tmin = m.tmin - 3, tmax = m.tmax + 3; if (tmax <= tmin) tmax = tmin + 10;
+      for (var h = 0; h < 24; h++) {
+        var x = x0 + h * cw; fillRect(x, gY, cw, gH - 14, wolkKleur(u[h][0]));
+        var pr = u[h][1]; if (pr > 5) { var bh = Math.trunc(pr * (gH - 18) / 100); fillRect(x + 2, gY + gH - 14 - bh, cw - 4, bh, RGB(30, 90, 220)); }
+        if (h % 3 === 0) tekst((h < 10 ? '0' : '') + h, x, gY + gH - 12, 1, C_TEXT_DIM);
+      }
+      var ty = function (t) { var yy = gY + gH - 14 - 4 - Math.trunc((t - tmin) / (tmax - tmin) * (gH - 22)); return Math.max(gY + 2, Math.min(gY + gH - 16, yy)); };
+      var pxv = -1, pyv = -1;
+      for (var h2 = 0; h2 < 24; h2++) {
+        var x2 = x0 + h2 * cw + (cw >> 1), y2 = ty(u[h2][2]);
+        if (pxv >= 0) { drawLine(pxv, pyv, x2, y2, RGB(255, 130, 20)); drawLine(pxv, pyv + 1, x2, y2 + 1, RGB(200, 90, 10)); }
+        fillCircle(x2, y2, 2, RGB(255, 200, 60)); pxv = x2; pyv = y2;
+      }
+      for (var h3 = 0; h3 < 24; h3 += 6) { var x3 = x0 + h3 * cw + (cw >> 1), y3 = ty(u[h3][2]); tekst(Math.round(u[h3][2]) + DEG, x3 - 6, Math.max(gY + 2, y3 - 10), 1, RGB(255, 200, 60)); }
+    }
+    var tY = gY + gH + 2, ch = Math.trunc((NAV_Y - 2 - tY) / 12), cwt = W >> 1;
+    if (!u) { tekstMidden(0, tY + 20, W, 'WiFi vereist voor uurdata', C_TEXT_DIM, 1); return; }
+    for (var i = 0; i < 24; i++) {
+      var col = Math.trunc(i / 12), rij = i % 12, cx = col * cwt, cy = tY + rij * ch;
+      fillRect(cx, cy, cwt - (col ? 0 : 1), ch - 1, (rij % 2 === 0) ? C_SURFACE : C_SURFACE2);
+      tekst((i < 10 ? '0' : '') + i + ':00', cx + 4, cy + ((ch - 8) >> 1), 1, C_TEXT_DIM);
+      weerIcoon(u[i][3], cx + 50, cy + (ch >> 1), 10, i >= 6 && i < 21);
+      tekst(Math.round(u[i][2]) + DEG, cx + 66, cy + ((ch - 8) >> 1), 1, C_TEXT);
+      var p2 = u[i][1];
+      if (p2 > 0) { tekst(p2 + '%', cx + 92, cy + ((ch - 8) >> 1), 1, RGB(80, 150, 255)); fillRect(cx + 118, cy + ch - 4, Math.trunc(p2 * (cwt - 122) / 100), 3, RGB(30, 90, 220)); }
+    }
+  }
+  function getijStaand() {
+    var PY = M_PANEL_Y, g = S.getij, HDR = 30, NOW = 44, RH = 50, STRIP = 56;
+    fillRect(0, PY, W, NAV_Y - PY, C_BG);
+    var tabelY = PY + HDR + NOW + 4, rowsN = Math.max(1, Math.trunc((NAV_Y - 2 - tabelY) / RH));
+    var ext = g ? g.ext : [], n = ext.length, nu = g ? g.nu : 0, prev = -1, next = -1;
+    for (var i = 0; i < n; i++) { if (ext[i][0] < nu) prev = i; else if (next < 0) { next = i; break; } }
+    var maxSc = Math.max(0, n - rowsN);
+    if (getijScroll < 0) getijScroll = Math.min(Math.max(prev, 0), maxSc);
+    getijScroll = Math.min(getijScroll, maxSc);
+    var voor = getijScroll > 0, achter = getijScroll < maxSc, bw = Math.trunc((W - 16) / 3);
+    knopS(4, PY + 3, bw, HDR - 6, '< VOOR', voor ? C_SURFACE2 : C_SURFACE, voor ? C_TEXT : C_TEXT_DIM);
+    knopS(8 + bw, PY + 3, bw, HDR - 6, 'NU', C_SURFACE2, C_AMBER);
+    knopS(12 + 2 * bw, PY + 3, bw, HDR - 6, 'VOLG >', achter ? C_SURFACE2 : C_SURFACE, achter ? C_TEXT : C_TEXT_DIM);
+    if (voor) zone(4, PY, bw, HDR, function () { return { getijScroll: Math.max(0, getijScroll - rowsN) }; });
+    zone(8 + bw, PY, bw, HDR, function () { return { getijScroll: Math.min(Math.max(prev, 0), maxSc) }; });
+    if (achter) zone(12 + 2 * bw, PY, bw, HDR, function () { return { getijScroll: Math.min(maxSc, getijScroll + rowsN) }; });
+    var nowY = PY + HDR;
+    fillRect(0, nowY, W, NOW, RGB(8, 18, 36)); hl(0, nowY, W, C_SURFACE2); hl(0, nowY + NOW - 1, W, C_SURFACE2);
+    if (!g) { tekstMidden(0, tabelY + 30, W, 'Getijdata laden...', C_TEXT_DIM, 2); return; }
+    var md = g.maand, spring = (Math.cos(2 * Math.PI * md / 29.53) + 1) / 2;
+    maanSymbool(W - 20, nowY + 22, 11, md / 29.53);
+    var sp = spring > 0.7 ? 'springtij' : spring < 0.3 ? 'doodtij' : 'gemidd.';
+    tekst(sp, W - 36 - sp.length * 6, nowY + 8, 1, spring > 0.7 ? C_RED_BRIGHT : C_TEXT_DIM);
+    tekst(g.maan, W - 36 - String(g.maan).length * 6, nowY + 28, 1, RGB(200, 210, 150));
+    tekst('Station', 8, nowY + 6, 1, C_TEXT_DIM);
+    tekstPas(g.station + (n ? ' RWS' : ''), 56, nowY + 10, W - 56 - 100, 1, C_CYAN);
+    zone(0, nowY, W - 40, NOW, function () { return { getijKies: true }; });
+    if (n && prev >= 0 && next >= 0) {
+      var a = ext[prev], b = ext[next], fr = (nu - a[0]) / (b[0] - a[0]), wsLat = (a[2] + fr * (b[2] - a[2])) / 100 - g.latoff / 100, rich = b[2] > a[2] ? 1 : -1, blauw = RGB(80, 150, 255);
+      var wy = nowY + 22;
+      if (rich > 0) fillTriangle(14, wy, 8, wy + 12, 20, wy + 12, C_GREEN); else fillTriangle(14, wy + 12, 8, wy, 20, wy, blauw);
+      var wt = (wsLat >= 0 ? '+' : '') + wsLat.toFixed(2) + 'm LAT';
+      tekst(wt, 26, wy - 1, 2, C_CYAN);
+      tekst(rich > 0 ? 'opkomend' : 'afgaand', 30 + wt.length * 12, wy + 5, 1, rich > 0 ? C_GREEN : blauw);
+    } else tekst(n ? 'Waterstand onbekend' : 'Geen getijdata', 8, nowY + 26, 1, C_TEXT_DIM);
+    if (!n) {
+      tekstMidden(0, tabelY + 30, W, 'Geen getijdata', C_TEXT_DIM, 2);
+      tekstMidden(0, tabelY + 60, W, g.wifi ? 'Data wordt opgehaald...' : 'Verbind met WiFi om data op te halen', C_TEXT_DIM, 1);
+      return;
+    }
+    var afk = ['Zo', 'Ma', 'Di', 'Wo', 'Do', 'Vr', 'Za'], bx = 6, colW = W - 12;
+    var dPrev = prev >= 0 && nu - ext[prev][0] < 1800, dNext = next >= 0 && ext[next][0] - nu < 1800;
+    for (var r = 0; r < rowsN; r++) {
+      var idx = getijScroll + r, ey = tabelY + r * RH;
+      if (idx >= n) break;
+      var e = ext[idx], hw = !!e[1], verl = e[0] < nu, weekend = e[4] === 0 || e[4] === 6;
+      var mk = (dPrev && !dNext) ? idx === prev : (dNext && !dPrev) ? idx === next : (idx === prev || idx === next);
+      var bc, bs;
+      if (mk) { bc = hw ? RGB(0, 60, 130) : RGB(20, 40, 80); bs = hw ? RGB(0, 80, 160) : RGB(25, 55, 110); }
+      else if (verl) { bc = RGB(12, 18, 35); bs = RGB(8, 13, 26); }
+      else if (weekend) { bc = hw ? RGB(0, 45, 110) : RGB(15, 28, 55); bs = hw ? RGB(50, 30, 0) : RGB(35, 20, 5); }
+      else if (hw) { bc = RGB(0, 45, 110); bs = RGB(0, 60, 135); }
+      else { bc = RGB(15, 28, 55); bs = RGB(10, 35, 70); }
+      fillRoundRect(bx, ey, colW, RH - 2, 3, bc);
+      fillRect(bx + 1, ey + 1, STRIP - 1, RH - 4, bs);
+      if (mk) drawRoundRect(bx, ey, colW, RH - 2, 3, C_AMBER);
+      var dk = verl ? C_TEXT_DIM : mk ? C_AMBER : weekend ? C_AMBER : hw ? C_CYAN : RGB(100, 160, 255);
+      var dn = afk[e[4]]; tekst(dn, bx + ((STRIP - dn.length * 18) >> 1), ey + 4, 3, dk);
+      tekst((e[5] < 10 ? '0' : '') + e[5] + '-' + (e[6] < 10 ? '0' : '') + e[6], bx + 5, ey + 32, 1, dk);
+      var rx = bx + STRIP + 8, hk = verl ? C_TEXT_DIM : mk ? C_AMBER : hw ? C_CYAN : RGB(80, 150, 255), tk = verl ? C_TEXT_DIM : mk ? C_AMBER : C_TEXT;
+      var my = ey + 7, tijd = (e[7] < 10 ? '0' : '') + e[7] + ':' + (e[8] < 10 ? '0' : '') + e[8], lat = e[3] / 100, nap = e[2] / 100;
+      tekst(tijd, rx, my, 2, tk);
+      tekst(hw ? 'HW' : 'LW', rx + 70, my, 2, hk);
+      var lt = (lat >= 0 ? '+' : '') + lat.toFixed(2) + 'm';
+      tekst(lt, rx + 106, my, 2, hk); tekst('LAT', rx + 106 + lt.length * 12 + 4, my + 6, 1, hk);
+      tekst('(' + (nap >= 0 ? '+' : '') + nap.toFixed(2) + 'm NAP)', rx, my + 22, 1, verl ? C_DARK_GRAY : C_TEXT_DIM);
+    }
+  }
+
+  // VICTRON: tabbladen DATA/CONFIG; kaarten over de hele breedte met de meetwaarden onder de naam
+  function vicKaartStaand(a, y) {
+    var X = 6, KW = W - 12, KH = 100, vers = a.l >= 0 && a.l < 60, lx = X + 14;
+    fillRoundRect(X, y, KW, KH - 4, 6, C_SURFACE); drawRoundRect(X, y, KW, KH - 4, 6, vers ? C_CYAN : C_SURFACE2);
+    fillCircle(lx, y + 16, 6, vers ? C_GREEN : RGB(60, 80, 100));
+    var lf = a.l >= 0 ? vicLeeftijd(a.l) : '';
+    if (lf) tekst(lf, X + KW - lf.length * 6 - 10, y + 6, 1, vers ? C_TEXT_DIM : RGB(60, 70, 90));
+    tekstPas(a.n, lx + 14, y + 16, KW - 44 - (lf ? lf.length * 6 + 8 : 0), 2, vers ? C_TEXT : C_TEXT_DIM);
+    tekstPas(a.ty + (a.st && vers ? '  ' + a.st : ''), lx + 14, y + 33, KW - 36, 1, C_TEXT_DIM);
+    hl(X + 8, y + 42, KW - 16, C_SURFACE2);
+    var mx = X + (KW >> 1) + 6;
+    tekst('ACCU', X + 12, y + 48, 1, C_TEXT_DIM); tekst('ZON', mx, y + 48, 1, C_TEXT_DIM);
+    if (a.v >= 0) tekst(a.v.toFixed(2) + 'V', X + 12, y + 59, 2, vers ? C_TEXT : C_TEXT_DIM); else tekst('--.-V', X + 12, y + 63, 1, C_TEXT_DIM);
+    if (a.w >= 0) tekst(a.w + 'W', mx, y + 59, 2, vers ? C_GREEN : C_TEXT_DIM); else tekst('--W', mx, y + 63, 1, C_TEXT_DIM);
+    tekst(a.y >= 0 && vers ? (a.y >= 1000 ? 'Dag: ' + (a.y / 1000).toFixed(2) + ' kWh' : 'Dag: ' + Math.round(a.y) + ' Wh') : 'Dag: geen data', X + 12, y + 81, 1, C_TEXT_DIM);
+    if (!a.k) tekst('! Sleutel niet ingesteld', mx, y + 81, 1, C_AMBER);
+    else if (a.v > 60) tekst('! Sleutel fout?', mx, y + 81, 1, C_RED_BRIGHT);
+  }
+  function schermVictronStaand() {
+    fillRect(0, 0, W, H, C_BG);
+    sbStaand('VICTRON', C_CYAN);
+    var TH = 30, v = S.vic, PY = CONTENT_Y + TH + 2;
+    tabsStaand(CONTENT_Y, TH, ['DATA', 'CONFIG'], vicTab, function (t) { return function () { return { vicTab: t }; }; });
+    if (!v) { tekstMidden(0, PY + 80, W, 'Gegevens laden...', C_TEXT_DIM, 2); navStaand(SC.VICTRON); return; }
+    if (vicTab === 0) {
+      if (!v.a.length) regelsKnip('Geen apparaten. Ga naar CONFIG om in te stellen.', 48).forEach(function (r, i) { tekstMidden(0, PY + 120 + i * 12, W, r, C_TEXT_DIM, 1); });
+      for (var k = 0; k < v.a.length && PY + 4 + (k + 1) * 100 <= NAV_Y; k++) vicKaartStaand(v.a[k], PY + 4 + k * 100);
+    } else {
+      var y = PY + 8;
+      tekst('GEKOPPELDE APPARATEN', 10, y, 1, C_CYAN); y += 14;
+      if (!v.a.length) { tekst('Nog geen apparaten gekoppeld.', 14, y + 4, 1, C_TEXT_DIM); y += 20; }
+      for (var j = 0; j < v.a.length && y + 54 < NAV_Y - 40; j++) {
+        var a = v.a[j]; fillRoundRect(6, y, W - 12, 52, 6, C_SURFACE);
+        fillCircle(20, y + 14, 6, a.k ? C_GREEN : C_AMBER);
+        tekstPas(a.n, 34, y + 14, W - 44, 2, C_TEXT);
+        tekstPas(a.ty + '  ' + a.mac, 14, y + 32, W - 28, 1, C_TEXT_DIM);
+        tekst(a.k ? 'sleutel ingesteld' : 'sleutel ontbreekt', 14, y + 40, 1, a.k ? C_GREEN : C_AMBER);
+        if (a.r) tekst(a.r + ' dBm', W - 14 - (String(a.r).length + 4) * 6, y + 40, 1, C_TEXT_DIM);
+        y += 58;
+      }
+      y += 4; tekst('ONTDEKT IN DE BUURT' + (v.scan ? ' (scan)' : ''), 10, y, 1, C_CYAN); y += 14;
+      if (!v.o.length) { tekst('Geen andere Victron-apparaten.', 14, y + 4, 1, C_TEXT_DIM); y += 20; }
+      for (var q = 0; q < v.o.length && y + 40 < NAV_Y - 40; q++) {
+        var o = v.o[q]; fillRoundRect(6, y, W - 12, 38, 6, C_SURFACE2);
+        tekstPas(o.n, 14, y + 12, W - 28, 2, C_TEXT_DIM);
+        tekstPas(o.ty + '  ' + o.mac + '  ' + o.r + ' dBm', 14, y + 30, W - 28, 1, C_TEXT_DIM);
+        y += 44;
+      }
+      regelsKnip('Koppelen en sleutels invoeren doe je op de boordcomputer zelf (VICTRON > CONFIG).', 50).forEach(function (r, i, l) {
+        tekstMidden(0, NAV_Y - 8 - (l.length - i) * 12, W, r, C_TEXT_DIM, 1);
+      });
+    }
+    navStaand(SC.VICTRON);
+  }
+
+  // BERICHT: twee kolommen knoppen, uitleg over twee regels
+  function schermBerichtStaand() {
+    fillRect(0, 0, W, H, C_BG);
+    sbStaand('BERICHT', C_CYAN);
+    var HH = 28, GAP = 6, KOL = 2, LBL = 18;
+    fillRect(0, CONTENT_Y, W, HH, C_SURFACE2);
+    tekstPas('BERICHT AAN EIGENAAR', 8, CONTENT_Y + (HH >> 1), W - 16, 2, C_CYAN);
+    var b = S.ber, y = CONTENT_Y + HH + 6;
+    if (!b) { tekst('Berichten worden geladen...', 8, y, 1, C_TEXT_DIM); navStaand(SC.BERICHT); return; }
+    var aan = !!b.aan, presets = b.presets || [], nood = berNood(), nP = presets.length, nN = nood.length;
+    var uitleg = aan ? 'Tik een bericht om het naar de eigenaar te sturen (je vult daarna je naam en telefoon in)'
+                     : 'Berichten staan UIT op deze boordcomputer - de eigenaar kan ze aanzetten via CONFIG';
+    var rg = regelsKnip(uitleg, Math.trunc((W - 16) / 6));
+    rg.forEach(function (r, i) { tekst(r, 8, y + i * 11, 1, aan ? C_TEXT_DIM : C_AMBER); });
+    var top = y + rg.length * 11 + 6, rijenP = Math.ceil(nP / KOL), rijen = rijenP + Math.ceil(nN / KOL);
+    var gh = Math.min(64, Math.trunc((NAV_Y - 6 - top - (nN ? LBL : 0) - GAP * Math.max(0, rijen - 1)) / Math.max(1, rijen))), gw = Math.trunc((W - GAP * (KOL + 1)) / KOL);
+    function rect(i) {
+      var k = i, y0 = top;
+      if (i >= nP) { k = i - nP; y0 += rijenP * (gh + GAP) + LBL; }
+      return { x: GAP + (k % KOL) * (gw + GAP), y: y0 + Math.trunc(k / KOL) * (gh + GAP), w: gw, h: gh };
+    }
+    presets.forEach(function (t, i) {
+      var r = rect(i); berKnop(r, t, aan ? C_CYAN : C_SURFACE3, aan);
+      if (aan) zone(r.x, r.y, r.w, r.h, function () { return { bericht: i }; });
+    });
+    if (nN) {
+      var r0 = rect(nP);
+      tekstPas('NOODGEVAL - gaat meteen als alarm naar de eigenaar', GAP + 2, r0.y - (LBL >> 1), W - 2 * GAP, 1, C_RED_BRIGHT);
+      nood.forEach(function (ni, k) {
+        var r = rect(nP + k); berKnop(r, b.nood[ni].tekst, aan ? C_RED_BRIGHT : C_SURFACE3, aan);
+        if (aan) zone(r.x, r.y, r.w, r.h, function () { return { nood: ni }; });
+      });
+    }
+    var f = S.berFlits;
+    if (f && Date.now() < f.tot) { fillRect(0, NAV_Y - 22, W, 22, f.kl === 'fout' ? C_RED_BRIGHT : f.kl === 'nood' ? C_AMBER : C_GREEN); tekstPas(f.txt, 8, NAV_Y - 11, W - 16, 2, C_BG); }
+    navStaand(SC.BERICHT);
+  }
+
+  // Foto laden uit een URL. fotoNu = { url, img }; de uitsnede (cover, gecentreerd) hangt af van de richting:
+  // liggend 5:3, staand 2:3 — bij een 800x480-foto is dat het middelste stuk van 320 breed, zoals op het toestel.
+  // Vroeger werd de foto op het formaat van dat moment (W x H) gemaakt maar altijd als 800 breed gelezen: wie
+  // de pagina staand opende kreeg een foto in strepen, en na draaien naar liggend een half zwart scherm.
+  var fotoNu = null, fotoBezig = null, f565Sleutel = '';
+  function fotoUitsnede(img, w, h) {
+    var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, sc = Math.max(w / iw, h / ih);
+    var sw = w / sc, sh = h / sc;
+    return { sx: (iw - sw) / 2, sy: (ih - sh) / 2, sw: sw, sh: sh };
+  }
+  function foto565Klaar() {
+    if (!fotoNu || !fotoNu.img || typeof document === 'undefined') return;
+    var sl = fotoNu.url + '|' + W + 'x' + H;
+    if (sl === f565Sleutel && foto565) return;
+    var c = document.createElement('canvas'); c.width = W; c.height = H; var x = c.getContext('2d'), u = fotoUitsnede(fotoNu.img, W, H);
+    x.drawImage(fotoNu.img, u.sx, u.sy, u.sw, u.sh, 0, 0, W, H);
+    var d = x.getImageData(0, 0, W, H).data, o = new Uint16Array(W * H);
+    for (var i = 0; i < W * H; i++) o[i] = ((d[i * 4] >> 3) << 11) | ((d[i * 4 + 1] >> 2) << 5) | (d[i * 4 + 2] >> 3);   // zoals de JPEG-decoder in de firmware
+    foto565 = o; f565Sleutel = sl;
+  }
   function laadFoto(url, klaar) {
-    if (!url || url === fotoUrl) return; fotoUrl = url;
+    if (!url || (fotoNu && fotoNu.url === url) || fotoBezig === url) return;
+    fotoBezig = url;
     var img = new Image();
     img.onload = function () {
-      var c = document.createElement('canvas'); c.width = W; c.height = H; var x = c.getContext('2d');
-      x.drawImage(img, 0, 0, W, H); var d = x.getImageData(0, 0, W, H).data, o = new Uint16Array(W * H);
-      for (var i = 0; i < W * H; i++) o[i] = ((d[i * 4] >> 3) << 11) | ((d[i * 4 + 1] >> 2) << 5) | (d[i * 4 + 2] >> 3);
-      foto565 = o; if (klaar) klaar();
+      if (fotoBezig !== url) return;
+      fotoBezig = null; fotoNu = { url: url, img: img }; f565Sleutel = '';
+      if (klaar) klaar();
     };
-    img.onerror = function () { fotoUrl = null; };
+    img.onerror = function () { if (fotoBezig === url) fotoBezig = null; };
     img.src = url;
   }
 
   // ── Publieke API ───────────────────────────────────────────────────────────
-  var cv, ctx, imgData, u32, opties = {};
+  // Tekenen gebeurt in fb (W x H, zoals het toestel). In de browser komt dat in een losse buffer-canvas (oc) en
+  // wordt de zichtbare canvas op de echte schermresolutie gezet (CSS-maat x devicePixelRatio): eerst de foto
+  // (volle resolutie, vloeiend geschaald), daarover het scherm — eerst met naaste-pixel naar een geheel veelvoud
+  // vergroot (up) en dan vloeiend naar de eindmaat, zodat letters scherp blijven zonder trapjes of waas.
+  // Zonder browser (node-test) blijft het oude pad: putImageData op de canvas zelf.
+  var cv, ctx, imgData, u32, opties = {}, hoogRes = false, oc = null, octx = null, up = null, uctx = null;
+  function bufferMaken() {
+    if (hoogRes) { oc.width = W; oc.height = H; imgData = octx.createImageData(W, H); }
+    else { cv.width = W; cv.height = H; imgData = ctx.createImageData(W, H); }
+    u32 = new Uint32Array(imgData.data.buffer);
+  }
+  function presenteer() {
+    if (!hoogRes) { ctx.putImageData(imgData, 0, 0); return; }
+    octx.putImageData(imgData, 0, 0);
+    var r = cv.getBoundingClientRect(), dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    var bw = Math.round(r.width * dpr), bh = Math.round(r.height * dpr);
+    if (!(bw > 0 && bh > 0)) { bw = W; bh = H; }
+    var sc = Math.min(1, 4096 / bw, 4096 / bh); bw = Math.max(1, Math.round(bw * sc)); bh = Math.max(1, Math.round(bh * sc));
+    if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
+    var k = Math.max(1, Math.min(4, Math.ceil(Math.max(bw / W, bh / H)))), bron = oc;
+    if (k > 1) {
+      if (up.width !== W * k || up.height !== H * k) { up.width = W * k; up.height = H * k; }
+      uctx.imageSmoothingEnabled = false; uctx.clearRect(0, 0, up.width, up.height); uctx.drawImage(oc, 0, 0, W * k, H * k); bron = up;
+    }
+    ctx.clearRect(0, 0, bw, bh);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    if (fotoLaag && fotoNu && fotoNu.img) { var u = fotoUitsnede(fotoNu.img, W, H); ctx.drawImage(fotoNu.img, u.sx, u.sy, u.sw, u.sh, 0, 0, bw, bh); }
+    ctx.drawImage(bron, 0, 0, W * k, H * k, 0, 0, bw, bh);
+  }
   function init(canvas, opt) {
-    cv = canvas; opties = opt || {}; cv.width = W; cv.height = H; ctx = cv.getContext('2d');
-    imgData = ctx.createImageData(W, H); u32 = new Uint32Array(imgData.data.buffer);
+    cv = canvas; opties = opt || {}; ctx = cv.getContext('2d');
+    hoogRes = typeof document !== 'undefined' && !!cv.getBoundingClientRect && !!document.createElement;
+    if (hoogRes) {
+      oc = document.createElement('canvas'); octx = oc.getContext('2d');
+      up = document.createElement('canvas'); uctx = up.getContext('2d');
+      if (typeof ResizeObserver !== 'undefined') new ResizeObserver(function () { if (opties.opnieuw) opties.opnieuw(); }).observe(cv);
+    }
+    bufferMaken();
     function pos(e) { var r = cv.getBoundingClientRect(); return { x: Math.floor((e.clientX - r.left) * W / r.width), y: Math.floor((e.clientY - r.top) * H / r.height) }; }
     var langTimer = null, langGedaan = false, sleep = null;
     // Vegen om te scrollen (huispaneel), zoals hw_touch_drag_dy op het toestel
@@ -2433,12 +2901,15 @@ var BKS = (function () {
   function volledig(scherm) { return scherm === SC.MAIN || scherm === SC.HAVEN || scherm === SC.INFO || scherm === SC.BERICHT || scherm === SC.IO || scherm === SC.METEO || scherm === SC.VICTRON || (scherm === SC.CONFIG && !S.cfgSectie); }
   function teken(scherm, titel) {
     if (scherm == null) scherm = S.scherm; S.scherm = scherm; zones = [];
-    tintFn = null;
+    tintFn = null; fotoLaag = false;
     var st = wensStaand && staandVersie(scherm);
-    if (zetFormaat(st) && opties.formaat) opties.formaat(st);
+    if (zetFormaat(st, st ? wensH : 480) && opties.formaat) opties.formaat(st, W, H);
     if (STAAND) {
       if (scherm === SC.MAIN) schermMainStaand(); else if (scherm === SC.HAVEN) schermHavenStaand();
       else if (scherm === SC.CONFIG) schermConfig();
+      else if (scherm === SC.INFO) schermInfoStaand(); else if (scherm === SC.BERICHT) schermBerichtStaand();
+      else if (scherm === SC.IO) schermIOStaand(); else if (scherm === SC.METEO) schermMeteoStaand();
+      else if (scherm === SC.VICTRON) schermVictronStaand();
       else schermLeegStaand(titel || 'BKOS', scherm);
     } else if (scherm === SC.MAIN) schermMain(); else if (scherm === SC.HAVEN) schermHaven();
     else if (scherm === SC.INFO) schermInfo(); else if (scherm === SC.BERICHT) schermBericht();
@@ -2447,7 +2918,7 @@ var BKS = (function () {
     else if (scherm === SC.CONFIG) schermConfig();
     else schermLeeg(titel || 'BKOS', scherm);
     sbPaneelTeken();
-    u32.set(fb); ctx.putImageData(imgData, 0, 0);
+    u32.set(fb); presenteer();
   }
   // Tabblad van de boordcomputer overnemen (synchroon): geeft true als er iets veranderde
   // detail/offset (WEER) optioneel; geeft het dagdetail terug dat nieuw opgevraagd moet worden (>= 0), of -1
@@ -2488,6 +2959,6 @@ var BKS = (function () {
     zetLettertype(nr, data);
     return true;
   }
-  return { zetStaand: function (b) { wensStaand = !!b; }, staand: function () { return STAAND; }, staandVoor: function (s) { return wensStaand && staandVersie(s); },
-           zetLettertype: zetLettertype, fontOpnieuw: fontOpnieuw, heeftLettertype: heeftLettertype, laadBin: laadBin, zetMeteoTab: zetMeteoTab, zetVicTab: zetVicTab, meteoTabNu: function () { return meteoTab; }, _zetFoto: function (a) { foto565 = a; }, init: init, zet: zet, teken: teken, volledig: volledig, S: S, SC: SC, W: W, H: H, SB_H: SB_H, NAV_Y: NAV_Y, _fb: fb, _lut: LUT };
+  return { zetStaand: function (b, h) { wensStaand = !!b; wensH = Math.max(480, Math.min(720, Math.round((h || 480) / 2) * 2)); }, staand: function () { return STAAND; }, staandVoor: function (s) { return wensStaand && staandVersie(s); },
+           zetLettertype: zetLettertype, fontOpnieuw: fontOpnieuw, heeftLettertype: heeftLettertype, laadBin: laadBin, zetMeteoTab: zetMeteoTab, zetVicTab: zetVicTab, meteoTabNu: function () { return meteoTab; }, _zetFoto: function (a) { foto565 = a; }, _test: { infoTab: function (t) { infoTab = t; } }, init: init, zet: zet, teken: teken, volledig: volledig, S: S, SC: SC, W: W, H: H, SB_H: SB_H, NAV_Y: NAV_Y, _fb: fb, _lut: LUT };
 })();

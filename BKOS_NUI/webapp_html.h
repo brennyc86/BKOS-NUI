@@ -312,11 +312,12 @@ body.bkos .wrap{
   width:min(calc(100vw - 16px),calc((100dvh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 5 / 3));
 }
 /* Staand venster (hoger dan breed): staande BKOS-weergave 320x480 (2:3) voor schermen die er een hebben */
-body.bkos .wrap.staand{aspect-ratio:2/3;
-  width:min(calc(100vw - 16px),calc((100vh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 2 / 3));
-  width:min(calc(100vw - 16px),calc((100dvh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 2 / 3));}
-body.bkos.volscherm .wrap.staand{width:min(100vw,calc((100vh - var(--bkTop,0px)) * 2 / 3));width:min(100vw,calc((100dvh - var(--bkTop,0px)) * 2 / 3));}
-body.bkos .wrap.staand .tabpane,body.bkos .wrap.staand #bkosNiet,body.bkos .wrap.staand #bkosToegang{top:5%;bottom:7.5%;}   /* balken 24 + 36 px van 480 */
+/* 320 x --bkH (480..720, gezet door de canvas): de hoogte volgt het venster, de breedte blijft passen */
+body.bkos .wrap.staand{aspect-ratio:320/var(--bkH,480);
+  width:min(calc(100vw - 16px),calc((100vh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 320 / var(--bkH,480)));
+  width:min(calc(100vw - 16px),calc((100dvh - var(--bkTop,70px) - 20px - env(safe-area-inset-bottom)) * 320 / var(--bkH,480)));}
+body.bkos.volscherm .wrap.staand{width:min(100vw,calc((100vh - var(--bkTop,0px)) * 320 / var(--bkH,480)));width:min(100vw,calc((100dvh - var(--bkTop,0px)) * 320 / var(--bkH,480)));}
+body.bkos .wrap.staand .tabpane,body.bkos .wrap.staand #bkosNiet,body.bkos .wrap.staand #bkosToegang{top:calc(100% * 24 / var(--bkH,480));bottom:calc(100% * 36 / var(--bkH,480));}   /* balken 24 + 36 px */
 body.bkos #bkosCv{display:block;position:absolute;left:0;top:0;width:100%;height:100%;z-index:1;cursor:pointer;touch-action:none;}
 body.bkos .wrap > .tabbar{display:none;}
 body.bkos #tabInstellingen > .tabbar{display:none;}   /* in de BKOS-weergave kies je het onderdeel via de CONFIG-categorieën */
@@ -355,7 +356,7 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
     <b>BKOS</b>
     <span id="hdrSub">verbinden…</span>
   </div>
-  <button class="schuif" id="weergBtn" onclick="bkosWissel()" title="BKOS-weergave (nagebouwd boordcomputerscherm) aan of uit"><span>BKOS</span><i><b></b></i></button>
+  <button class="schuif" id="weergBtn" onclick="bkosWissel()" title="BKOS-weergave laden"><span>BKOS</span><i><b></b></i></button>
   <button class="lock" id="slotBtn" onclick="slotOpen()" style="display:none;margin-right:6px;" title="Sloten">&#128274;</button>
   <button class="lock" id="lockBtn" onclick="lockClick()">&#128274;</button>
 </header>
@@ -512,13 +513,17 @@ body.bkos .wrap.nietWeb #bkosNiet{display:flex;}
       </section>
 
       <section>
-        <h2>Achtergrond webapp</h2>
-        <p style="font-size:.78rem;color:var(--text-dim);margin-bottom:8px;">Eigen foto op de achtergrond van deze pagina — apart voor staand en liggend gebruik. Een nieuwe upload vervangt de oude in datzelfde slot.</p>
+        <h2>Foto huispaneel in de webapp</h2>
+        <p style="font-size:.78rem;color:var(--text-dim);margin-bottom:8px;">Eigen foto achter het huispaneel in deze webapp — apart voor liggend en staand (telefoon rechtop). Zonder eigen foto toont de webapp de HAVEN-foto van de boordcomputer; staand is dat alleen het middelste stuk, dus een eigen staande foto is daar scherper. Een nieuwe upload vervangt de oude.</p>
         <input type="file" id="agInputLiggend" accept="image/*" style="display:none">
         <input type="file" id="agInputStaand"  accept="image/*" style="display:none">
         <div class="grid2">
           <button class="mbtn" id="agBtnLiggend" onclick="document.getElementById('agInputLiggend').click()">LIGGEND</button>
           <button class="mbtn" id="agBtnStaand"  onclick="document.getElementById('agInputStaand').click()">STAAND</button>
+        </div>
+        <div class="grid2" style="margin-top:8px;">
+          <button class="mbtn" id="agWegLiggend" onclick="achtergrondWeg('liggend')" style="display:none;">LIGGEND WEGHALEN</button>
+          <button class="mbtn" id="agWegStaand"  onclick="achtergrondWeg('staand')"  style="display:none;">STAAND WEGHALEN</button>
         </div>
         <div id="agMelding" style="font-size:.78rem;min-height:1.1em;margin-top:8px;"></div>
       </section>
@@ -2054,22 +2059,32 @@ function stuurBerichtVrij(){
 // ─── Eigen achtergrondfoto (staand/liggend, apart slot per oriëntatie) ─────
 // Puur cosmetisch, dus altijd toegepast (ook zonder pincode) — het UPLOADEN
 // van een nieuwe foto blijft wel achter de pincode (zie de #gated-sectie).
+// Sinds 0.2.261231.2 de foto achter het huispaneel in de BKOS-weergave (BKS.S.fotoLiggend / fotoStaand);
+// zonder eigen foto de HAVEN-foto van de boordcomputer. Alleen bij het laden en na uploaden/weghalen opvragen
+// (vroeger bij elke resize, met elke keer een nieuwe URL = de foto steeds opnieuw downloaden).
+var _agVersie = Date.now();
 function achtergrondToepassen(){
-  var liggend = window.matchMedia('(orientation: landscape)').matches;   // (bkosLiggend() bestaat sinds .6 niet meer — gaf een JS-fout die de hele pagina, incl. inloggen, stillegde)
-  var slot = liggend ? 'liggend' : 'staand';
   fetch('/achtergrond/info').then(function(r){ return r.json(); }).then(function(d){
-    var aanwezig = liggend ? d.liggend : d.staand;
-    var bg = document.getElementById('bgFixed');
-    if (!aanwezig) { bg.style.backgroundImage = ''; bkosAchtergrond(); return; }
-    // Donkere overlay overheen zodat de bestaande (effen) kaartjes/secties
-    // leesbaar blijven — zelfde idee als de fototint op het HAVEN-scherm van
-    // de boordcomputer zelf.
-    bg.style.backgroundImage =
-      'linear-gradient(rgba(12,26,38,.82),rgba(12,26,38,.82)), url(/achtergrond/foto?slot=' + slot + '&t=' + Date.now() + ')';
+    var url = function(slot){ return '/achtergrond/foto?slot=' + slot + '&v=' + _agVersie; };
+    if (typeof BKS !== 'undefined') {
+      BKS.S.fotoLiggend = d.liggend ? url('liggend') : null;
+      BKS.S.fotoStaand = d.staand ? url('staand') : null;
+      bkosTeken();
+    } else window._agWacht = d;
+    var wl = document.getElementById('agWegLiggend'), ws_ = document.getElementById('agWegStaand');
+    if (wl) wl.style.display = d.liggend ? '' : 'none';
+    if (ws_) ws_.style.display = d.staand ? '' : 'none';
     bkosAchtergrond();
   }).catch(function(){});
 }
-window.addEventListener('resize', achtergrondToepassen);
+function achtergrondWeg(slot){
+  if (needAuth()) return;
+  var fd = new URLSearchParams(); fd.append('slot', slot); fd.append('pin', localStorage.getItem(PIN_KEY) || '');
+  fetch('/achtergrond/verwijder', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:fd.toString()})
+    .then(function(r){ return r.json(); })
+    .then(function(d){ document.getElementById('agMelding').textContent = d.ok ? 'Eigen foto weggehaald.' : 'Weghalen mislukt.'; _agVersie = Date.now(); achtergrondToepassen(); })
+    .catch(function(){ document.getElementById('agMelding').textContent = 'Weghalen mislukt.'; });
+}
 
 // ─── Eén gedeelde interactieve pan/zoom/crop-modal voor alle 3 foto-uploads
 // (HAVEN-dashboardfoto, achtergrond liggend, achtergrond staand) — elk met
@@ -2327,7 +2342,7 @@ function uploadAchtergrondFoto(blob, liggend){
   var xhr = new XMLHttpRequest();
   xhr.open('POST', '/achtergrond/upload?slot=' + doel + '&pin=' + encodeURIComponent(localStorage.getItem(PIN_KEY) || ''));
   xhr.onload = function(){
-    if (xhr.status === 200){ cropMelding(doel, 'Opgeslagen.', false); achtergrondToepassen(); return; }
+    if (xhr.status === 200){ cropMelding(doel, 'Opgeslagen.', false); _agVersie = Date.now(); achtergrondToepassen(); return; }
     var d = {}; try { d = JSON.parse(xhr.responseText); } catch(e){}
     cropMelding(doel, uploadFoutTekst(doel, d.reden || 'onbekend'), true);
   };
@@ -2934,7 +2949,9 @@ var CFG_IDS = ['boot','weergave','verbindingen','toegang','fotos','backup'];   /
 var BK_NAAM = {4:'WIFI',6:'UPDATE',7:'IO CFG',8:'APPS',11:'VICTRON',12:'NETWERK',13:'BRUG',14:'MELDINGEN',16:'BERICHT',17:'TIJD',18:'LAMPEN',19:'KLEUR',22:'GASTEN',23:'APPSTORE',25:'POST'};
 function _bkLs(k,d){ try{ var v=localStorage.getItem(k); return v===null?d:v; }catch(e){ return d; } }
 function _bkLsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
-var bkosAan = _bkLs('bkos_weergave','klassiek') === 'bkos' && typeof BKS !== 'undefined';
+// Alleen nog de BKOS-weergave (0.2.261231.2): de klassieke webapp is weg. Zolang /bkos_scherm.js niet binnen is
+// toont de pagina de gewone inhoud als noodweergave (met de knop om het laden opnieuw te proberen).
+var bkosAan = typeof BKS !== 'undefined';
 var bkosSync = _bkLs('bkos_sync','1') !== '0';
 var bkosScherm = 5, bkosBoardScherm = -1, bkosTekenOpen = false, bkosGeland = false;
 // Eenmalig na het inloggen: naar het scherm van de boordcomputer. BERICHT is voor wie niet ingelogd is → dan het paneel.
@@ -2974,7 +2991,10 @@ function bkosAppTegels(){
 function bkosRichting(){
   if (typeof BKS === 'undefined' || !BKS.zetStaand) return;
   var st = window.innerHeight > window.innerWidth;
-  BKS.zetStaand(st);
+  // Staand: 320 breed en zo hoog als de ruimte toelaat (480..720), dan blijft er geen zwarte band onder het scherm
+  var vol = document.body.classList.contains('volscherm'), top = vol ? 0 : (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bkTop')) || 0);
+  var bw = window.innerWidth - (vol ? 0 : 16), bh = window.innerHeight - top - (vol ? 0 : 20);
+  BKS.zetStaand(st, bw > 0 ? 320 * bh / bw : 480);
   if (bkosAan) bkosToon(bkosScherm);
 }
 window.addEventListener('resize', function(){ clearTimeout(bkosRichting._t); bkosRichting._t = setTimeout(bkosRichting, 120); });
@@ -3062,7 +3082,6 @@ function bkosActie(a){
   if (a.slotLang) { slotOpen(); return; }
   if (a.sync) { bkosSyncWissel(); return; }
   if (a.volscherm) { volschermWissel(); return; }
-  if (a.weergave) { bkosWissel(); return; }
   if (a.meteoTabSync != null) {
     if (bkosSyncEff()) { var _sm = {t:'set_meteo', m:a.meteoTabSync}; if (a.d != null) { _sm.d = a.d; _sm.o = a.o; } send(_sm); }
     return;
@@ -3237,10 +3256,10 @@ function bkosPas(){
   if (!bkosAan) { var w = document.querySelector('.wrap'); w.classList.remove('geblurd'); w.classList.remove('bkVolledig'); w.classList.remove('staand'); setTab(actieveTab === 'onbekend' ? 'info' : actieveTab); }
 }
 function bkosWissel(){
-  if (typeof BKS === 'undefined') { bkosScriptLaden(true); return; }
-  bkosAan = !bkosAan; _bkLsSet('bkos_weergave', bkosAan ? 'bkos' : 'klassiek');
-  bkosPas();
-  if (bkosAan) bkosToon(bkosSyncEff() && bkosBoardScherm >= 0 ? bkosBoardScherm : bkosScherm);
+  if (typeof BKS === 'undefined') { bkosScriptLaden(true); return; }   // alleen nog: laden opnieuw proberen
+  if (bkosAan) return;
+  bkosAan = true; bkosPas();
+  bkosToon(bkosSyncEff() && bkosBoardScherm >= 0 ? bkosBoardScherm : bkosScherm);
 }
 function bkosSyncWissel(){
   bkosSync = !bkosSync; _bkLsSet('bkos_sync', bkosSync ? '1' : '0'); bkosPas();
@@ -3251,7 +3270,7 @@ function bkosSyncWissel(){
 var _bkLaadPog = 0;
 function bkosInit(){
   BKS.init(document.getElementById('bkosCv'), {actie: bkosActie, opnieuw: bkosTeken,
-    formaat: function(st){ document.querySelector('.wrap').classList.toggle('staand', st); bkosMaat(); },
+    formaat: function(st, w, h){ var wr = document.querySelector('.wrap'); wr.classList.toggle('staand', st); wr.style.setProperty('--bkH', h || 480); bkosMaat(); },
     lettertype: function(nr){
     // letterdata van een lettertype (gekozen of basis)
     // binaire letterdata (/bkos_font.bin, ±35 KB); onvolledig of mislukt → na 4 s opnieuw
@@ -3261,6 +3280,7 @@ function bkosInit(){
       .catch(function(){ setTimeout(function(){ BKS.fontOpnieuw(nr); }, 4000); });
   }});
   document.getElementById('weergBtn').classList.remove('laden');
+  if (window._agWacht) { window._agWacht = null; achtergrondToepassen(); }   // eigen webapp-foto's waren er al vóór de canvas
   bkosRichting();
 }
 function bkosScriptLaden(enAanzetten){
@@ -3271,8 +3291,7 @@ function bkosScriptLaden(enAanzetten){
   sc.onload = function(){
     if (typeof BKS === 'undefined') return;
     bkosInit();
-    bkosAan = enAanzetten || _bkLs('bkos_weergave','klassiek') === 'bkos';
-    if (enAanzetten) _bkLsSet('bkos_weergave', 'bkos');
+    bkosAan = true;
     bkosPas(); if (bkosAan) bkosToon(bkosSyncEff() && bkosBoardScherm >= 0 ? bkosBoardScherm : bkosScherm);
   };
   sc.onerror = function(){ if (_bkLaadPog < 4) setTimeout(function(){ bkosScriptLaden(enAanzetten); }, 3000); };

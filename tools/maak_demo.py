@@ -26,12 +26,12 @@ _pas("""    else if (scherm === SC.CONFIG) schermConfig();
     else schermLeeg(titel || 'BKOS', scherm);""", """    else if (scherm === SC.CONFIG) schermConfig();
     else if (window.BKOS_EXTRA && window.BKOS_EXTRA[scherm]) window.BKOS_EXTRA[scherm]();
     else schermLeeg(titel || 'BKOS', scherm);""")
-_pas("  return { zetStaand: function (b) { wensStaand = !!b; },", """  var _p = { fillRect: fillRect, fillRoundRect: fillRoundRect, drawRoundRect: drawRoundRect, tekst: tekst, zone: zone, navBar: navBar, sbSchermTeken: sbSchermTeken,
+_pas("  return { zetStaand: function (b, h) {", """  var _p = { fillRect: fillRect, fillRoundRect: fillRoundRect, drawRoundRect: drawRoundRect, tekst: tekst, zone: zone, navBar: navBar, sbSchermTeken: sbSchermTeken,
     hl: hl, vl: vl, fillCircle: fillCircle, drawCircle: drawCircle, drawLine: drawLine, fillTriangle: fillTriangle, icoon: icoon, I: I,
     kl: function () { return { BG: C_BG, SURFACE: C_SURFACE, SURFACE2: C_SURFACE2, SURFACE3: C_SURFACE3, TEXT: C_TEXT, DIM: C_TEXT_DIM, DARK: C_TEXT_DARK, CYAN: C_CYAN, GREEN: C_GREEN, AMBER: C_AMBER, RED: C_RED_BRIGHT, WHITE: C_WHITE }; },
-    fotoAchtergrond: function () { havenFotoLaden(); for (var i = 0; i < W * H; i++) fb[i] = LUT[foto565 ? foto565[i] : C_BG]; tintFn = tintHaven; },
+    fotoAchtergrond: function () { havenFotoLaden(); for (var i = 0; i < W * H; i++) fb[i] = fotoLaag ? 0 : LUT[fotoEcht(i % W, (i / W) | 0)]; tintFn = tintHaven; },
     CONTENT_Y: CONTENT_Y, NAV_Y: NAV_Y, KNOP_R: KNOP_R };
-  return { _p: _p, zetStaand: function (b) { wensStaand = !!b; },""")
+  return { _p: _p, zetStaand: function (b, h) {""")
 
 HTML = r"""<!doctype html>
 <html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

@@ -38,6 +38,8 @@ const SPRAAK_PER_MIN = 20;         // max opdrachten per boot per minuut
 const SLOT_PER_MIN_BOOT = 30;      // max slotopdrachten per boot per minuut
 const SLOT_PER_MIN_IP = 8;         // max slotopdrachten per IP per minuut (raden afremmen; de boot remt ook zelf)
 const SLOT_WACHT_MS = 8000;
+const APPARAAT_STIL_MS = 100000;   // boordcomputer zo lang zonder ping = verbinding dood (firmware pingt elke 20-30 s)
+const CONTROLE_MS = 60000;         // zo vaak controleren (alarm) of de boordcomputer nog leeft
 
 // Gastenpagina voor /slot (zonder externe bestanden; de code blijft alleen in sessionStorage van deze tab).
 const SLOT_PAGINA = `<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -315,8 +317,50 @@ export class Boot {
     // "ping" van de boordcomputer beantwoorden zonder het object wakker te maken (gratis, houdt NAT open)
     state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
-  apparaatWs() { return this.state.getWebSockets('apparaat')[0] || null; }
+  // Welke verbinding van de boordcomputer is echt in leven? (Tijdkompas-taak 7mvg1ydc1n5y, 1 jan 2027)
+  // Na een herstart aan boord (stroom, waakhond) of een haperend netwerk blijft de OUDE verbinding hier soms
+  // minutenlang bestaan: de boordcomputer heeft hem nooit netjes gesloten en TCP merkt dat pas veel later.
+  // Vroeger nam apparaatWs() gewoon de eerste uit de lijst = die oude, dode verbinding. Gevolg: de app kreeg
+  // "online", maar zijn aanmelding (o) en opdrachten (m) gingen de leegte in; pas als Cloudflare de oude
+  // verbinding eindelijk opruimde lukte het "ineens". Nu: alleen open verbindingen die recent pingden
+  // (de firmware pingt elke 20-30 s; het automatische pong-antwoord legt het tijdstip vast) en daarvan de nieuwste.
+  levend(ws) {
+    if (ws.readyState !== undefined && ws.readyState !== 1) return false;   // 2 = sluiten, 3 = dicht
+    if (typeof this.state.getWebSocketAutoResponseTimestamp !== 'function') return true;   // kan niet meten: niet gokken
+    const at = ws.deserializeAttachment() || {};
+    let t = at.sinds || 0;
+    try {
+      const p = this.state.getWebSocketAutoResponseTimestamp(ws);
+      if (p && p.getTime() > t) t = p.getTime();
+    } catch {}
+    if (at.laatst && at.laatst > t) t = at.laatst;
+    return !t || Date.now() - t < APPARAAT_STIL_MS;   // onbekend (verbinding van vóór deze versie) = in twijfel levend
+  }
+  apparaatWs() {
+    let beste = null, bt = -1;
+    for (const w of this.state.getWebSockets('apparaat')) {
+      if (!this.levend(w)) {   // dood: opruimen (doet er niet toe als dat zelf blijft hangen, hij telt niet meer mee)
+        if (w.readyState === undefined || w.readyState === 1) { try { w.close(4001, 'stil'); } catch {} }
+        continue;
+      }
+      const s = (w.deserializeAttachment() || {}).sinds || 0;
+      if (s >= bt) { beste = w; bt = s; }   // de nieuwste wint
+    }
+    return beste;
+  }
   apps() { return this.state.getWebSockets('app'); }
+  // Naar de boordcomputer sturen; lukt dat niet (verbinding net dicht) dan false i.p.v. een fout die de hele
+  // aanvraag laat mislukken (vroeger: een app die net op dat moment verbond kreeg een kapotte WebSocket).
+  naarApparaat(ap, m) { if (!ap) return false; try { ap.send(m); return true; } catch { return false; } }
+
+  // Elke minuut zolang de boordcomputer verbonden is: is hij nog in leven? Zo niet, dan offline melden
+  // (anders bleef hij in /boten "online" staan tot TCP het merkte, soms vele minuten).
+  async alarm() {
+    if (this.apparaatWs()) { await this.state.storage.setAlarm(Date.now() + CONTROLE_MS); return; }
+    const boot = await this.state.storage.get('boot');
+    if (boot) await this.env.DB.prepare('UPDATE boten SET online = 0, gezien = ? WHERE id = ? AND online = 1').bind(Date.now(), boot).run();
+    for (const a of this.apps()) { try { a.send(JSON.stringify({ t: 'relay', status: 'offline' })); } catch {} }
+  }
 
   async fetch(req) {
     const rol = req.headers.get('x-rol'), boot = req.headers.get('x-boot');
@@ -326,8 +370,9 @@ export class Boot {
     if (rol === 'apparaat') {
       for (const oud of this.state.getWebSockets('apparaat')) { try { oud.close(4000, 'vervangen'); } catch {} }
       this.state.acceptWebSocket(server, ['apparaat']);
-      server.serializeAttachment({ boot });
+      server.serializeAttachment({ boot, sinds: Date.now() });   // sinds: de nieuwste verbinding wint (apparaatWs)
       await this.env.DB.prepare('UPDATE boten SET online = 1, gezien = ? WHERE id = ?').bind(Date.now(), boot).run();
+      try { await this.state.storage.put('boot', boot); await this.state.storage.setAlarm(Date.now() + CONTROLE_MS); } catch {}
       // Apps die al wachtten opnieuw aanmelden bij de boordcomputer
       for (const a of this.apps()) {
         const at = a.deserializeAttachment();
@@ -341,8 +386,8 @@ export class Boot {
       this.state.acceptWebSocket(server, ['app']);
       server.serializeAttachment(at);
       const ap = this.apparaatWs();
-      if (ap) ap.send('o' + c + '|' + at.niveau + '|' + at.naam);
-      server.send(JSON.stringify({ t: 'relay', status: ap ? 'online' : 'offline' }));
+      const aan = this.naarApparaat(ap, 'o' + c + '|' + at.niveau + '|' + at.naam);
+      server.send(JSON.stringify({ t: 'relay', status: aan ? 'online' : 'offline' }));
     }
     return new Response(null, { status: 101, webSocket: klant });
   }
@@ -396,6 +441,7 @@ export class Boot {
     if (typeof bericht !== 'string') return;
     const at = ws.deserializeAttachment() || {};
     if (this.state.getTags(ws).includes('apparaat')) {
+      if (!at.laatst || Date.now() - at.laatst > 20000) { at.laatst = Date.now(); try { ws.serializeAttachment(at); } catch {} }   // ook verkeer telt als teken van leven
       if (bericht[0] === 's') {   // s<n>|<code>|<tekst>: antwoord op een spraakopdracht
         const d = bericht.slice(1).split('|'), nr = parseInt(d[0], 10);
         const klaar = this.spraakWacht && this.spraakWacht.get(nr);
@@ -423,9 +469,7 @@ export class Boot {
         try { a.send(m); } catch {}
       }
     } else {
-      const ap = this.apparaatWs();
-      if (!ap) { ws.send(JSON.stringify({ t: 'relay', status: 'offline' })); return; }
-      ap.send('m' + at.c + '|' + bericht);
+      if (!this.naarApparaat(this.apparaatWs(), 'm' + at.c + '|' + bericht)) ws.send(JSON.stringify({ t: 'relay', status: 'offline' }));
     }
   }
 
@@ -434,7 +478,7 @@ export class Boot {
   async _weg(ws) {
     const at = ws.deserializeAttachment() || {};
     if (this.state.getTags(ws).includes('apparaat')) {
-      if (this.state.getWebSockets('apparaat').filter(x => x !== ws).length) return;   // al vervangen
+      if (this.state.getWebSockets('apparaat').some(x => x !== ws && this.levend(x))) return;   // al vervangen door een levende
       await this.env.DB.prepare('UPDATE boten SET online = 0, gezien = ? WHERE id = ?').bind(Date.now(), at.boot).run();
       for (const a of this.apps()) { try { a.send(JSON.stringify({ t: 'relay', status: 'offline' })); } catch {} }
     } else {

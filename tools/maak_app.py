@@ -297,7 +297,7 @@ js = r"""
                   $('bkosStart').style.display='none'; banner(); if(s.onopen) s.onopen({});
                   relayStatus(naam+' is online, gegevens ophalen…', true);
                   // Komt er daarna niets van de boordcomputer, dan hangt zijn kant (bv. net van netwerk gewisseld)
-                  na(15000,function(){ if(!gegevens && !document.hidden) mislukt(naam+' reageert niet via internet (na een netwerkwissel aan boord kan dat tot 2 minuten duren).'); });
+                  na(15000,function(){ if(!gegevens && !document.hidden) mislukt(naam+' reageert niet via internet. Na een herstart of netwerkwissel aan boord kan dat een paar minuten duren; de app blijft het proberen.'); });
                 }
               } else if(r.status==='offline'){
                 // Niet opnieuw verbinden: de relay meldt vanzelf "online" zodra de boot terug is.

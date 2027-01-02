@@ -31,6 +31,11 @@ static char  _id[33] = "", _geheim[49] = "";
 static char  _hdr[200];
 static volatile bool _verbonden = false, _code_vraag = false;
 static volatile unsigned long _pong_ms = 0;   // laatste "pong" van de relay (half-dode verbinding herkennen)
+static volatile bool _ping_nu = false;         // meteen na verbinden pingen (relay legt dan direct een levensteken vast)
+// 0.2.270102.1: vaker pingen en sneller opgeven. De relay beschouwt een boordcomputer zonder ping als dood
+// (na 100 s) en kiest bij twee verbindingen de nieuwste; met 20 s ruim binnen die grens, ook als er een mist.
+#define ONLINE_PING_MS 20000UL
+#define ONLINE_PONG_MAX_MS 50000UL    // twee pings zonder antwoord (+ marge) → opnieuw opbouwen (was 70 s)
 static volatile uint16_t _mislukt = 0;
 static volatile unsigned long _los_ms = 0;    // sinds wanneer niet verbonden (start of verbinding weg); 0 = verbonden
 static char  _code[8] = "";
@@ -121,7 +126,7 @@ static bool _nodig() { return online_aan && net_modus != NET_SLAVE; }
 static void _online_taak(void*) {
     auto bij_event = [](WStype_t type, uint8_t* data, size_t len) {
         if (type == WStype_CONNECTED) {
-            _verbonden = true; _mislukt = 0; _pong_ms = millis(); _los_ms = 0;
+            _verbonden = true; _mislukt = 0; _pong_ms = millis(); _los_ms = 0; _ping_nu = true;
             logboek_log("online: verbonden | RAM %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
         } else if (type == WStype_DISCONNECTED) {
             if (_verbonden) { logboek_log("online: verbinding weg"); _los_ms = millis(); }
@@ -227,11 +232,11 @@ static void _online_taak(void*) {
             free(p);
         }
         if (_verbonden && _code_vraag) { _code_vraag = false; ws->sendTXT("k", 1); }
-        if (_verbonden && millis() - ping_ms > 30000UL) { ping_ms = millis(); ws->sendTXT("ping", 4); }
+        if (_verbonden && (_ping_nu || millis() - ping_ms > ONLINE_PING_MS)) { _ping_nu = false; ping_ms = millis(); ws->sendTXT("ping", 4); }
         // .6: na een netwerkwissel kan de oude verbinding "half dood" blijven (relay denkt dat we online zijn,
         // er komt niets meer aan). Twee pings zonder antwoord → helemaal opnieuw opbouwen (.261207.1: was
         // disconnect() en de bibliotheek laten herverbinden; dat lukte na een herstart soms een uur lang niet).
-        if (_verbonden && millis() - _pong_ms > 70000UL) { herbouw("geen antwoord van de relay"); herbouw_n = 0; }
+        if (_verbonden && millis() - _pong_ms > ONLINE_PONG_MAX_MS) { herbouw("geen antwoord van de relay"); herbouw_n = 0; }
         else if (_verbonden) herbouw_n = 0;
         // Lukt opnieuw verbinden niet binnen 1-4 minuten (oplopend): client weggooien en vers beginnen
         else if (gestart && _los_ms && millis() - _los_ms > (60000UL << (herbouw_n > 2 ? 2 : herbouw_n))) herbouw("lukt niet");

@@ -51,3 +51,20 @@ Lokaal getest (zonder Cloudflare) met een nagebootste D1 (node:sqlite), Durable 
 eigenaar/gast, sleutel maken/vervangen/intrekken, uitzetknop, zin via GET/POST JSON/tekst, lege zin, opschonen, boot offline (503),
 boordcomputer weigert (403), oude firmware zonder antwoord (504 na 8 s), max 20 per minuut (429).
 De zinsontleding zelf: `g++ -std=c++11 -I BKOS_NUI tools/test_smarthome_zin.cpp -o /tmp/shz_test && /tmp/shz_test`.
+
+## Herverbinden na een herstart aan boord (jan 2027, taak 7mvg1ydc1n5y)
+Probleem in de live relay: na een herstart of netwerkhapering aan boord bleef de oude, nooit netjes gesloten
+verbinding van de boordcomputer in het Durable Object staan, en `apparaatWs()` nam de eerste uit de lijst = die
+dode. De app kreeg "online", maar aanmelding en opdrachten gingen de leegte in, tot Cloudflare de oude verbinding
+na minuten zelf opruimde ("ineens lukt het"). Nu: alleen open verbindingen met een recent levensteken
+(`getWebSocketAutoResponseTimestamp` van de ping, anders het verbindmoment) tellen, de nieuwste wint, dode worden
+gesloten; een alarm (elke 60 s zolang er een boot verbonden is) zet een stille boot in D1 op offline; versturen
+naar een net gesloten verbinding geeft geen fout meer maar "offline". Geen schemawijziging.
+
+Uitrollen: alleen de worker plaatsen zoals hierboven (geen D1-wijziging; Durable Object-alarmen hebben geen
+migratie nodig). Let op: deze worker bevat ook `/spraak`, `/spraakinstelling` en `/slot`, die nog niet live
+staan; daarvoor eerst de tabellen uit `schema.sql` aanmaken (zie *Spraakbediening* stap 1; `CREATE ... IF NOT EXISTS`).
+Controle na uitrollen: `/boten` in de app blijft langer dan 2 minuten "online" voor een boot die aan staat
+(anders werkt het levensteken niet en moet hij terug), en een herstart aan boord is binnen ±30 s weer bereikbaar.
+Test lokaal: `node --experimental-sqlite server/relay/test/herverbind_test.mjs` (de oude worker faalt:
+`WORKER=<oude worker.js> node --experimental-sqlite ...`).
